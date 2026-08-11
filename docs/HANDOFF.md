@@ -91,6 +91,14 @@ Get-Content "$env:APPDATA\Cutout\logs\cutout-*.log" | Select-String "APPBAR|ABN_
 at 100%).** The user games on it. All panel testing goes on the Philips
 (`\\?\DISPLAY#PHLC280#...`, 1080×1920 portrait at 100%, positioned at 2560,-247).
 
+**This includes deleting or renaming `%AppData%\Cutout\config.json`.** `DefaultConfig`
+targets the *primary* display, so any test that triggers a fresh first run puts a band on
+the ASUS — which happened once, after the constraint was already known. To exercise first
+run, seed a config with the Philips device path and `"reserveWorkArea": false` rather than
+letting the default generate, or run the first-run path with the panel already pointed at
+the Philips. Always restore the saved config immediately afterwards and verify the ASUS
+work area is back to full width with `--diagnostics`.
+
 This is why `AppHost.PlaceOnPanelMonitor` exists: WPF's `CenterScreen` centres on the
 primary, so the settings and first-run windows would open over whatever is fullscreen on
 the user's main screen. Both windows are `WindowStartupLocation="Manual"` and positioned

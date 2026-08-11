@@ -83,6 +83,18 @@ public sealed class AppHost : IAsyncDisposable
         _tray = new TrayIcon(this);
         _tray.Show();
 
+        // Build the address catalog off the UI thread, then re-seed the panels so their
+        // widgets pick up labels, units and ranges. Doing this after the panels are up
+        // means hardware enumeration never delays the band appearing.
+        if (_hub is not null)
+        {
+            _ = _hub.BuildCatalogAsync().ContinueWith(t =>
+            {
+                if (t.IsFaulted) { Log.Error("Catalog build failed", t.Exception); return; }
+                _dispatcher.BeginInvoke(() => ReseedPanelMetadata(t.Result));
+            }, TaskScheduler.Default);
+        }
+
         _fullscreen = new FullscreenWatcher(_dispatcher);
         _fullscreen.StateChanged += OnFullscreenChanged;
         _fullscreen.Start();
@@ -218,7 +230,12 @@ public sealed class AppHost : IAsyncDisposable
         _pendingPanels.Remove(panelConfig.Id);
 
         var vm = new PanelViewModel();
-        vm.LoadWidgets(panelConfig.Widgets, _hub?.Catalog);
+
+        // Catalog only if it has already been built. Building it walks the hardware tree
+        // and takes the sensor provider's lock, and this runs on the UI thread — so a
+        // first-run build here would stall the panel appearing behind a second or more of
+        // hardware enumeration. The panel is seeded again once the catalog exists.
+        vm.LoadWidgets(panelConfig.Widgets, _hub?.CatalogIfBuilt);
         vm.StatusLine = $"{monitor.FriendlyName} · {panelConfig.Edge} · {panelConfig.ThicknessDip:0}dip";
 
         var panel = new PanelWindow(panelConfig, monitor, vm);
@@ -390,6 +407,27 @@ public sealed class AppHost : IAsyncDisposable
 
         _configStore.Save(config);
         Log.Info($"[{panelId}] widget '{instanceId}' removed.");
+    }
+
+    /// <summary>
+    /// Re-applies widget metadata once the catalog exists, so labels, units and ranges
+    /// resolve for panels that were created before it was built.
+    /// </summary>
+    private void ReseedPanelMetadata(IReadOnlyDictionary<string, AddressInfo> catalog)
+    {
+        foreach (var (panelId, panel) in _panels)
+        {
+            var panelConfig = _configStore.Current.Panels
+                .FirstOrDefault(p => string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+            if (panelConfig is null) continue;
+
+            panel.ViewModel.LoadWidgets(panelConfig.Widgets, catalog);
+            if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
+            SeedFromSnapshot(panel.ViewModel);
+            panel.ApplyLayout();
+        }
+
+        Log.Debug($"Panel metadata re-seeded from {catalog.Count} address(es).");
     }
 
     private void SeedFromSnapshot(PanelViewModel vm)

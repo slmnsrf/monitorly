@@ -119,7 +119,17 @@ public sealed class SensorProvider : IProvider
             if (_disposed) return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
 
             EnsureOpen();
-            _computer.Accept(_visitor);
+
+            // Bounded, for the same reason the sensor service bounds its own read: this
+            // library can wedge inside SuperIO and SMBus reads, and it contends a global
+            // ISA-bus mutex with other monitoring tools. The lock taken here is also held
+            // by Describe(), which the catalog builds from — on the UI thread — so an
+            // unbounded hang here would freeze the whole app rather than just stale a
+            // provider. Report the previous values instead.
+            var update = Task.Run(() => _computer.Accept(_visitor), ct);
+            if (!update.Wait(TimeSpan.FromSeconds(4), ct))
+                Log.Warn("Sensor update exceeded 4s; reporting the previous values. " +
+                         "A SuperIO or SMBus read is probably wedged.");
 
             // Flatten first so devices of the same kind can be ranked against each
             // other before addresses are assigned.

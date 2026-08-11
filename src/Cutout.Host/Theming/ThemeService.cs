@@ -118,11 +118,34 @@ public static class ThemeService
     /// <summary>
     /// Fluent tracks the user's light/dark setting and accent colour, so it must react
     /// when they change them rather than only at startup.
+    ///
+    /// Returns an unsubscribe handle, and callers must dispose it. The list is static, so
+    /// a panel that registers and is then destroyed — which happens on every hot reload,
+    /// monitor change and settings edit — would otherwise leave a closure capturing a
+    /// closed window in it forever. On the next accent change every dead panel would be
+    /// restyled, and the list would grow without bound across a normal session.
     /// </summary>
-    public static void OnSystemThemeChanged(Action callback)
+    public static IDisposable OnSystemThemeChanged(Action callback)
     {
         _systemThemeListeners.Add(callback);
+        HookOnce();
+        return new Unsubscriber(callback);
+    }
 
+    private sealed class Unsubscriber(Action callback) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _systemThemeListeners.Remove(callback);
+        }
+    }
+
+    private static void HookOnce()
+    {
         if (_hooked) return;
         _hooked = true;
 

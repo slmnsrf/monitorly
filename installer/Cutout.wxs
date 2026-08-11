@@ -60,9 +60,54 @@
       </Component>
     </ComponentGroup>
 
+    <!--
+      Uninstall must not leave orphans. Three existed:
+
+      1. The HKCU Run value, which would make Windows try to launch a deleted exe at
+         every logon. Removed below.
+      2. The sensor service. A LocalSystem process outliving the application that
+         installed it is the one genuinely serious leftover here, so uninstall stops and
+         deletes it. It is registered by a separate opt-in script rather than by this
+         package, but removing it is still this package's responsibility.
+      3. %AppData%\Cutout, which includes the WebView2 user data folder and can reach
+         hundreds of MB. Deliberately NOT removed: it also holds the user's config, and
+         silently deleting settings on uninstall is worse than leaving a folder behind.
+         Documented in README instead.
+    -->
+    <ComponentGroup Id="Cleanup" Directory="INSTALLFOLDER">
+      <Component Id="RemoveStartupEntry" Guid="3b8d4f21-6c95-4a72-9d13-5e7f2a8c04b6">
+        <RegistryValue Root="HKCU" Key="Software\Cutout" Name="cleanup" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveRegistryValue Root="HKCU"
+                             Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                             Name="Cutout" />
+      </Component>
+    </ComponentGroup>
+
+    <!--
+      Stop and delete the service on uninstall only. Both are tolerant of it being
+      absent, which is the common case since the service is opt-in.
+    -->
+    <CustomAction Id="StopSensorService"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="[System64Folder]sc.exe stop CutoutSensors"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <CustomAction Id="DeleteSensorService"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="[System64Folder]sc.exe delete CutoutSensors"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopSensorService" Before="DeleteSensorService"
+              Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="DeleteSensorService" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+
     <Feature Id="Main" Title="Cutout" Level="1">
       <ComponentGroupRef Id="ApplicationFiles" />
       <ComponentGroupRef Id="Shortcuts" />
+      <ComponentGroupRef Id="Cleanup" />
     </Feature>
 
   </Package>

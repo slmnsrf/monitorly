@@ -33,6 +33,9 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     public WidgetBridge Bridge => _bridge;
     public bool IsReady => _ready;
 
+    /// <summary>Raised when the browser process dies, so the panel can fall back.</summary>
+    public event EventHandler? RendererLost;
+
     /// <summary>Interactive rects, already clamped to their widgets' cells.</summary>
     public IReadOnlyList<WidgetRect> InteractiveRects { get; private set; } = [];
 
@@ -123,6 +126,12 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         }
 
         _web.MessageReceived += OnShellMessage;
+        _web.ProcessFailed += (_, e) =>
+        {
+            Log.Error($"Widget renderer process failed ({e.ProcessFailedKind}); reporting loss.");
+            _ready = false;
+            RendererLost?.Invoke(this, EventArgs.Empty);
+        };
 
         var done = new TaskCompletionSource<bool>();
         _web.WebView!.NavigationCompleted += (_, e) => done.TrySetResult(e.IsSuccess);

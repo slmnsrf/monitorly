@@ -58,8 +58,10 @@ public partial class PanelWindow : Window
         ApplyTemplate(config.Template);
 
         // Fluent tracks the user's accent colour and light/dark setting, so it has to
-        // react when they change them, not only at startup.
-        ThemeService.OnSystemThemeChanged(() =>
+        // react when they change them, not only at startup. The handle is disposed in
+        // OnClosed; the listener list is static and would otherwise retain every panel
+        // this window's lifetime ever produced.
+        _themeSubscription = ThemeService.OnSystemThemeChanged(() =>
             Dispatcher.BeginInvoke(() => ApplyTemplate(_config.Template)));
 
         // Position in DIPs for the initial show. The AppBar immediately re-places the
@@ -368,6 +370,10 @@ public partial class PanelWindow : Window
             uppercaseLabels = _activeTheme?.UppercaseLabels ?? true
         });
 
+        // Falling back is the whole point of keeping the native renderer: a browser or GPU
+        // process crash must restore working tiles, not leave a blank band.
+        overlay.RendererLost += (_, _) => Dispatcher.BeginInvoke(FallBackToNativeRenderer);
+
         if (await overlay.TryStartAsync(_hwnd, rect, _monitor, themeJson))
         {
             _overlay = overlay;
@@ -379,6 +385,20 @@ public partial class PanelWindow : Window
         {
             await overlay.DisposeAsync();
         }
+    }
+
+    private void FallBackToNativeRenderer()
+    {
+        if (_overlay is null) return;
+
+        Log.Warn($"[{_config.Id}] widget renderer lost; restoring the native tiles.");
+
+        var overlay = _overlay;
+        _overlay = null;
+        NativeHost.Visibility = Visibility.Visible;
+        ApplyLayout();
+
+        _ = overlay.DisposeAsync().AsTask();
     }
 
     public Task PushToWidgetsAsync(IReadOnlyList<Providers.ProviderValue> changed) =>
@@ -617,9 +637,14 @@ public partial class PanelWindow : Window
         _ => PanelEdge.Right
     };
 
+    private IDisposable? _themeSubscription;
+
     protected override void OnClosed(EventArgs e)
     {
         ClosePopover();
+
+        _themeSubscription?.Dispose();
+        _themeSubscription = null;
 
         if (_overlay is not null)
         {

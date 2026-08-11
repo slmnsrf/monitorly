@@ -39,6 +39,13 @@ public sealed class WidgetOverlay : IAsyncDisposable
     public bool IsReady => _host?.IsReady == true;
     public IReadOnlyList<WidgetRect> InteractiveRects => _host?.InteractiveRects ?? [];
 
+    /// <summary>
+    /// Raised when the browser process dies. The panel restores its native tiles in
+    /// response; without this a renderer or GPU-process crash leaves the band blank
+    /// forever, because the native host is hidden once the widget renderer starts.
+    /// </summary>
+    public event EventHandler? RendererLost;
+
     public WidgetOverlay(PanelConfig config, WidgetRegistry registry, string appDataDir)
     {
         _config = config;
@@ -71,7 +78,13 @@ public sealed class WidgetOverlay : IAsyncDisposable
             _hwnd = NativeMethods.CreateWindowEx(
                 (uint)(Win32.WS_EX_NOREDIRECTIONBITMAP | Win32.WS_EX_TOPMOST
                        | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW),
-                "Static", $"CutoutWidgets_{_config.Id}",
+                // "Button", not "Static". STATIC's window procedure returns HTTRANSPARENT
+                // from WM_NCHITTEST, so a STATIC-classed overlay is skipped by hit testing
+                // entirely — the same trap that made the transparency spike report a false
+                // positive (ADR 0003, methodology note). Using it here would also mean the
+                // product shipped a window class the spikes never exercise, since both use
+                // BUTTON. The classes must match or the spikes validate the wrong thing.
+                "Button", $"CutoutWidgets_{_config.Id}",
                 (uint)(Win32.WS_POPUP | Win32.WS_VISIBLE),
                 panelRect.Left, panelRect.Top, panelRect.Width, panelRect.Height,
                 ownerHwnd, 0, 0, 0);
@@ -86,6 +99,7 @@ public sealed class WidgetOverlay : IAsyncDisposable
             NativeMethods.ShowWindow(_hwnd, SW_SHOWNOACTIVATE);
 
             _host = new WidgetPanelHost(_hwnd, _appDataDir, _registry);
+            _host.RendererLost += (_, _) => RendererLost?.Invoke(this, EventArgs.Empty);
 
             var horizontal = PanelWindow.ParseEdge(_config.Edge) is PanelEdge.Top or PanelEdge.Bottom;
             var ok = await _host.InitialiseAsync(

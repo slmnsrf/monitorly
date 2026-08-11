@@ -52,8 +52,16 @@ public static class DefaultConfig
             Providers = new ProvidersConfig
             {
                 System = new SystemProviderConfig { Enabled = true, IntervalMs = 1000 },
-                // Requires the elevated sensor sidecar. Off until the user opts in.
-                Sensor = new SensorProviderConfig { Enabled = false, IntervalMs = 1000 },
+
+                // On. The earlier comment here claimed this "requires the elevated sensor
+                // sidecar", which contradicts ADR 0001: the driverless tier needs neither
+                // elevation nor a driver, and it is where GPU temperature, load, VRAM, fan
+                // and power come from. Leaving it off meant the widgets seeded below were
+                // bound to a provider that was never registered, so every first run showed
+                // two permanently blank tiles that looked like a bug rather than a missing
+                // sensor. Ring0 sensors are suppressed by SensorProvider itself when it
+                // cannot read them, so enabling this is safe unelevated.
+                Sensor = new SensorProviderConfig { Enabled = true, IntervalMs = 1000 },
                 Http = new HttpProviderConfig { Enabled = true, Sources = [] }
             }
         };

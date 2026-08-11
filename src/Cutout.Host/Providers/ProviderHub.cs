@@ -22,6 +22,9 @@ public sealed class ProviderHub : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<string, ProviderValue> _values = new();
 
+    /// <summary>Addresses each provider last published, so staleness is scoped per provider.</summary>
+    private readonly ConcurrentDictionary<IProvider, HashSet<string>> _publishedByProvider = new();
+
     /// <summary>
     /// Raised on a background thread when one or more addresses changed value.
     /// Subscribers that touch UI must marshal themselves.
@@ -93,6 +96,16 @@ public sealed class ProviderHub : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The catalog if it is already built, otherwise null. Lets UI-thread callers avoid
+    /// triggering the build, which walks the hardware tree and can take a second or more.
+    /// </summary>
+    public IReadOnlyDictionary<string, AddressInfo>? CatalogIfBuilt => _catalog;
+
+    /// <summary>Builds the catalog off the caller's thread.</summary>
+    public Task<IReadOnlyDictionary<string, AddressInfo>> BuildCatalogAsync() =>
+        Task.Run(() => Catalog);
+
     /// <summary>Discards the cached catalog, e.g. after hardware topology changes.</summary>
     public void InvalidateCatalog() => _catalog = null;
 
@@ -124,7 +137,7 @@ public sealed class ProviderHub : IAsyncDisposable
 
                 // A provider can succeed overall while some of its sources are dead;
                 // it names those paths rather than throwing away the healthy ones.
-                Publish(provider.Scheme, results, provider.StalePaths);
+                Publish(provider, results, provider.StalePaths);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -140,9 +153,11 @@ public sealed class ProviderHub : IAsyncDisposable
                     1000d * Math.Pow(2, Math.Min(consecutiveFailures - 1, 20)));
                 interval = TimeSpan.FromMilliseconds(backoffMs);
 
-                // The provider stays in the value store; its values just go stale.
-                // A widget bound to a dead provider renders degraded, not blank.
-                MarkStale(provider.Scheme);
+                // Only this provider's own addresses go stale. Two providers share the
+                // "sensor" scheme — the in-process driverless tier and the ring0 service —
+                // so marking the whole scheme would flag the service's CPU package
+                // temperature stale because the in-process GPU read failed, or vice versa.
+                MarkStale(provider);
 
                 Log.Warn($"Provider '{provider.Scheme}' failed ({consecutiveFailures}x): {ex.Message}. " +
                          $"Retrying in {interval.TotalSeconds:0.#}s.");
@@ -165,16 +180,18 @@ public sealed class ProviderHub : IAsyncDisposable
     }
 
     private void Publish(
-        string scheme,
+        IProvider provider,
         IReadOnlyDictionary<string, object?> results,
         IReadOnlySet<string> stalePaths)
     {
         var changed = new List<ProviderValue>();
         var now = DateTimeOffset.UtcNow;
+        var owned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var (path, value) in results)
         {
-            var address = $"{scheme}:{path}";
+            var address = $"{provider.Scheme}:{path}";
+            owned.Add(address);
             var stale = stalePaths.Count > 0 && stalePaths.Contains(path);
             var next = new ProviderValue(address, value, stale, now);
 
@@ -190,18 +207,25 @@ public sealed class ProviderHub : IAsyncDisposable
             changed.Add(next);
         }
 
+        _publishedByProvider[provider] = owned;
+
         if (changed.Count > 0)
             ValuesChanged?.Invoke(this, changed);
     }
 
-    private void MarkStale(string scheme)
+    /// <summary>
+    /// Marks stale only the addresses this provider last published, tracked per provider
+    /// so schemes shared by more than one provider do not contaminate each other.
+    /// </summary>
+    private void MarkStale(IProvider provider)
     {
-        var prefix = scheme + ":";
+        if (!_publishedByProvider.TryGetValue(provider, out var owned) || owned.Count == 0) return;
+
         var changed = new List<ProviderValue>();
 
-        foreach (var (address, value) in _values)
+        foreach (var address in owned)
         {
-            if (!address.StartsWith(prefix, StringComparison.Ordinal) || value.Stale) continue;
+            if (!_values.TryGetValue(address, out var value) || value.Stale) continue;
 
             var staleValue = value with { Stale = true };
             _values[address] = staleValue;

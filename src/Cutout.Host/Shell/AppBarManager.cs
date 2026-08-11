@@ -48,7 +48,9 @@ public sealed class AppBarManager : IDisposable
     /// <summary>Registered so we can re-register the AppBar after an Explorer restart.</summary>
     public uint TaskbarCreatedMessage { get; }
 
-    public RECT CurrentRect => _lastAppliedRect;
+    /// <summary>The rect the window actually occupies, as returned by ABM_SETPOS.</summary>
+    public RECT CurrentRect => _hasAppliedRect ? _appliedWindowRect : default;
+    private RECT _appliedWindowRect;
     public bool IsRegistered => _registered;
 
     /// <summary>Counters surfaced by --diagnostics and asserted by the M1 flicker test.</summary>
@@ -258,7 +260,12 @@ public sealed class AppBarManager : IDisposable
             var confirm = APPBARDATA.Create(_hwnd);
             NativeMethods.SHAppBarMessage(Win32.ABM_WINDOWPOSCHANGED, ref confirm);
 
-            _lastAppliedRect = final;
+            // Store the *queried* rect, not the final one. Guard 1 compares the next
+            // ABM_QUERYPOS result against this, so storing what ABM_SETPOS returned would
+            // mismatch on the following notification whenever the shell adjusts the rect
+            // during SETPOS — costing an extra reposition every cycle.
+            _lastAppliedRect = queried;
+            _appliedWindowRect = final;
             _hasAppliedRect = true;
             RepositionCount++;
 
