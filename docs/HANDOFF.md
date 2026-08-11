@@ -14,6 +14,20 @@ threshold colouring, clickable widgets with sparkline popovers, and the settings
 
 ## Start here
 
+**The narrow blocker is gone.** `--spike-transparency` proved on hardware that
+`WS_EX_TRANSPARENT` composes with `WS_EX_NOREDIRECTIONBITMAP` (see ADR 0003), so the
+click-through state machine is viable on a composition-hosted window and the renderer
+plan does not change shape. What remains of A1 is the rest of the host — alpha-0 through
+a real visual tree, 125%/150% DPI, `WM_DPICHANGED`, resize during
+`AppBarManager.ApplyPosition`, and choosing DispatcherQueue vs raw DComp — which is now
+ordinary work rather than a gamble on an unknown.
+
+Reuse `Diagnostics/TransparencySpike.cs` as the harness: it already creates raw HWNDs on
+a secondary display, pumps messages, and reports per-configuration results. Extend it
+rather than starting over, and **keep a control case in every configuration matrix** —
+see the methodology note in ADR 0003 for why that is not optional.
+
+
 **Sequence position: PLAN.md §14 step 3 (A2b, window abstraction).** Steps 1 and 2 are
 partly done — the lifecycle handlers listed under A0 are now verified except the 30-minute
 idle run, 150%/200% DPI, and physical monitor replug.
