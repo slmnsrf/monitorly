@@ -46,6 +46,11 @@ widget renderers, settings, first run, installer, MSI, and a test suite. See
   transparent background, so the desktop shows through. Native is the default because it
   is also the fallback: if WebView2 is missing or the renderer fails to start, the panel
   keeps working rather than going blank.
+- **Six widgets in the box** — meter, readout, sparkline (history graph), radial gauge,
+  clock and text — plus a shared kit (`kit.css` / `kit.js`) copied into every widget
+  folder, so third-party widgets get the same styling tokens and helpers. Widgets install
+  into `%AppData%\Cutout\widgets` on first run and are never overwritten afterwards, so
+  your edits survive updates.
 - **Widget sandbox**, verified by attacking it. Each widget instance gets its own origin,
   so widgets are cross-origin to each other and to the shell and land in separate renderer
   processes. A hostile test widget cannot fetch, XHR, EventSource, WebSocket, traverse out
@@ -79,8 +84,23 @@ it under the per-user Run key, so it never needs administrator rights.
 Trimming is deliberately off: WPF does not support it, and LibreHardwareMonitorLib reaches
 vendor GPU APIs reflectively.
 
-There is **no MSI yet**. The sensor service is built and protocol-verified but not
-registered, so CPU package temperature is not yet reachable — see below.
+Add `-Msi` to also produce `dist\Cutout-1.0.0-x64.msi` (needs the WiX 5 dotnet tool:
+`dotnet tool install --global wix --version 5.0.2`). WiX 7 is deliberately not used — it
+requires accepting a paid maintenance-fee EULA, which a build script should not agree to
+on anyone's behalf.
+
+### Signing
+
+```powershell
+.\tools\Sign-Cutout.ps1 -PfxPath .\cutout.pfx      # or -Thumbprint for a token/EV cert
+```
+
+**The binaries ship unsigned unless you do this**, and that is the largest remaining
+barrier for a non-technical user: SmartScreen shows "Windows protected your PC" on first
+run, and the per-machine MSI shows an unknown-publisher UAC prompt. Neither is fixable in
+code — both need a certificate. Note that an ordinary OV certificate does not clear
+SmartScreen immediately; reputation accrues per publisher over downloads and time, and
+only EV carries it from the first signature.
 
 ### Sensor service (built, not installed)
 
