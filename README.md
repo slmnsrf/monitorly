@@ -5,8 +5,9 @@ with monitoring widgets. The reserved region behaves as if that part of the scre
 not exist to other applications: maximized windows size around it, it cannot be focused,
 moved or resized, and it does not appear in Alt+Tab or the taskbar.
 
-Status: **M1, M2 complete. Providers, theming and templates working. Renderer, settings UI
-and interaction pending.** See [Milestones](#milestones) and [docs/PLAN.md](docs/PLAN.md).
+Status: **Working end to end.** AppBar reservation, three sensor tiers, native and HTML
+widget renderers, settings, first run, installer, MSI, and a test suite. See
+[Milestones](#milestones), [docs/PLAN.md](docs/PLAN.md) and [docs/HANDOFF.md](docs/HANDOFF.md).
 
 
 ## What works today
@@ -39,6 +40,17 @@ and interaction pending.** See [Milestones](#milestones) and [docs/PLAN.md](docs
   colouring survives every step down. Free positioning was rejected deliberately: a band
   that changes thickness, edge, monitor and DPI has no stable coordinate space, so
   absolute layouts break on the first geometry change.
+- **Two renderers.** `"renderer": "native"` draws built-in WPF tiles — no browser process,
+  lowest cost, and it always works. `"renderer": "widgets"` renders HTML/CSS/JS widgets
+  from `%AppData%\Cutout\widgets` in a composition-hosted WebView2 with a genuinely
+  transparent background, so the desktop shows through. Native is the default because it
+  is also the fallback: if WebView2 is missing or the renderer fails to start, the panel
+  keeps working rather than going blank.
+- **Widget sandbox**, verified by attacking it. Each widget instance gets its own origin,
+  so widgets are cross-origin to each other and to the shell and land in separate renderer
+  processes. A hostile test widget cannot fetch, XHR, EventSource, WebSocket, traverse out
+  of its folder, register a service worker, navigate away, invoke an undeclared action,
+  forge a gesture token, or claim interactive area outside its own cell.
 - **Threshold colouring** from config: `warnAbove` / `criticalAbove` per widget
 - **Address metadata**: bind a widget to an address and the label, unit, and meter range
   fill themselves in
@@ -244,11 +256,24 @@ registration and none afterwards.
 |---|---|---|
 | **M1** | AppBar spike | Done — verified on a 3-monitor mixed-DPI setup (100%/100%/125%), work area reserved on both right and top edges, zero repositions after settle |
 | **M2** | Multi-monitor and lifecycle | Done — device-path resolution with hardware-ID fallback, clean `ABM_REMOVE`, panels added/removed/moved via hot reload without restart. Force-killing the process (`Stop-Process -Force`) left **no** shrunk work area: the reservation was gone on the next check without an Explorer restart |
-| **M3** | WebView2 host | Not started — architecture decided in ADR 0003; the composition spike is the next gate |
+| **M3** | WebView2 host | Done — composition hosting with verified alpha over the desktop, per-instance widget origins, gesture-bound action dispatch, sandbox verified by attack |
 | **M4** | Provider pipeline + first widget | Done for the native renderer — pipeline, per-source backoff, staleness, address metadata, and the `system`, `http` and driverless `sensor` providers |
-| **M5** | Elevation and driver install | Not started — decided in ADRs 0001 and 0002 |
-| **M6** | HTTP provider, hot reload, settings UI | Partial — HTTP provider and hot reload done; settings UI not started |
-| **M7** | Widget packaging and layout | Not started |
+| **M5** | Elevation and driver install | Done — LocalSystem sensor service, demand-start, started unelevated with no UAC prompt after a one-time install |
+| **M6** | HTTP provider, hot reload, settings UI | Done — plus first run and startup registration |
+| **M7** | Widget packaging and layout | Partial — manifest, registry, sandbox and track layout done; no in-app widget install/browse yet |
+
+## Tests
+
+```powershell
+dotnet test tests\Cutout.Tests\Cutout.Tests.csproj
+```
+
+54 tests over the logic that fails silently: secret resolution and redaction, gesture
+tokens and rect clamping, config validation, layout variants, monitor resolution, unit
+formatting, JSONPath and widget path confinement. They are chosen for consequence rather
+than coverage — each asserts a property that was actually got wrong during development, or
+a boundary whose failure produces no error. The suite found a real config-loss bug on its
+first run.
 
 ### Verified on real hardware
 
