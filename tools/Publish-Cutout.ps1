@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Produces a complete, self-contained Cutout distribution.
 
@@ -13,9 +13,13 @@
     vendor GPU APIs reflectively, so a trimmed build would silently lose exactly the
     sensors that make the driverless tier worth having.
 
-    This is not an MSI. It is a folder you can zip. Installing the optional sensor service
-    is a separate, explicitly elevated step, because everything else here runs unelevated
-    by design (docs/decisions/0002-elevation-split.md).
+    The folder alone is a valid distribution -- zip it and it works. Pass -Msi to also
+    produce a Windows Installer package from the same output, so the two can never drift.
+
+    Installing the optional sensor service is a separate, explicitly elevated step, and
+    the MSI deliberately does not do it: putting a LocalSystem process on someone's
+    machine should never be a silent side effect of installing a desktop panel
+    (docs/decisions/0002-elevation-split.md).
 
 .PARAMETER Output
     Destination folder. Defaults to dist\Cutout.
@@ -23,11 +27,18 @@
 .PARAMETER SkipService
     Publish only the UI host. The panel is fully functional without the service; it just
     cannot read CPU package temperature or motherboard fans.
+
+.PARAMETER Msi
+    Also build dist\Cutout-1.0.0-x64.msi. Needs the WiX 5 dotnet tool.
+
+.EXAMPLE
+    .\Publish-Cutout.ps1 -Msi
 #>
 [CmdletBinding()]
 param(
     [string] $Output = "dist\Cutout",
-    [switch] $SkipService
+    [switch] $SkipService,
+    [switch] $Msi
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,7 +66,17 @@ try {
 
     if (Test-Path $Output) {
         Write-Host "Cleaning $Output..."
-        Remove-Item $Output -Recurse -Force
+
+        # Stop-Service returns once the SCM accepts the stop, not once the process has
+        # exited and released its file handles. Wait for the process to actually go, then
+        # retry: antivirus and the search indexer also hold briefly-opened handles.
+        for ($i = 1; $i -le 10; $i++) {
+            if (-not (Get-Process Cutout.SensorService -ErrorAction SilentlyContinue)) {
+                try { Remove-Item $Output -Recurse -Force -ErrorAction Stop; break }
+                catch { if ($i -eq 10) { throw } }
+            }
+            Start-Sleep -Milliseconds 500
+        }
     }
 
     Write-Host "Publishing the UI host (self-contained, x64)..."
@@ -140,4 +161,28 @@ Delete the config to start over from defaults.
 }
 finally {
     Pop-Location
+}
+
+# ------------------------------------------------------------------------------ MSI
+
+# Requires the WiX 5 dotnet tool:  dotnet tool install --global wix --version 5.0.2
+# WiX 7 is deliberately not used: it requires accepting a paid Open Source Maintenance
+# Fee EULA, which is not something a build script should agree to on anyone's behalf.
+if ($Msi) {
+    $wix = Get-Command wix -ErrorAction SilentlyContinue
+    if (-not $wix) { throw "wix not found. Install it: dotnet tool install --global wix --version 5.0.2" }
+
+    # Absolute paths: this block sits outside the Push-Location above, so relative paths
+    # would resolve against the caller's working directory rather than the repo.
+    $wxs = Join-Path $root "installer\Cutout.wxs"
+    $msiPath = Join-Path $root "dist\Cutout-1.0.0-x64.msi"
+
+    Write-Host "Building $msiPath..."
+    & wix build $wxs -arch x64 -o $msiPath
+    if ($LASTEXITCODE -ne 0) { throw "wix build failed." }
+
+    $size = (Get-Item $msiPath).Length / 1MB
+    Write-Host ("  {0}  {1:N1} MB" -f (Split-Path $msiPath -Leaf), $size) -ForegroundColor Green
+    Write-Host "  Installs per-machine to Program Files. The app itself still runs unelevated."
+    Write-Host "  The sensor service is NOT registered by the MSI; that stays an explicit opt-in."
 }

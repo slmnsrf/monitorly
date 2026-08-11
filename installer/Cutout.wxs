@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cutout MSI.
+
+  Installs per-machine into Program Files, which needs elevation for the install itself.
+  The application it installs still runs asInvoker and always will: the UI renders
+  user-authored HTML and JavaScript, so it must never hold administrator rights
+  (docs/decisions/0002-elevation-split.md). Installing is privileged; running is not.
+
+  The optional sensor service is deliberately NOT registered by this package. Registering
+  it is a separate, explicit choice the user makes by running Install-SensorService.ps1,
+  because it is the one component that puts a LocalSystem process on the machine and that
+  should never happen as a silent side effect of installing a desktop panel.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <Package Name="Cutout"
+           Manufacturer="Cutout"
+           Version="1.0.0.0"
+           UpgradeCode="6f3c1a94-2b7e-4d51-9a0c-8e5d7b1f4c33"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <!-- Block downgrades rather than allowing a silent partial overwrite. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Cutout is already installed." />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Windows 10 21H2 is the floor; the AppBar and DPI behaviour below that is untested. -->
+    <Launch Condition="Installed OR (VersionNT &gt;= 603)"
+            Message="Cutout requires Windows 10 or later." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Cutout" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppShortcutFolder" Name="Cutout" />
+    </StandardDirectory>
+
+    <!--
+      Harvested from the published self-contained output, so the MSI and the zip-a-folder
+      distribution are byte-identical in content and cannot drift apart.
+    -->
+    <ComponentGroup Id="ApplicationFiles" Directory="INSTALLFOLDER">
+      <Files Include="..\dist\Cutout\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="Shortcuts" Directory="AppShortcutFolder">
+      <Component Id="StartMenuShortcut" Guid="9c2e5f18-77a3-4b6d-8e91-2f4a6c0d3b57">
+        <Shortcut Id="CutoutShortcut"
+                  Name="Cutout"
+                  Description="A permanent strip of your screen, filled with live system data."
+                  Target="[INSTALLFOLDER]Cutout.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveAppShortcutFolder" Directory="AppShortcutFolder" On="uninstall" />
+        <!-- Per-machine packages still need a per-user keypath for a shortcut component. -->
+        <RegistryValue Root="HKCU" Key="Software\Cutout" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="Cutout" Level="1">
+      <ComponentGroupRef Id="ApplicationFiles" />
+      <ComponentGroupRef Id="Shortcuts" />
+    </Feature>
+
+  </Package>
+</Wix>
