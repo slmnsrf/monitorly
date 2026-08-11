@@ -401,6 +401,9 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     /// <summary>False once the GPU has reset under us and nothing can reach the screen.</summary>
     public bool IsDeviceValid() => _web.IsDeviceValid();
 
+    /// <summary>Tells the browser whether it is on screen; it cannot tell on its own.</summary>
+    public void SetVisible(bool visible) => _web.SetVisible(visible);
+
     public void Resize(int widthPx, int heightPx) => _web.Resize(widthPx, heightPx);
     public void NotifyMoved() => _web.NotifyParentMoved();
     public void SendMouse(int msg, nuint wParam, nint lParam) => _web.SendMouse(msg, wParam, lParam);

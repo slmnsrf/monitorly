@@ -166,6 +166,33 @@ public sealed class CompositionWebHost : IAsyncDisposable
     public double RasterizationScale => _controller?.RasterizationScale ?? 1.0;
 
     /// <summary>
+    /// Tells the browser whether it is on screen.
+    ///
+    /// In composition hosting the host owns this: there is no window for the browser to
+    /// watch, so it cannot work out for itself that it has been hidden. Cutout set it true
+    /// once at startup and never again, which is wrong in both directions. A hidden panel
+    /// went on rendering and compositing frames nobody could see — pure battery and GPU
+    /// cost through every idle period, pause, and fullscreen game. And re-asserting it on
+    /// show is the documented way to bring a browser back that decided it was occluded and
+    /// throttled itself, which is one of the two candidate explanations for a band that
+    /// renders and then quietly stops.
+    /// </summary>
+    public void SetVisible(bool visible)
+    {
+        if (_controller is null) return;
+
+        try
+        {
+            _controller.IsVisible = visible;
+            _device?.Commit();
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Setting composition visibility to {visible} failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// Whether the composition device is still usable.
     ///
     /// A DirectComposition device is lost when the GPU resets — a driver update, a TDR, a

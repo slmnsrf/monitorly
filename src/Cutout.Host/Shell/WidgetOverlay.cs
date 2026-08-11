@@ -557,6 +557,11 @@ public sealed class WidgetOverlay : IAsyncDisposable
 
         NativeMethods.ShowWindow(_hwnd, visible ? Win32.SW_SHOWNOACTIVATE : Win32.SW_HIDE);
 
+        // And tell the browser, which has no window of its own to notice with. Hiding the
+        // window alone left it rendering and compositing frames nobody could see; showing
+        // it alone left a browser that had throttled itself with no signal to come back.
+        _host?.SetVisible(visible);
+
         // Deliberately no version bump on show. The version tracks geometry, and every
         // geometry change routes through Follow whether the overlay is visible or not — so
         // rects measured before hiding are still correct on show. Bumping here would mark
