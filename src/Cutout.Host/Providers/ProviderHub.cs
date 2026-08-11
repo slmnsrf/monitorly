@@ -112,6 +112,16 @@ public sealed class ProviderHub : IAsyncDisposable
     public AddressInfo? Describe(string address) =>
         Catalog.TryGetValue(address, out var info) ? info : null;
 
+    /// <summary>
+    /// Describes an address only if the catalog already exists, otherwise null.
+    ///
+    /// The UI-thread counterpart to <see cref="Describe"/>: a label that is briefly missing
+    /// is a far smaller problem than a window that will not paint until the hardware tree
+    /// has been walked.
+    /// </summary>
+    public AddressInfo? DescribeIfBuilt(string address) =>
+        _catalog is { } catalog && catalog.TryGetValue(address, out var info) ? info : null;
+
     public IReadOnlyDictionary<string, ProviderValue> Snapshot() =>
         _values.ToDictionary(kv => kv.Key, kv => kv.Value);
 

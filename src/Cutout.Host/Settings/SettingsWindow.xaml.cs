@@ -35,7 +35,7 @@ public partial class SettingsWindow : Window
         _activePanelId = _host.Config.Current.Panels.FirstOrDefault()?.Id ?? "";
 
         BuildPanelsTab();
-        BuildAddressList();
+        BuildAddressListAsync();
         RefreshWidgetList();
         BuildSystemTab();
 
@@ -187,7 +187,9 @@ public partial class SettingsWindow : Window
         foreach (var widget in panel.Widgets)
         {
             widget.Inputs.TryGetValue("value", out var address);
-            var info = address is not null ? _host.Hub?.Describe(address) : null;
+            // Never the building overload: this runs during window construction, and
+            // BuildAddressListAsync calls back here once the catalog exists.
+            var info = address is not null ? _host.Hub?.DescribeIfBuilt(address) : null;
             var live = address is not null ? _host.Hub?.Get(address) : null;
 
             var text = $"{info?.DisplayName ?? widget.InstanceId}   ({widget.WidgetId})";
@@ -246,11 +248,52 @@ public partial class SettingsWindow : Window
 
     private sealed record AddressRow(AddressInfo Info, string Search);
 
-    private void BuildAddressList()
+    /// <summary>
+    /// Fills the Data tab, building the address catalog off the UI thread if it does not
+    /// exist yet.
+    ///
+    /// Building it enumerates every provider's addresses, which for the sensor provider
+    /// means walking the hardware tree under a lock. Doing that inline froze the settings
+    /// window during construction — for a fraction of a second on this machine, and for
+    /// however long the slowest sensor stack on someone else's takes.
+    /// </summary>
+    private async void BuildAddressListAsync()
     {
         _allRows.Clear();
-        var catalog = _host.Hub?.Catalog;
-        if (catalog is null) return;
+        AddressList.Items.Clear();
+
+        if (_host.Hub is not { } hub) return;
+
+        var catalog = hub.CatalogIfBuilt;
+        if (catalog is null)
+        {
+            AddressList.Items.Add("Reading available data sources…");
+            try
+            {
+                catalog = await hub.BuildCatalogAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Building the address catalog failed.", ex);
+                AddressList.Items.Clear();
+                AddressList.Items.Add("Could not read available data sources; see the log.");
+                return;
+            }
+
+            // The window can be closed while the catalog is still being built.
+            if (!IsLoaded) return;
+
+            // The Widgets tab rendered without metadata while this was in flight, so its
+            // entries showed instance ids instead of display names. Redraw it now.
+            RefreshWidgetList();
+        }
+
+        Populate(catalog);
+    }
+
+    private void Populate(IReadOnlyDictionary<string, AddressInfo> catalog)
+    {
+        _allRows.Clear();
 
         foreach (var info in catalog.Values
                      .OrderBy(v => v.Category, StringComparer.OrdinalIgnoreCase)
@@ -485,7 +528,7 @@ public partial class SettingsWindow : Window
         _host.ReloadNow();
         _activePanelId = _host.Config.Current.Panels.FirstOrDefault()?.Id ?? "";
         BuildPanelsTab();
-        BuildAddressList();
+        BuildAddressListAsync();
         RefreshWidgetList();
         Status("Reloaded from disk.");
     }

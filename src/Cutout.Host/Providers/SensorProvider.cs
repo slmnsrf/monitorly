@@ -34,6 +34,10 @@ public sealed class SensorProvider : IProvider
     private readonly object _gate = new();
     private bool _opened;
     private bool _disposed;
+    private Task? _openTask;
+
+    /// <summary>How long to wait for the hardware tree to open before giving up on a pass.</summary>
+    private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>True when the ring0 driver is present, so ring0 sensors may work.</summary>
     public static bool Ring0Available { get; private set; }
@@ -95,17 +99,47 @@ public sealed class SensorProvider : IProvider
                      "the sensor service (see docs/decisions/0001-sensor-driver.md).");
     }
 
-    private void EnsureOpen()
+    /// <summary>
+    /// Opens the hardware tree, bounded. False means it is not ready yet, not that it
+    /// failed permanently.
+    ///
+    /// Open() probes every SuperIO chip, SMBus device and GPU on the machine, so it can
+    /// wedge in exactly the ways the sensor read below can — and it holds the gate that
+    /// Describe() needs, which is what the settings window waits on to list addresses.
+    /// Unbounded, one stuck probe took the catalog with it.
+    ///
+    /// The in-flight task is reused rather than restarted: LibreHardwareMonitorLib is not
+    /// thread safe, and a second Open() running concurrently with a wedged first one would
+    /// be a data race inside it.
+    /// </summary>
+    private bool EnsureOpen()
     {
-        if (_opened) return;
+        if (_opened) return true;
 
-        // Open() enumerates hardware and can take a second or more. It runs on the
-        // provider's background poll task, never the UI thread.
-        _computer.Open();
+        _openTask ??= Task.Run(() =>
+        {
+            _computer.Open();
+            foreach (var hw in _computer.Hardware)
+                Log.Debug($"  sensor hardware: {hw.HardwareType} '{hw.Name}'");
+        });
+
+        if (!_openTask.Wait(OpenTimeout))
+        {
+            Log.Warn($"Opening the hardware tree exceeded {OpenTimeout.TotalSeconds:0}s; " +
+                     "sensors are unavailable for now. A SuperIO or SMBus probe is probably wedged.");
+            return false;
+        }
+
+        if (_openTask.IsFaulted)
+        {
+            Log.Warn("Opening the hardware tree failed: " +
+                     $"{_openTask.Exception?.GetBaseException().Message}");
+            _openTask = null;   // a later attempt may succeed, e.g. after a driver install
+            return false;
+        }
+
         _opened = true;
-
-        foreach (var hw in _computer.Hardware)
-            Log.Debug($"  sensor hardware: {hw.HardwareType} '{hw.Name}'");
+        return true;
     }
 
     public Task<IReadOnlyDictionary<string, object?>> PollAsync(CancellationToken ct)
@@ -118,7 +152,8 @@ public sealed class SensorProvider : IProvider
         {
             if (_disposed) return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
 
-            EnsureOpen();
+            if (!EnsureOpen())
+                return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
 
             // Bounded, for the same reason the sensor service bounds its own read: this
             // library can wedge inside SuperIO and SMBus reads, and it contends a global
@@ -181,12 +216,10 @@ public sealed class SensorProvider : IProvider
         {
             if (_disposed) return list;
 
-            try { EnsureOpen(); }
-            catch (Exception ex)
-            {
-                Log.Debug($"Sensor describe could not open hardware: {ex.Message}");
-                return list;
-            }
+            // EnsureOpen reports rather than throws, and an empty description is the right
+            // answer: the catalog then has no sensor addresses, and PanelViewModel renders
+            // any widget bound to one as unavailable with a reason.
+            if (!EnsureOpen()) return list;
 
             var flat = new List<IHardware>();
             foreach (var hw in _computer.Hardware) Flatten(hw, flat);

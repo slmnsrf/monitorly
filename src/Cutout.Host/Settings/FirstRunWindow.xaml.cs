@@ -92,18 +92,34 @@ public partial class FirstRunWindow : Window
     /// surprisingly good, and saying so is the difference between "it shows CPU load"
     /// and "it shows my GPU temperature with no driver".
     /// </summary>
-    private void DescribeSensors()
+    /// <remarks>
+    /// Built off the UI thread, and the generic sentence is shown until it finishes. This
+    /// is the very first window a user sees, so it is the worst possible place to block on
+    /// walking the hardware tree — and the specific line is a nicety, not information the
+    /// user is waiting for.
+    /// </remarks>
+    private async void DescribeSensors()
     {
-        var catalog = _host.Hub?.Catalog;
-        var gpuTemp = catalog?.Values.FirstOrDefault(v =>
+        SensorLine.Text =
+            "It is already reading live CPU, memory, network and disk data with no driver and no " +
+            "administrator rights.";
+
+        if (_host.Hub is not { } hub) return;
+
+        IReadOnlyDictionary<string, AddressInfo> catalog;
+        try { catalog = hub.CatalogIfBuilt ?? await hub.BuildCatalogAsync(); }
+        catch (Exception ex) { Log.Debug($"Sensor summary unavailable: {ex.Message}"); return; }
+
+        if (!IsLoaded) return;
+
+        var gpuTemp = catalog.Values.FirstOrDefault(v =>
             v.Available && v.Address.StartsWith("sensor:gpu", StringComparison.OrdinalIgnoreCase)
             && v.Kind == ValueKind.Temperature);
 
-        SensorLine.Text = gpuTemp is not null
-            ? $"It is already reading live hardware — including {gpuTemp.DisplayName} — with no driver " +
-              "and no administrator rights."
-            : "It is already reading live CPU, memory, network and disk data with no driver and no " +
-              "administrator rights.";
+        if (gpuTemp is not null)
+            SensorLine.Text =
+                $"It is already reading live hardware — including {gpuTemp.DisplayName} — with no driver " +
+                "and no administrator rights.";
     }
 
     private void OnMonitorChanged(object sender, SelectionChangedEventArgs e)
