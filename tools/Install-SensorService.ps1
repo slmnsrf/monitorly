@@ -119,14 +119,22 @@ if ($LASTEXITCODE -ne 0) { throw "sc.exe create failed with exit code $LASTEXITC
 #
 # Grants Interactive Users:
 #   CC SERVICE_QUERY_CONFIG   LC SERVICE_QUERY_STATUS   SW SERVICE_ENUMERATE_DEPENDENTS
-#   RP SERVICE_START          LO SERVICE_INTERROGATE    RC READ_CONTROL
+#   RP SERVICE_START          WP SERVICE_STOP           LO SERVICE_INTERROGATE
+#   RC READ_CONTROL
 #
-# Deliberately NOT granted: WP (SERVICE_STOP), DT (SERVICE_PAUSE_CONTINUE) and
-# WD/WO (change DACL/owner). A user may start the service and read from it; they may not
-# stop it out from under another session, nor rewrite its permissions.
+# Stop is granted, after initially withholding it. The reasoning for withholding was
+# "do not let a user stop it out from under another session", which does not survive
+# contact with reality: this is a single-user desktop utility, a user who can start a
+# service should be able to stop it, and the service holds a kernel driver handle that
+# contends a global ISA-bus mutex with other monitoring tools -- so being unable to stop
+# it is a real problem, not a theoretical one. It also made the app impossible to update
+# without elevation, because the running service locks its own binary.
+#
+# Still NOT granted: DT (SERVICE_PAUSE_CONTINUE), and WD/WO (change DACL/owner). Being
+# able to rewrite the service's permissions would make every restriction above advisory.
 $sddl = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)' +      # LocalSystem: full
         '(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)' + # Administrators: full, including delete
-        '(A;;CCLCSWRPLORC;;;IU)' +               # Interactive users: query + start
+        '(A;;CCLCSWRPWPLORC;;;IU)' +             # Interactive users: query, start, stop
         '(A;;CCLCSWLOCRRC;;;SU)' +               # Service accounts: query only
         'S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'  # audit failures
 
