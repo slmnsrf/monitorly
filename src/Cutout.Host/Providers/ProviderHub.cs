@@ -1,0 +1,236 @@
+using System.Collections.Concurrent;
+using Cutout.Diagnostics;
+
+namespace Cutout.Providers;
+
+/// <summary>
+/// Owns every provider's polling loop, the resolved value store, and the failure
+/// backoff policy.
+///
+/// Spec section 7 rules enforced here:
+///   - each provider polls on its own interval on a background thread, never the UI thread
+///   - a throwing provider enters exponential backoff (1s, 2s, 4s ... capped at 5min)
+///     and reports stale state rather than disappearing
+///   - only changed values are broadcast; the whole state is not re-sent every tick
+/// </summary>
+public sealed class ProviderHub : IAsyncDisposable
+{
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
+
+    private readonly List<IProvider> _providers = [];
+    private readonly List<Task> _loops = [];
+    private readonly CancellationTokenSource _cts = new();
+    private readonly ConcurrentDictionary<string, ProviderValue> _values = new();
+
+    /// <summary>
+    /// Raised on a background thread when one or more addresses changed value.
+    /// Subscribers that touch UI must marshal themselves.
+    /// </summary>
+    public event EventHandler<IReadOnlyList<ProviderValue>>? ValuesChanged;
+
+    public event EventHandler<ProviderFault>? ProviderFaulted;
+
+    public IReadOnlyCollection<IProvider> Providers => _providers;
+
+    public void Register(IProvider provider)
+    {
+        _providers.Add(provider);
+        provider.Faulted += (_, fault) => ProviderFaulted?.Invoke(this, fault);
+        Log.Info($"Provider registered: {provider.Scheme} @ {provider.IntervalMs}ms");
+    }
+
+    public void Start()
+    {
+        foreach (var p in _providers)
+            _loops.Add(Task.Run(() => PollLoopAsync(p, _cts.Token)));
+
+        Log.Info($"Provider hub started with {_providers.Count} provider(s).");
+    }
+
+    public ProviderValue? Get(string address) =>
+        _values.TryGetValue(address, out var v) ? v : null;
+
+    private IReadOnlyDictionary<string, AddressInfo>? _catalog;
+
+    /// <summary>
+    /// Every address the registered providers can produce, scheme-qualified, including
+    /// addresses that exist but are currently unreadable. This is what lets a widget
+    /// binding auto-fill its label, unit and range, and what the settings picker
+    /// browses instead of showing bare slugs.
+    ///
+    /// Built once on demand: describing sensors walks the hardware tree.
+    /// </summary>
+    public IReadOnlyDictionary<string, AddressInfo> Catalog
+    {
+        get
+        {
+            if (_catalog is not null) return _catalog;
+
+            var map = new Dictionary<string, AddressInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var provider in _providers)
+            {
+                IReadOnlyList<AddressInfo> described;
+                try
+                {
+                    described = provider.Describe();
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"Provider '{provider.Scheme}' failed to describe its addresses: {ex.Message}");
+                    continue;
+                }
+
+                foreach (var info in described)
+                {
+                    var qualified = info with { Address = $"{provider.Scheme}:{info.Address}" };
+                    map[qualified.Address] = qualified;
+                }
+            }
+
+            Log.Info($"Address catalog built: {map.Count} address(es), " +
+                     $"{map.Values.Count(v => !v.Available)} unavailable.");
+            return _catalog = map;
+        }
+    }
+
+    /// <summary>Discards the cached catalog, e.g. after hardware topology changes.</summary>
+    public void InvalidateCatalog() => _catalog = null;
+
+    public AddressInfo? Describe(string address) =>
+        Catalog.TryGetValue(address, out var info) ? info : null;
+
+    public IReadOnlyDictionary<string, ProviderValue> Snapshot() =>
+        _values.ToDictionary(kv => kv.Key, kv => kv.Value);
+
+    // ----------------------------------------------------------------- the loop
+
+    private async Task PollLoopAsync(IProvider provider, CancellationToken ct)
+    {
+        var consecutiveFailures = 0;
+
+        while (!ct.IsCancellationRequested)
+        {
+            var interval = TimeSpan.FromMilliseconds(Math.Max(100, provider.IntervalMs));
+
+            try
+            {
+                var results = await provider.PollAsync(ct).ConfigureAwait(false);
+
+                if (consecutiveFailures > 0)
+                {
+                    Log.Info($"Provider '{provider.Scheme}' recovered after {consecutiveFailures} failure(s).");
+                    consecutiveFailures = 0;
+                }
+
+                // A provider can succeed overall while some of its sources are dead;
+                // it names those paths rather than throwing away the healthy ones.
+                Publish(provider.Scheme, results, provider.StalePaths);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                consecutiveFailures++;
+
+                // 1s, 2s, 4s, 8s ... capped at 5 minutes.
+                var backoffMs = Math.Min(
+                    MaxBackoff.TotalMilliseconds,
+                    1000d * Math.Pow(2, Math.Min(consecutiveFailures - 1, 20)));
+                interval = TimeSpan.FromMilliseconds(backoffMs);
+
+                // The provider stays in the value store; its values just go stale.
+                // A widget bound to a dead provider renders degraded, not blank.
+                MarkStale(provider.Scheme);
+
+                Log.Warn($"Provider '{provider.Scheme}' failed ({consecutiveFailures}x): {ex.Message}. " +
+                         $"Retrying in {interval.TotalSeconds:0.#}s.");
+
+                ProviderFaulted?.Invoke(this, new ProviderFault(
+                    provider.Scheme, ex.Message, ex, consecutiveFailures, interval));
+            }
+
+            try
+            {
+                await Task.Delay(interval, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+
+        Log.Debug($"Provider loop for '{provider.Scheme}' exited.");
+    }
+
+    private void Publish(
+        string scheme,
+        IReadOnlyDictionary<string, object?> results,
+        IReadOnlySet<string> stalePaths)
+    {
+        var changed = new List<ProviderValue>();
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var (path, value) in results)
+        {
+            var address = $"{scheme}:{path}";
+            var stale = stalePaths.Count > 0 && stalePaths.Contains(path);
+            var next = new ProviderValue(address, value, stale, now);
+
+            // Only broadcast genuine changes. At a 1s interval with a dozen addresses
+            // most ticks change nothing, and re-broadcasting would wake the UI thread
+            // and the WebView2 bridge for no reason.
+            if (_values.TryGetValue(address, out var prev)
+                && prev.Stale == stale
+                && Equals(prev.Value, value))
+                continue;
+
+            _values[address] = next;
+            changed.Add(next);
+        }
+
+        if (changed.Count > 0)
+            ValuesChanged?.Invoke(this, changed);
+    }
+
+    private void MarkStale(string scheme)
+    {
+        var prefix = scheme + ":";
+        var changed = new List<ProviderValue>();
+
+        foreach (var (address, value) in _values)
+        {
+            if (!address.StartsWith(prefix, StringComparison.Ordinal) || value.Stale) continue;
+
+            var staleValue = value with { Stale = true };
+            _values[address] = staleValue;
+            changed.Add(staleValue);
+        }
+
+        if (changed.Count > 0)
+            ValuesChanged?.Invoke(this, changed);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _cts.CancelAsync();
+
+        try
+        {
+            await Task.WhenAll(_loops).WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Provider loops did not all stop cleanly: {ex.Message}");
+        }
+
+        foreach (var p in _providers)
+        {
+            try { p.Dispose(); }
+            catch (Exception ex) { Log.Debug($"Provider '{p.Scheme}' dispose threw: {ex.Message}"); }
+        }
+
+        _cts.Dispose();
+    }
+}

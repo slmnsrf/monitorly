@@ -1,0 +1,701 @@
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Cutout.Config;
+using Cutout.Diagnostics;
+using Cutout.Providers;
+using Cutout.Tray;
+
+namespace Cutout.Shell;
+
+/// <summary>
+/// Wires everything together: config, monitors, panels, providers, tray, fullscreen
+/// policy. Owns the application lifetime.
+/// </summary>
+public sealed class AppHost : IAsyncDisposable
+{
+    private readonly Dispatcher _dispatcher;
+    private readonly string _appDataDir;
+    private readonly ConfigStore _configStore;
+    private readonly Dictionary<string, PanelWindow> _panels = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Serialized panel config per panel id, so hot reload only rebuilds what changed.</summary>
+    private readonly Dictionary<string, string> _panelFingerprints = new(StringComparer.OrdinalIgnoreCase);
+
+    private ProviderHub? _hub;
+    private TrayIcon? _tray;
+    private FullscreenWatcher? _fullscreen;
+    private bool _paused;
+    private bool _disposed;
+
+    /// <summary>
+    /// Panels that are configured but whose monitor is not currently attached.
+    ///
+    /// Without this, a panel bound to a display that is absent at startup was skipped
+    /// and never retried: WM_DISPLAYCHANGE only reaches panels that already exist, so
+    /// a laptop docked after launch never got its panel until someone touched config.
+    /// The same path covers unplug/replug and RDP reconnect, where displays come back
+    /// with different device paths.
+    /// </summary>
+    private readonly Dictionary<string, PanelConfig> _pendingPanels = new(StringComparer.OrdinalIgnoreCase);
+
+    private DispatcherTimer? _topologyDebounce;
+    private SystemMessageWindow? _messageWindow;
+    private bool _displayOff;
+    private bool _sessionLocked;
+
+    /// <summary>Set by <c>--settings</c>; opens the settings window once panels exist.</summary>
+    public bool OpenSettingsOnStart { get; init; }
+
+    public IReadOnlyDictionary<string, PanelWindow> Panels => _panels;
+    public ConfigStore Config => _configStore;
+    public ProviderHub? Hub => _hub;
+
+    public AppHost(Dispatcher dispatcher, string appDataDir)
+    {
+        _dispatcher = dispatcher;
+        _appDataDir = appDataDir;
+        _configStore = new ConfigStore(Path.Combine(appDataDir, "config.json"), dispatcher);
+    }
+
+    public void Start()
+    {
+        var load = _configStore.Load();
+        if (!load.Ok)
+        {
+            foreach (var e in load.Errors) Log.Error($"Config error: {e}");
+            MessageBox.Show(
+                "Cutout could not start because config.json is invalid:\n\n" +
+                string.Join("\n", load.Errors) +
+                $"\n\nFile: {_configStore.Path}",
+                "Cutout", MessageBoxButton.OK, MessageBoxImage.Error);
+            Application.Current.Shutdown(1);
+            return;
+        }
+
+        var config = load.Config!;
+
+        StartProviders(config);
+        BuildPanels(config);
+
+        _tray = new TrayIcon(this);
+        _tray.Show();
+
+        _fullscreen = new FullscreenWatcher(_dispatcher);
+        _fullscreen.StateChanged += OnFullscreenChanged;
+        _fullscreen.Start();
+
+        StartSystemWatchers();
+
+        _configStore.Reloaded += (_, cfg) => _dispatcher.Invoke(() => ApplyReloadedConfig(cfg));
+        _configStore.ReloadFailed += (_, errors) =>
+            _dispatcher.Invoke(() => _tray?.ShowConfigError(errors));
+        _configStore.StartWatching();
+
+        Log.Info($"Started with {_panels.Count} panel(s).");
+
+        if (OpenSettingsOnStart) _dispatcher.BeginInvoke(OpenSettings);
+
+        // First run: explain the reservation rather than silently resizing the user's
+        // desktop. Deferred to Background priority so the band is already painted and
+        // showing live data when the window appears.
+        if (_configStore.WasSeeded && config.Panels.FirstOrDefault() is { } firstPanel)
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                try
+                {
+                    var window = new Settings.FirstRunWindow(this, firstPanel);
+                    PlaceOnPanelMonitor(window, firstPanel.Id);
+                    window.Show();
+                    window.Activate();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("First run window failed to open", ex);
+                }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- providers
+
+    private void StartProviders(CutoutConfig config)
+    {
+        _hub = new ProviderHub();
+
+        if (config.Providers.System.Enabled)
+            _hub.Register(new SystemProvider(config.Providers.System.IntervalMs));
+
+        if (config.Providers.Http.Enabled && config.Providers.Http.Sources.Count > 0)
+            _hub.Register(new HttpProvider(config.Providers.Http, _appDataDir));
+
+        if (config.Providers.Sensor.Enabled)
+        {
+            // Constructing this opens hardware, which can take a second, so it is
+            // deliberately not on the startup path's critical section. A failure here
+            // (missing vendor DLL, hostile driver state) must not stop the app.
+            try
+            {
+                _hub.Register(new SensorProvider(
+                    config.Providers.Sensor.IntervalMs,
+                    config.Providers.Sensor.IncludeRing0));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Sensor provider failed to initialise; continuing without it.", ex);
+            }
+
+            // The ring0 tier. Registered unconditionally: its absence is the normal case
+            // and it reports that quietly rather than faulting, so there is nothing for
+            // the user to configure when the service is not installed.
+            try
+            {
+                _hub.Register(new SensorServiceProvider(config.Providers.Sensor.IntervalMs));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Sensor service provider failed to initialise.", ex);
+            }
+        }
+
+        _hub.ValuesChanged += OnValuesChanged;
+        _hub.ProviderFaulted += (_, fault) =>
+            _dispatcher.BeginInvoke(() => _tray?.ShowProviderFault(fault));
+
+        _hub.Start();
+    }
+
+    private void OnValuesChanged(object? sender, IReadOnlyList<ProviderValue> changed)
+    {
+        if (_disposed || _paused) return;
+
+        // Fires on a provider's background thread. Marshal once for the whole batch
+        // rather than per value, and at Background priority so a burst of updates
+        // never competes with input or rendering.
+        _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            foreach (var panel in _panels.Values)
+                panel.ViewModel.ApplyValues(changed);
+        });
+    }
+
+    // ------------------------------------------------------------------- panels
+
+    private void BuildPanels(CutoutConfig config)
+    {
+        var monitors = MonitorResolver.Enumerate();
+        Log.Info($"Displays detected: {monitors.Count}");
+        foreach (var m in monitors) Log.Info($"  {m}");
+
+        foreach (var panelConfig in config.Panels)
+        {
+            CreatePanel(panelConfig, monitors);
+            _panelFingerprints[panelConfig.Id] = Fingerprint(panelConfig);
+        }
+    }
+
+    private void CreatePanel(PanelConfig panelConfig, IReadOnlyList<MonitorInfo> monitors)
+    {
+        var monitor = MonitorResolver.Resolve(panelConfig.Monitor?.DevicePath, monitors);
+        if (monitor is null)
+        {
+            // Park it rather than drop it. RefreshTopology retries every pending panel
+            // whenever the display configuration changes.
+            _pendingPanels[panelConfig.Id] = panelConfig;
+            Log.Warn($"[{panelConfig.Id}] no monitor available; panel is pending until one appears.");
+            return;
+        }
+
+        _pendingPanels.Remove(panelConfig.Id);
+
+        var vm = new PanelViewModel();
+        vm.LoadWidgets(panelConfig.Widgets, _hub?.Catalog);
+        vm.StatusLine = $"{monitor.FriendlyName} · {panelConfig.Edge} · {panelConfig.ThicknessDip:0}dip";
+
+        var panel = new PanelWindow(panelConfig, monitor, vm);
+        panel.WidgetActivated += (_, tile) => OnWidgetActivated(panel, panelConfig, tile);
+        panel.Show();
+
+        _panels[panelConfig.Id] = panel;
+
+        // Seed from the current snapshot so a panel created mid-session is populated
+        // immediately rather than waiting for the next change on every address.
+        if (_hub is not null)
+        {
+            var seed = _hub.Snapshot().Values.ToList();
+            if (seed.Count > 0) vm.ApplyValues(seed);
+        }
+    }
+
+    private void DestroyPanel(string panelId)
+    {
+        if (!_panels.TryGetValue(panelId, out var panel)) return;
+
+        Log.Info($"[{panelId}] tearing down.");
+        panel.Close();          // OnClosed disposes the AppBarManager, which calls ABM_REMOVE
+        _panels.Remove(panelId);
+        _panelFingerprints.Remove(panelId);
+    }
+
+    /// <summary>
+    /// Applies a hot-reloaded config. Only panels whose configuration actually changed
+    /// are rebuilt, because rebuilding an AppBar churns the work area and every open
+    /// window resizes twice.
+    /// </summary>
+    private void ApplyReloadedConfig(CutoutConfig config)
+    {
+        var monitors = MonitorResolver.Enumerate();
+        var incoming = config.Panels.ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var removedId in _panels.Keys.Except(incoming.Keys, StringComparer.OrdinalIgnoreCase).ToList())
+            DestroyPanel(removedId);
+
+        foreach (var (id, panelConfig) in incoming)
+        {
+            var fingerprint = Fingerprint(panelConfig);
+
+            if (_panelFingerprints.TryGetValue(id, out var existing) && existing == fingerprint)
+                continue;   // genuinely unchanged, leave it alone
+
+            if (_panels.ContainsKey(id)) DestroyPanel(id);
+
+            CreatePanel(panelConfig, monitors);
+            _panelFingerprints[id] = fingerprint;
+            Log.Info($"[{id}] rebuilt from reloaded config.");
+        }
+
+        _tray?.ClearError();
+    }
+
+    private static string Fingerprint(PanelConfig panel) =>
+        JsonSerializer.Serialize(panel, CutoutConfig.JsonOptions);
+
+    // -------------------------------------------------------------- interaction
+
+    /// <summary>
+    /// Builds the contextual actions for a clicked widget and shows the popover.
+    ///
+    /// The action list is assembled <b>host-side</b> from config, never from anything a
+    /// widget supplied. When widget-authored actions land, the widget will be able to
+    /// send only an action id plus a host-minted, gesture-bound token — never a command
+    /// string — so that a widget can neither invent an action nor fire one without a
+    /// real click. See PLAN section 4.
+    /// </summary>
+    private void OnWidgetActivated(PanelWindow panel, PanelConfig panelConfig, WidgetTile tile)
+    {
+        var actions = new List<PopoverAction>();
+
+        if (tile.Unavailable)
+        {
+            actions.Add(new PopoverAction(
+                "Why is this unavailable?", "",
+                () => MessageBox.Show(
+                    tile.UnavailableReason ?? "This value cannot be read in this process.",
+                    "Cutout", MessageBoxButton.OK, MessageBoxImage.Information)));
+        }
+
+        actions.Add(new PopoverAction("Copy value", "", () =>
+        {
+            try { Clipboard.SetText($"{tile.DisplayValue} {tile.Unit}".Trim()); }
+            catch (Exception ex) { Log.Debug($"Clipboard set failed: {ex.Message}"); }
+        }));
+
+        actions.Add(new PopoverAction("Copy address", "", () =>
+        {
+            try { Clipboard.SetText(tile.SourceDescription); }
+            catch (Exception ex) { Log.Debug($"Clipboard set failed: {ex.Message}"); }
+        }));
+
+        // Cycling the template from the panel is the fastest way to see the four looks,
+        // and it writes back to config so the choice survives a restart.
+        actions.Add(new PopoverAction("Next template", "",
+            () => CycleTemplate(panelConfig.Id)));
+
+        actions.Add(new PopoverAction("Hide this widget", "",
+            () => RemoveWidget(panelConfig.Id, tile.InstanceId)));
+
+        actions.Add(new PopoverAction("Edit config…", "", OpenSettings));
+
+        panel.ShowPopover(tile, actions);
+    }
+
+    /// <summary>Rotates the panel's template and persists it.</summary>
+    public void CycleTemplate(string panelId)
+    {
+        var config = _configStore.Current;
+        var panelConfig = config.Panels.FirstOrDefault(p =>
+            string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+        if (panelConfig is null) return;
+
+        var all = Theming.Templates.All();
+        var index = all.ToList().FindIndex(t =>
+            string.Equals(t.Id, panelConfig.Template, StringComparison.OrdinalIgnoreCase));
+        panelConfig.Template = all[(index + 1 + all.Count) % all.Count].Id;
+
+        // Apply live rather than waiting for the file watcher, then persist. Applying a
+        // template never rebuilds the window, so the AppBar is untouched.
+        if (_panels.TryGetValue(panelId, out var panel))
+        {
+            panel.ApplyTemplate(panelConfig.Template);
+            _panelFingerprints[panelId] = Fingerprint(panelConfig);
+        }
+
+        _configStore.Save(config);
+        Log.Info($"[{panelId}] template -> {panelConfig.Template}");
+    }
+
+    private void RemoveWidget(string panelId, string instanceId)
+    {
+        var config = _configStore.Current;
+        var panelConfig = config.Panels.FirstOrDefault(p =>
+            string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+        if (panelConfig is null) return;
+
+        var removed = panelConfig.Widgets.RemoveAll(w =>
+            string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0) return;
+
+        if (_panels.TryGetValue(panelId, out var panel))
+        {
+            panel.ViewModel.LoadWidgets(panelConfig.Widgets, _hub?.Catalog);
+            if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
+            SeedFromSnapshot(panel.ViewModel);
+            _panelFingerprints[panelId] = Fingerprint(panelConfig);
+        }
+
+        _configStore.Save(config);
+        Log.Info($"[{panelId}] widget '{instanceId}' removed.");
+    }
+
+    private void SeedFromSnapshot(PanelViewModel vm)
+    {
+        if (_hub is null) return;
+        var seed = _hub.Snapshot().Values.ToList();
+        if (seed.Count > 0) vm.ApplyValues(seed);
+    }
+
+    // --------------------------------------------------------- system watchers
+
+    /// <summary>
+    /// Global system hooks. These must exist at the host level, not on a panel window:
+    /// the cases that matter most are precisely the ones where no panel window exists
+    /// (monitor absent at startup, every display gone during an RDP disconnect).
+    /// </summary>
+    private void StartSystemWatchers()
+    {
+        _topologyDebounce = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            // A display change storms events; one settle is enough, and it must be
+            // longer than the AppBar's own 250ms debounce so the two do not interleave.
+            Interval = TimeSpan.FromMilliseconds(600)
+        };
+        _topologyDebounce.Tick += (_, _) =>
+        {
+            _topologyDebounce!.Stop();
+            RefreshTopology("display-settings-changed");
+        };
+
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+        _messageWindow = new SystemMessageWindow();
+        _messageWindow.DisplayPowerChanged += (_, off) =>
+        {
+            _displayOff = off;
+            Log.Info($"Display {(off ? "off" : "on")}; idle={ShouldIdle}.");
+            _dispatcher.BeginInvoke(ApplyIdleState);
+        };
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        _dispatcher.BeginInvoke(() =>
+        {
+            _topologyDebounce?.Stop();
+            _topologyDebounce?.Start();
+        });
+    }
+
+    /// <summary>
+    /// Re-resolves every panel against the current display set. Panels whose monitor
+    /// has gone are torn down and parked; parked panels whose monitor has returned are
+    /// recreated. Hiding a panel whose monitor vanished is not enough — its AppBar
+    /// reservation must be released too.
+    /// </summary>
+    private void RefreshTopology(string reason)
+    {
+        if (_disposed) return;
+
+        var monitors = MonitorResolver.Enumerate();
+        Log.Info($"Topology refresh ({reason}): {monitors.Count} display(s).");
+
+        // Hardware may have changed underneath the sensor provider.
+        _hub?.InvalidateCatalog();
+
+        foreach (var panelId in _panels.Keys.ToList())
+        {
+            var panel = _panels[panelId];
+            var panelConfig = _configStore.Current.Panels
+                .FirstOrDefault(p => string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+
+            if (panelConfig is null) continue;
+
+            if (MonitorResolver.Resolve(panelConfig.Monitor?.DevicePath, monitors) is null)
+            {
+                Log.Warn($"[{panelId}] its display is gone; releasing the reservation and parking.");
+                DestroyPanel(panelId);
+                _pendingPanels[panelId] = panelConfig;
+            }
+            else
+            {
+                panel.RefreshMonitorGeometry(reason);
+            }
+        }
+
+        foreach (var (panelId, panelConfig) in _pendingPanels.ToList())
+        {
+            if (MonitorResolver.Resolve(panelConfig.Monitor?.DevicePath, monitors) is null) continue;
+
+            Log.Info($"[{panelId}] its display is back; recreating.");
+            CreatePanel(panelConfig, monitors);
+            _panelFingerprints[panelId] = Fingerprint(panelConfig);
+        }
+    }
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        var locked = e.Reason is SessionSwitchReason.SessionLock
+                                or SessionSwitchReason.ConsoleDisconnect
+                                or SessionSwitchReason.RemoteDisconnect;
+        var unlocked = e.Reason is SessionSwitchReason.SessionUnlock
+                                or SessionSwitchReason.ConsoleConnect
+                                or SessionSwitchReason.RemoteConnect;
+
+        if (!locked && !unlocked) return;
+
+        _sessionLocked = locked;
+        Log.Info($"Session {e.Reason}; idle={ShouldIdle}.");
+
+        _dispatcher.BeginInvoke(() =>
+        {
+            ApplyIdleState();
+            // Reconnecting brings displays back, often with different device paths.
+            if (unlocked) RefreshTopology("session-reconnect");
+        });
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode != PowerModes.Resume) return;
+        Log.Info("Resume from sleep.");
+        _dispatcher.BeginInvoke(() => RefreshTopology("power-resume"));
+    }
+
+    /// <summary>
+    /// Nobody is looking at the panel while the session is locked or the display is
+    /// off. An always-on panel that keeps polling and repainting through the night is
+    /// a battery and thermals bug, not a feature.
+    /// </summary>
+    private bool ShouldIdle => _sessionLocked || _displayOff;
+
+    private void ApplyIdleState()
+    {
+        var idle = ShouldIdle;
+        foreach (var panel in _panels.Values)
+            panel.SetPanelVisible(!idle && !_paused);
+    }
+
+    // ------------------------------------------------------------- fullscreen
+
+    private void OnFullscreenChanged(object? sender, bool fullscreenActive)
+    {
+        foreach (var panel in _panels.Values)
+        {
+            var policy = _configStore.Current.Panels
+                .FirstOrDefault(p => p.Id == panel.PanelId)?.FullscreenPolicy
+                ?? FullscreenPolicy.ReassertTopmost;
+
+            switch (policy)
+            {
+                case FullscreenPolicy.Hide:
+                    panel.SetPanelVisible(!fullscreenActive);
+                    break;
+
+                case FullscreenPolicy.ReassertTopmost:
+                    if (!fullscreenActive) panel.ReassertTopmost();
+                    break;
+
+                case FullscreenPolicy.Ignore:
+                    break;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ tray actions
+
+    public bool IsPaused => _paused;
+
+    public void SetPaused(bool paused)
+    {
+        _paused = paused;
+        foreach (var panel in _panels.Values) panel.SetPanelVisible(!paused);
+        Log.Info($"Paused: {paused}");
+    }
+
+    public void ReloadNow()
+    {
+        var result = _configStore.Load();
+        if (result.Ok) ApplyReloadedConfig(result.Config!);
+        else _tray?.ShowConfigError(result.Errors);
+    }
+
+    private Settings.SettingsWindow? _settings;
+
+    /// <summary>
+    /// Centres a window on the monitor its panel lives on, inside that monitor's work
+    /// area.
+    ///
+    /// WPF's CenterScreen centres on the primary display, which is wrong for this app:
+    /// a settings window for a panel on a secondary monitor should not appear over
+    /// whatever is fullscreen on the user's main screen. The panel's own display is
+    /// where the user is already looking.
+    /// </summary>
+    private void PlaceOnPanelMonitor(Window window, string? panelId = null)
+    {
+        var panel = panelId is not null && _panels.TryGetValue(panelId, out var byId)
+            ? byId
+            : _panels.Values.FirstOrDefault();
+
+        var monitor = panel?.Monitor
+                      ?? MonitorResolver.Enumerate().FirstOrDefault(m => m.IsPrimary);
+        if (monitor is null) return;
+
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+
+        var scale = monitor.Scale;
+        var waLeft = monitor.WorkArea.Left / scale;
+        var waTop = monitor.WorkArea.Top / scale;
+        var waWidth = monitor.WorkArea.Width / scale;
+        var waHeight = monitor.WorkArea.Height / scale;
+
+        var w = window.Width > 0 ? window.Width : 560;
+        var h = window.Height > 0 ? window.Height : 470;
+
+        // Clamp so a window taller than a portrait monitor's work area still lands inside it.
+        window.Left = waLeft + Math.Max(0, (waWidth - w) / 2);
+        window.Top = waTop + Math.Max(0, (waHeight - h) / 2);
+        window.Height = Math.Min(h, waHeight);
+        window.Width = Math.Min(w, waWidth);
+    }
+
+    /// <summary>
+    /// Opens the settings window, or brings the existing one forward. Single instance:
+    /// two windows editing the same config object would race each other's saves.
+    /// </summary>
+    public void OpenSettings()
+    {
+        if (_settings is not null)
+        {
+            _settings.Activate();
+            return;
+        }
+
+        try
+        {
+            _settings = new Settings.SettingsWindow(this);
+            _settings.Closed += (_, _) => _settings = null;
+            PlaceOnPanelMonitor(_settings);
+            _settings.Show();
+            _settings.Activate();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Settings window failed to open", ex);
+            _settings = null;
+        }
+    }
+
+    public void OpenConfigInEditor()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = _configStore.Path,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Could not open {_configStore.Path}", ex);
+        }
+    }
+
+    public void OpenLogFolder()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Log.LogDirectory,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not open the log folder", ex);
+        }
+    }
+
+    /// <summary>Diagnostic counters used to verify the M1 no-flicker criterion.</summary>
+    public string FlickerReport()
+    {
+        var lines = _panels.Values.Select(p =>
+        {
+            var ab = p.AppBar;
+            return ab is null
+                ? $"[{p.PanelId}] no AppBar"
+                : $"[{p.PanelId}] ABN_POSCHANGED={ab.PosChangedCount} " +
+                  $"repositions={ab.RepositionCount} suppressed={ab.SuppressedCount} rect={ab.CurrentRect}";
+        });
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        Log.Info("Shutting down.");
+
+        // SystemEvents holds static handlers; failing to detach leaks this host and can
+        // fire callbacks into a half-disposed object during shutdown.
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        _topologyDebounce?.Stop();
+        _messageWindow?.Dispose();
+
+        _fullscreen?.Dispose();
+        _tray?.Dispose();
+        _configStore.Dispose();
+
+        // Panels must close before the process exits so every AppBar issues ABM_REMOVE
+        // and the user's work area is restored. Skipping this leaves a permanently
+        // shrunk desktop until the next Explorer restart.
+        foreach (var panel in _panels.Values.ToList())
+        {
+            try { panel.Close(); }
+            catch (Exception ex) { Log.Error($"[{panel.PanelId}] close failed", ex); }
+        }
+        _panels.Clear();
+
+        if (_hub is not null) await _hub.DisposeAsync();
+
+        Log.Info("Shutdown complete.");
+        Log.Shutdown();
+    }
+}

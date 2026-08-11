@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+
+    <AssemblyName>Cutout.SensorService</AssemblyName>
+    <RootNamespace>Cutout.SensorService</RootNamespace>
+
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <RuntimeIdentifier Condition="'$(PublishSelfContained)' == 'true'">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="'$(PublishSelfContained)' == 'true'">true</SelfContained>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="8.0.1" />
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+  </ItemGroup>
+
+  <!--
+    The protocol is shared by source rather than by a shared assembly. It is three small
+    records; a third project and its versioning would cost more than it saves, and this
+    keeps the service's dependency surface to the hosting packages plus the sensor
+    library. Nothing from Cutout.Host is referenced: the service must not drag WPF,
+    WebView2, or any UI code into a LocalSystem process.
+  -->
+  <ItemGroup>
+    <Compile Include="..\Cutout.Host\Providers\SensorProtocol.cs" Link="Shared\SensorProtocol.cs" />
+  </ItemGroup>
+
+</Project>

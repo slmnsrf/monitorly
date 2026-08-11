@@ -1,0 +1,11 @@
+<Application x:Class="Cutout.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <!--
+        No StartupUri: panels are created from config, not from XAML.
+        OnExplicitShutdown because closing every panel must not end the process;
+        the tray icon owns the application lifetime.
+    -->
+    <Application.Resources/>
+</Application>

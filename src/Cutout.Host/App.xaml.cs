@@ -1,0 +1,121 @@
+using System.Windows;
+using System.Windows.Threading;
+using Cutout.Diagnostics;
+using Cutout.Shell;
+
+namespace Cutout;
+
+public partial class App : Application
+{
+    private AppHost? _host;
+    private static Mutex? _singleInstance;
+
+    public static string AppDataDirectory { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cutout");
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        var args = e.Args;
+        var verbose = args.Contains("--verbose", StringComparer.OrdinalIgnoreCase);
+        var diagnostics = args.Contains("--diagnostics", StringComparer.OrdinalIgnoreCase);
+        var sensorProbe = args.Contains("--sensors", StringComparer.OrdinalIgnoreCase);
+
+        Directory.CreateDirectory(AppDataDirectory);
+
+        if (diagnostics || sensorProbe || args.Contains("--console", StringComparer.OrdinalIgnoreCase))
+        {
+            ConsoleHelper.Attach();
+            Log.ConsoleAttached = true;
+        }
+
+        Log.Initialize(AppDataDirectory, verbose || diagnostics);
+
+        // Spec section 10: --diagnostics dumps monitor topology, per-monitor DPI,
+        // work areas and AppBar state to stdout, then exits. Saves hours of
+        // remote debugging when a panel lands on the wrong screen.
+        if (diagnostics)
+        {
+            DiagnosticsDump.WriteToConsole(AppDataDirectory);
+            Shutdown(0);
+            return;
+        }
+
+        // --sensors lists every hardware sensor readable as the current user. Which
+        // sensors work without the kernel driver is hardware specific, so it has to be
+        // measured on the machine in question rather than assumed.
+        if (sensorProbe)
+        {
+            try
+            {
+                Console.Out.Write(Providers.SensorProvider.Probe(
+                    includeRing0Hardware: !args.Contains("--no-ring0", StringComparer.OrdinalIgnoreCase)));
+            }
+            catch (Exception ex)
+            {
+                Console.Out.WriteLine($"Sensor probe failed: {ex}");
+            }
+            Console.Out.Flush();
+            Shutdown(0);
+            return;
+        }
+
+        // A second instance would register a second AppBar for the same panel and
+        // reserve the band twice, shrinking the work area cumulatively.
+        _singleInstance = new Mutex(true, @"Local\Cutout.Host.SingleInstance", out var isFirst);
+        if (!isFirst)
+        {
+            MessageBox.Show(
+                "Cutout is already running. Check the system tray.",
+                "Cutout", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown(0);
+            return;
+        }
+
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += (_, ue) =>
+            Log.Error("Unhandled domain exception", ue.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, te) =>
+        {
+            Log.Error("Unobserved task exception", te.Exception);
+            te.SetObserved();
+        };
+
+        _host = new AppHost(Dispatcher, AppDataDirectory)
+        {
+            OpenSettingsOnStart = args.Contains("--settings", StringComparer.OrdinalIgnoreCase)
+        };
+        _host.Start();
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        Log.Error("Unhandled dispatcher exception", e.Exception);
+
+        // A provider or binding fault must not take the panel down with it. The
+        // AppBar registration is process-lifetime state; crashing leaves the user's
+        // work area shrunk until Explorer reaps it.
+        e.Handled = true;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try
+        {
+            if (_host is not null)
+                _host.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Shutdown failed", ex);
+        }
+        finally
+        {
+            _singleInstance?.Dispose();
+            Log.Shutdown();
+        }
+
+        base.OnExit(e);
+    }
+}

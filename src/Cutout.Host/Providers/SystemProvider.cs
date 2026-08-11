@@ -1,0 +1,291 @@
+using System.Net.NetworkInformation;
+using Cutout.Interop;
+
+namespace Cutout.Providers;
+
+/// <summary>
+/// Everything obtainable with managed APIs and plain user-mode Win32: no kernel
+/// driver, no elevation, no network.
+///
+/// This is deliberately the default provider. It means a fresh unelevated install
+/// shows live, useful data immediately, and the ring0 sensor path stays a genuinely
+/// optional add-on rather than a prerequisite (spec 3.3).
+/// </summary>
+public sealed class SystemProvider : IProvider
+{
+    public string Scheme => "system";
+    public int IntervalMs { get; }
+
+    /// <summary>
+    /// Never raised. Every read here is a local, non-throwing call, so failure is
+    /// handled by the hub's catch rather than reported out of band. Declared to
+    /// satisfy IProvider.
+    /// </summary>
+#pragma warning disable CS0067
+    public event EventHandler<ProviderFault>? Faulted;
+#pragma warning restore CS0067
+
+    private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
+
+    // CPU: previous kernel/user/idle tick counts.
+    private ulong _prevIdle, _prevKernel, _prevUser;
+    private bool _hasCpuBaseline;
+
+    // Network: previous cumulative byte counters and the timestamp they were read.
+    private long _prevBytesRecv, _prevBytesSent;
+    private long _prevNetTimestamp;
+    private bool _hasNetBaseline;
+
+    public SystemProvider(int intervalMs) => IntervalMs = intervalMs;
+
+    public IReadOnlyList<AddressInfo> Describe()
+    {
+        var list = new List<AddressInfo>
+        {
+            new("cpu.load", "CPU Load", "CPU", ValueKind.Percentage),
+            new("cpu.cores", "Logical Cores", "CPU"),
+
+            new("memory.usedPercent", "Memory Used", "Memory", ValueKind.Percentage),
+            new("memory.usedGb", "Memory Used", "Memory", ValueKind.Gigabytes),
+            new("memory.availableGb", "Memory Available", "Memory", ValueKind.Gigabytes),
+            new("memory.totalGb", "Memory Total", "Memory", ValueKind.Gigabytes),
+
+            new("net.downMbps", "Download", "Network", ValueKind.BitsPerSecond),
+            new("net.upMbps", "Upload", "Network", ValueKind.BitsPerSecond),
+            new("net.downKbps", "Download", "Network", ValueKind.Number) { UnitOverride = "Kb/s" },
+            new("net.upKbps", "Upload", "Network", ValueKind.Number) { UnitOverride = "Kb/s" },
+            new("net.totalRecvGb", "Total Received", "Network", ValueKind.Gigabytes),
+            new("net.totalSentGb", "Total Sent", "Network", ValueKind.Gigabytes),
+
+            new("clock.time", "Time", "Clock", ValueKind.Text),
+            new("clock.timeSeconds", "Time with Seconds", "Clock", ValueKind.Text),
+            new("clock.date", "Date", "Clock", ValueKind.Text),
+            new("clock.iso", "Date and Time (ISO)", "Clock", ValueKind.Text),
+
+            new("uptime.text", "Uptime", "System", ValueKind.Text),
+            new("uptime.seconds", "Uptime", "System", ValueKind.Duration),
+            new("uptime.appSeconds", "Cutout Uptime", "System", ValueKind.Duration),
+        };
+
+        // Drives are enumerated live so the picker offers the letters that exist on
+        // this machine rather than a guess.
+        foreach (var drive in EnumerateFixedDrives())
+        {
+            var letter = drive.Name.TrimEnd('\\', ':').ToLowerInvariant();
+            var label = string.IsNullOrWhiteSpace(drive.VolumeLabel)
+                ? $"{letter.ToUpperInvariant()}:"
+                : $"{drive.VolumeLabel} ({letter.ToUpperInvariant()}:)";
+
+            list.Add(new($"disk.{letter}.usedPercent", $"{label} Used", "Storage", ValueKind.Percentage));
+            list.Add(new($"disk.{letter}.freeGb", $"{label} Free", "Storage", ValueKind.Gigabytes));
+            list.Add(new($"disk.{letter}.totalGb", $"{label} Total", "Storage", ValueKind.Gigabytes));
+        }
+
+        list.Add(new("disk.system.usedPercent", "System Drive Used", "Storage", ValueKind.Percentage));
+        list.Add(new("disk.system.freeGb", "System Drive Free", "Storage", ValueKind.Gigabytes));
+        list.Add(new("disk.system.totalGb", "System Drive Total", "Storage", ValueKind.Gigabytes));
+
+        return list;
+    }
+
+    private static IEnumerable<DriveInfo> EnumerateFixedDrives()
+    {
+        DriveInfo[] drives;
+        try { drives = DriveInfo.GetDrives(); }
+        catch (IOException) { yield break; }
+
+        foreach (var d in drives)
+        {
+            bool ok;
+            try { ok = d.IsReady && d.DriveType == DriveType.Fixed; }
+            catch (IOException) { ok = false; }
+            if (ok) yield return d;
+        }
+    }
+
+    public Task<IReadOnlyDictionary<string, object?>> PollAsync(CancellationToken ct)
+    {
+        var values = new Dictionary<string, object?>(24);
+
+        ReadClock(values);
+        ReadUptime(values);
+        ReadCpu(values);
+        ReadMemory(values);
+        ReadDisks(values);
+        ReadNetwork(values);
+
+        return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
+    }
+
+    // ------------------------------------------------------------------- clock
+
+    private static void ReadClock(Dictionary<string, object?> v)
+    {
+        var now = DateTime.Now;
+        v["clock.time"] = now.ToString("HH:mm");
+        v["clock.timeSeconds"] = now.ToString("HH:mm:ss");
+        v["clock.date"] = now.ToString("ddd d MMM");
+        v["clock.iso"] = now.ToString("yyyy-MM-ddTHH:mm:ss");
+    }
+
+    private void ReadUptime(Dictionary<string, object?> v)
+    {
+        // TickCount64 is milliseconds since boot and does not wrap.
+        var uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
+        v["uptime.seconds"] = Math.Round(uptime.TotalSeconds, 0);
+        v["uptime.text"] = uptime.TotalDays >= 1
+            ? $"{(int)uptime.TotalDays}d {uptime.Hours}h"
+            : $"{uptime.Hours}h {uptime.Minutes}m";
+
+        var session = DateTimeOffset.Now - _startedAt;
+        v["uptime.appSeconds"] = Math.Round(session.TotalSeconds, 0);
+    }
+
+    // --------------------------------------------------------------------- cpu
+
+    private void ReadCpu(Dictionary<string, object?> v)
+    {
+        if (!NativeMethods.GetSystemTimes(out var idle, out var kernel, out var user))
+            return;
+
+        var idleTicks = idle.Ticks;
+        var kernelTicks = kernel.Ticks;
+        var userTicks = user.Ticks;
+
+        if (_hasCpuBaseline)
+        {
+            var idleDelta = idleTicks - _prevIdle;
+            var kernelDelta = kernelTicks - _prevKernel;
+            var userDelta = userTicks - _prevUser;
+
+            // Kernel time already includes idle, so total is kernel + user.
+            var total = kernelDelta + userDelta;
+            if (total > 0)
+            {
+                var load = (1.0 - (double)idleDelta / total) * 100.0;
+                v["cpu.load"] = Math.Round(Math.Clamp(load, 0, 100), 1);
+            }
+        }
+
+        _prevIdle = idleTicks;
+        _prevKernel = kernelTicks;
+        _prevUser = userTicks;
+        _hasCpuBaseline = true;
+
+        v["cpu.cores"] = Environment.ProcessorCount;
+    }
+
+    // ------------------------------------------------------------------ memory
+
+    private static void ReadMemory(Dictionary<string, object?> v)
+    {
+        var status = MEMORYSTATUSEX.Create();
+        if (!NativeMethods.GlobalMemoryStatusEx(ref status)) return;
+
+        const double gb = 1024d * 1024d * 1024d;
+        var total = status.ullTotalPhys / gb;
+        var avail = status.ullAvailPhys / gb;
+
+        v["memory.usedPercent"] = (double)status.dwMemoryLoad;
+        v["memory.totalGb"] = Math.Round(total, 1);
+        v["memory.availableGb"] = Math.Round(avail, 1);
+        v["memory.usedGb"] = Math.Round(total - avail, 1);
+    }
+
+    // ------------------------------------------------------------------- disks
+
+    private static void ReadDisks(Dictionary<string, object?> v)
+    {
+        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory);
+
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            if (!drive.IsReady || drive.DriveType != DriveType.Fixed) continue;
+
+            double total, free;
+            try
+            {
+                total = drive.TotalSize;
+                free = drive.AvailableFreeSpace;
+            }
+            catch (IOException)
+            {
+                // A drive can go away between GetDrives and the property read.
+                continue;
+            }
+
+            if (total <= 0) continue;
+
+            const double gb = 1024d * 1024d * 1024d;
+            var letter = drive.Name.TrimEnd('\\', ':').ToLowerInvariant();
+            var usedPercent = Math.Round((1 - free / total) * 100, 1);
+
+            v[$"disk.{letter}.usedPercent"] = usedPercent;
+            v[$"disk.{letter}.freeGb"] = Math.Round(free / gb, 1);
+            v[$"disk.{letter}.totalGb"] = Math.Round(total / gb, 1);
+
+            // Alias the boot volume so a portable config need not hardcode a letter.
+            if (string.Equals(drive.Name, systemRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                v["disk.system.usedPercent"] = usedPercent;
+                v["disk.system.freeGb"] = Math.Round(free / gb, 1);
+                v["disk.system.totalGb"] = Math.Round(total / gb, 1);
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- network
+
+    private void ReadNetwork(Dictionary<string, object?> v)
+    {
+        long recv = 0, sent = 0;
+
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up) continue;
+            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                continue;
+
+            try
+            {
+                var stats = nic.GetIPStatistics();
+                recv += stats.BytesReceived;
+                sent += stats.BytesSent;
+            }
+            catch (NetworkInformationException)
+            {
+                // Adapter disappeared mid-enumeration (VPN up/down, dock removed).
+            }
+        }
+
+        var nowTicks = Environment.TickCount64;
+
+        if (_hasNetBaseline)
+        {
+            var elapsedSeconds = (nowTicks - _prevNetTimestamp) / 1000.0;
+
+            // Counters reset when an adapter is replaced; a negative delta means the
+            // baseline is meaningless, so re-baseline instead of reporting nonsense.
+            var recvDelta = recv - _prevBytesRecv;
+            var sentDelta = sent - _prevBytesSent;
+
+            if (elapsedSeconds > 0.05 && recvDelta >= 0 && sentDelta >= 0)
+            {
+                v["net.downMbps"] = Math.Round(recvDelta * 8 / elapsedSeconds / 1_000_000, 2);
+                v["net.upMbps"] = Math.Round(sentDelta * 8 / elapsedSeconds / 1_000_000, 2);
+                v["net.downKbps"] = Math.Round(recvDelta * 8 / elapsedSeconds / 1_000, 0);
+                v["net.upKbps"] = Math.Round(sentDelta * 8 / elapsedSeconds / 1_000, 0);
+            }
+        }
+
+        _prevBytesRecv = recv;
+        _prevBytesSent = sent;
+        _prevNetTimestamp = nowTicks;
+        _hasNetBaseline = true;
+
+        v["net.totalRecvGb"] = Math.Round(recv / (1024d * 1024d * 1024d), 2);
+        v["net.totalSentGb"] = Math.Round(sent / (1024d * 1024d * 1024d), 2);
+    }
+
+    public void Dispose() { }
+}

@@ -1,0 +1,84 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+
+    <AssemblyName>Cutout</AssemblyName>
+    <RootNamespace>Cutout</RootNamespace>
+
+    <!-- x64 only, per spec section 10 -->
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+
+    <!-- DPI awareness is declared in the manifest, never programmatically -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+
+    <!-- LibraryImport source generator wants this off -->
+    <DisableRuntimeMarshalling>false</DisableRuntimeMarshalling>
+
+    <!--
+      WFAC010 tells WinForms apps to move DPI settings out of the manifest and into
+      ApplicationHighDpiMode. Ignored deliberately: spec section 10 requires the panel
+      to be Per Monitor V2 aware via the manifest, not programmatically, because the
+      awareness context must be set before the first HWND exists. WinForms is only
+      here for NotifyIcon.
+    -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+
+    <!--
+      Publishing.
+
+      Self-contained by default: this is a desktop utility for people who want a system
+      panel, not developers, and "install the .NET 8 desktop runtime first" is a install
+      failure for most of them. Trimming is OFF because WPF does not support it and
+      LibreHardwareMonitorLib reaches vendor APIs reflectively.
+    -->
+    <RuntimeIdentifier Condition="'$(PublishSelfContained)' == 'true'">win-x64</RuntimeIdentifier>
+    <SelfContained Condition="'$(PublishSelfContained)' == 'true'">true</SelfContained>
+    <PublishSingleFile Condition="'$(PublishSelfContained)' == 'true'">false</PublishSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishReadyToRun Condition="'$(PublishSelfContained)' == 'true'">true</PublishReadyToRun>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      UseWindowsForms pulls System.Windows.Forms into the implicit usings, which
+      makes every bare `Application` and `MessageBox` ambiguous against the WPF
+      types. Drop it globally; Tray/TrayIcon.cs imports it explicitly and aliases
+      the two collisions.
+    -->
+    <Using Remove="System.Windows.Forms" />
+    <!--
+      System.Drawing collides with System.Windows.Media on Color, FontFamily, Point and
+      Size. Tray/TrayIcon.cs imports it explicitly; everywhere else means the WPF types.
+    -->
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="widgets\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="Serilog" Version="4.4.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Cutout.Host/Cutout.Host.csproj" />
+    <Project Path="src/Cutout.SensorService/Cutout.SensorService.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+</Solution>

@@ -1,0 +1,411 @@
+using System.Runtime.InteropServices;
+
+namespace Cutout.Interop;
+
+/// <summary>
+/// Every P/Invoke in the application lives here (spec section 10).
+/// Uses LibraryImport source generators rather than DllImport.
+/// </summary>
+internal static partial class NativeMethods
+{
+    // ---------------------------------------------------------------- shell32
+
+    [LibraryImport("shell32.dll", EntryPoint = "SHAppBarMessage")]
+    internal static partial nuint SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
+    [LibraryImport("shell32.dll", EntryPoint = "SHQueryUserNotificationState")]
+    internal static partial int SHQueryUserNotificationState(out UserNotificationState state);
+
+    // ----------------------------------------------------------------- user32
+
+    [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial uint RegisterWindowMessage(string lpString);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    internal static partial nint SetWindowLongPtr(nint hWnd, int nIndex, nint dwNewLong);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    internal static partial nint GetWindowLongPtr(nint hWnd, int nIndex);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowPos")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetWindowPos(
+        nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowRect")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+    [LibraryImport("user32.dll", EntryPoint = "MonitorFromWindow")]
+    internal static partial nint MonitorFromWindow(nint hwnd, uint dwFlags);
+
+    [LibraryImport("user32.dll", EntryPoint = "MonitorFromPoint")]
+    internal static partial nint MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static unsafe partial bool GetMonitorInfo(nint hMonitor, MONITORINFOEX* lpmi);
+
+    [LibraryImport("user32.dll", EntryPoint = "EnumDisplayMonitors")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool EnumDisplayMonitors(
+        nint hdc, nint lprcClip, MonitorEnumProc lpfnEnum, nint dwData);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    internal delegate bool MonitorEnumProc(nint hMonitor, nint hdc, nint lprcMonitor, nint dwData);
+
+    [LibraryImport("user32.dll", EntryPoint = "EnumDisplayDevicesW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static unsafe partial bool EnumDisplayDevices(
+        char* lpDevice, uint iDevNum, DISPLAY_DEVICE* lpDisplayDevice, uint dwFlags);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetDpiForWindow")]
+    internal static partial uint GetDpiForWindow(nint hwnd);
+
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SystemParametersInfo(
+        uint uiAction, uint uiParam, ref RECT pvParam, uint fWinIni);
+
+    [LibraryImport("user32.dll", EntryPoint = "FindWindowW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial nint FindWindow(string? lpClassName, string? lpWindowName);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    internal static partial nint GetForegroundWindow();
+
+    // ------------------------------------------------------------------ shcore
+
+    [LibraryImport("shcore.dll", EntryPoint = "GetDpiForMonitor")]
+    internal static partial int GetDpiForMonitor(
+        nint hmonitor, MonitorDpiType dpiType, out uint dpiX, out uint dpiY);
+
+    /// <summary>
+    /// Subscribes an HWND to a power setting, e.g. GUID_CONSOLE_DISPLAY_STATE, which is
+    /// the only reliable signal that the display has actually gone dark. Screensaver and
+    /// session-lock notifications do not cover display sleep.
+    /// </summary>
+    [LibraryImport("user32.dll", EntryPoint = "RegisterPowerSettingNotification")]
+    internal static partial nint RegisterPowerSettingNotification(
+        nint hRecipient, in Guid PowerSettingGuid, uint Flags);
+
+    [LibraryImport("user32.dll", EntryPoint = "UnregisterPowerSettingNotification")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UnregisterPowerSettingNotification(nint Handle);
+
+    // ---------------------------------------------------------------- kernel32
+
+    /// <summary>
+    /// CPU load without a performance counter or a kernel driver. Kernel time
+    /// includes idle time, so load = 1 - idleDelta / (kernelDelta + userDelta).
+    /// </summary>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetSystemTimes")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetSystemTimes(
+        out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GlobalMemoryStatusEx")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    // -------------------------------------------------------------------- dwm
+
+    [LibraryImport("dwmapi.dll", EntryPoint = "DwmExtendFrameIntoClientArea")]
+    internal static partial int DwmExtendFrameIntoClientArea(nint hWnd, ref MARGINS pMarInset);
+
+    [LibraryImport("dwmapi.dll", EntryPoint = "DwmSetWindowAttribute")]
+    internal static partial int DwmSetWindowAttribute(
+        nint hwnd, uint dwAttribute, ref int pvAttribute, uint cbAttribute);
+}
+
+// ===================================================================== structs
+
+// RECT and POINT are public because they appear on the public surface of
+// MonitorInfo and AppBarManager. Everything else in this file stays internal.
+[StructLayout(LayoutKind.Sequential)]
+public struct RECT
+{
+    public int Left, Top, Right, Bottom;
+
+    public readonly int Width => Right - Left;
+    public readonly int Height => Bottom - Top;
+
+    public readonly bool EqualsRect(in RECT o) =>
+        Left == o.Left && Top == o.Top && Right == o.Right && Bottom == o.Bottom;
+
+    public override readonly string ToString() =>
+        $"({Left},{Top})-({Right},{Bottom}) {Width}x{Height}";
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct POINT
+{
+    public int X, Y;
+    public POINT(int x, int y) { X = x; Y = y; }
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct MARGINS
+{
+    public int Left, Right, Top, Bottom;
+}
+
+/// <summary>FILETIME as a pair of DWORDs, kept blittable for LibraryImport.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct FILETIME
+{
+    public uint dwLowDateTime;
+    public uint dwHighDateTime;
+
+    public readonly ulong Ticks => ((ulong)dwHighDateTime << 32) | dwLowDateTime;
+}
+
+/// <summary>
+/// POWERBROADCAST_SETTING header. The variable-length Data follows in memory; for
+/// GUID_CONSOLE_DISPLAY_STATE it is a single byte.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct POWERBROADCAST_SETTING
+{
+    public Guid PowerSetting;
+    public uint DataLength;
+    public byte Data;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct MEMORYSTATUSEX
+{
+    public uint dwLength;
+    public uint dwMemoryLoad;
+    public ulong ullTotalPhys;
+    public ulong ullAvailPhys;
+    public ulong ullTotalPageFile;
+    public ulong ullAvailPageFile;
+    public ulong ullTotalVirtual;
+    public ulong ullAvailVirtual;
+    public ulong ullAvailExtendedVirtual;
+
+    public static MEMORYSTATUSEX Create() =>
+        new() { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+}
+
+/// <summary>
+/// APPBARDATA. cbSize must be set before every call.
+/// lParam carries the edge for ABN_* callbacks and the autohide flag elsewhere.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct APPBARDATA
+{
+    public uint cbSize;
+    public nint hWnd;
+    public uint uCallbackMessage;
+    public uint uEdge;
+    public RECT rc;
+    public nint lParam;
+
+    public static APPBARDATA Create(nint hwnd) => new()
+    {
+        cbSize = (uint)Marshal.SizeOf<APPBARDATA>(),
+        hWnd = hwnd
+    };
+}
+
+/// <summary>
+/// MONITORINFOEXW. Uses a fixed buffer so the struct stays blittable for LibraryImport.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct MONITORINFOEX
+{
+    public uint cbSize;
+    public RECT rcMonitor;
+    public RECT rcWork;
+    public uint dwFlags;
+    public fixed char szDevice[32];
+
+    public static MONITORINFOEX Create() => new() { cbSize = (uint)sizeof(MONITORINFOEX) };
+
+    public string DeviceName
+    {
+        get { fixed (char* p = szDevice) return new string(p); }
+    }
+}
+
+/// <summary>
+/// DISPLAY_DEVICEW. Fixed buffers keep it blittable.
+/// DeviceID with EDD_GET_DEVICE_INTERFACE_NAME is the stable per-monitor identity
+/// we persist in config, because display indices reorder on replug (spec section 5).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct DISPLAY_DEVICE
+{
+    public uint cb;
+    public fixed char DeviceName[32];
+    public fixed char DeviceString[128];
+    public uint StateFlags;
+    public fixed char DeviceID[128];
+    public fixed char DeviceKey[128];
+
+    public static DISPLAY_DEVICE Create() => new() { cb = (uint)sizeof(DISPLAY_DEVICE) };
+
+    public string NameOf { get { fixed (char* p = DeviceName) return new string(p); } }
+    public string StringOf { get { fixed (char* p = DeviceString) return new string(p); } }
+    public string IdOf { get { fixed (char* p = DeviceID) return new string(p); } }
+}
+
+// ==================================================================== constants
+
+internal enum MonitorDpiType
+{
+    Effective = 0,
+    Angular = 1,
+    Raw = 2
+}
+
+/// <summary>SHQueryUserNotificationState result (spec section 3.2).</summary>
+internal enum UserNotificationState
+{
+    NotPresent = 1,
+    Busy = 2,
+    RunningD3dFullScreen = 3,
+    PresentationMode = 4,
+    AcceptsNotifications = 5,
+    QuietTime = 6,
+    App = 7
+}
+
+internal static class Win32
+{
+    // AppBar messages
+    public const uint ABM_NEW = 0x00000000;
+    public const uint ABM_REMOVE = 0x00000001;
+    public const uint ABM_QUERYPOS = 0x00000002;
+    public const uint ABM_SETPOS = 0x00000003;
+    public const uint ABM_GETSTATE = 0x00000004;
+    public const uint ABM_GETTASKBARPOS = 0x00000005;
+    public const uint ABM_WINDOWPOSCHANGED = 0x00000009;
+
+    // AppBar notifications, delivered via uCallbackMessage in wParam
+    public const int ABN_STATECHANGE = 0x0000;
+    public const int ABN_FULLSCREENAPP = 0x0001;
+    public const int ABN_POSCHANGED = 0x0002;
+    public const int ABN_WINDOWARRANGE = 0x0003;
+
+    // AppBar edges
+    public const uint ABE_LEFT = 0;
+    public const uint ABE_TOP = 1;
+    public const uint ABE_RIGHT = 2;
+    public const uint ABE_BOTTOM = 3;
+
+    // Window styles
+    public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
+
+    public const nint WS_CHILD = 0x40000000;
+    // Not const: a conversion to nint is not a constant expression, so this is the
+    // one style that has to be static readonly. Value is the 32-bit WS_POPUP bit,
+    // kept positive so ORing it into a 64-bit style word does not sign-extend.
+    // unchecked only matters on 32-bit, where nint is too narrow. This build is x64 only.
+    public static readonly nint WS_POPUP = unchecked((nint)0x80000000L);
+    public const nint WS_VISIBLE = 0x10000000;
+    public const nint WS_CAPTION = 0x00C00000;
+    public const nint WS_THICKFRAME = 0x00040000;
+    public const nint WS_SYSMENU = 0x00080000;
+    public const nint WS_MINIMIZEBOX = 0x00020000;
+    public const nint WS_MAXIMIZEBOX = 0x00010000;
+
+    public const nint WS_EX_TOPMOST = 0x00000008;
+    public const nint WS_EX_TOOLWINDOW = 0x00000080;
+    public const nint WS_EX_APPWINDOW = 0x00040000;
+    public const nint WS_EX_NOACTIVATE = 0x08000000;
+    public const nint WS_EX_LAYERED = 0x00080000;
+    public const nint WS_EX_TRANSPARENT = 0x00000020;
+    public const nint WS_EX_COMPOSITED = 0x02000000;
+    public const nint WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
+
+    // Window messages
+    public const int WM_ACTIVATE = 0x0006;
+    public const int WM_NCACTIVATE = 0x0086;
+    public const int WM_NCHITTEST = 0x0084;
+    public const int WM_MOUSEACTIVATE = 0x0021;
+    public const int WM_SYSCOMMAND = 0x0112;
+    public const int WM_WINDOWPOSCHANGED = 0x0047;
+    public const int WM_DISPLAYCHANGE = 0x007E;
+    public const int WM_DPICHANGED = 0x02E0;
+    public const int WM_SETTINGCHANGE = 0x001A;
+    public const int WM_POWERBROADCAST = 0x0218;
+    public const int WM_WTSSESSION_CHANGE = 0x02B1;
+    public const int WM_DESTROY = 0x0002;
+    public const int WM_ENTERSIZEMOVE = 0x0231;
+
+    // WM_MOUSEACTIVATE results
+    public const int MA_ACTIVATE = 1;
+    public const int MA_NOACTIVATE = 3;
+    public const int MA_NOACTIVATEANDEAT = 4;
+
+    // WM_NCHITTEST results
+    public const int HTERROR = -2;
+    public const int HTTRANSPARENT = -1;
+    public const int HTNOWHERE = 0;
+    public const int HTCLIENT = 1;
+    public const int HTCAPTION = 2;
+
+    // SC_* (masked with 0xFFF0)
+    public const int SC_SIZE = 0xF000;
+    public const int SC_MOVE = 0xF010;
+    public const int SC_MINIMIZE = 0xF020;
+    public const int SC_MAXIMIZE = 0xF030;
+
+    // SetWindowPos flags
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOOWNERZORDER = 0x0200;
+
+    public static readonly nint HWND_TOPMOST = -1;
+    public static readonly nint HWND_NOTOPMOST = -2;
+    public static readonly nint HWND_TOP = 0;
+
+    // MonitorFromWindow / MonitorFromPoint flags
+    public const uint MONITOR_DEFAULTTONULL = 0x00000000;
+    public const uint MONITOR_DEFAULTTOPRIMARY = 0x00000001;
+    public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+
+    // EnumDisplayDevices flags
+    public const uint EDD_GET_DEVICE_INTERFACE_NAME = 0x00000001;
+
+    // DISPLAY_DEVICE StateFlags
+    public const uint DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x00000001;
+    public const uint DISPLAY_DEVICE_PRIMARY_DEVICE = 0x00000004;
+
+    // MONITORINFO flags
+    public const uint MONITORINFOF_PRIMARY = 0x00000001;
+
+    // SystemParametersInfo
+    public const uint SPI_GETWORKAREA = 0x0030;
+
+    // DWM
+    public const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    public const int DWMWCP_DEFAULT = 0;
+    public const int DWMWCP_DONOTROUND = 1;
+    public const int DWMWCP_ROUND = 2;
+    public const int DWMWCP_ROUNDSMALL = 3;
+
+    // Session change (WM_WTSSESSION_CHANGE)
+    public const int WTS_SESSION_LOCK = 0x7;
+    public const int WTS_SESSION_UNLOCK = 0x8;
+
+    // Power (WM_POWERBROADCAST)
+    public const int PBT_APMRESUMESUSPEND = 0x0007;
+    public const int PBT_APMRESUMEAUTOMATIC = 0x0012;
+    public const int PBT_POWERSETTINGCHANGE = 0x8013;
+
+    public const uint DEVICE_NOTIFY_WINDOW_HANDLE = 0x00000000;
+
+    /// <summary>Display state: Data is 0 off, 1 on, 2 dimmed.</summary>
+    public static readonly Guid GUID_CONSOLE_DISPLAY_STATE =
+        new("6FE69556-704A-47A0-8F24-C28D936FDA47");
+
+    /// <summary>Message-only window parent.</summary>
+    public static readonly nint HWND_MESSAGE = -3;
+}

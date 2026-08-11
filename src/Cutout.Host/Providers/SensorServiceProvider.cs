@@ -1,0 +1,181 @@
+using System.Text;
+using Cutout.Diagnostics;
+
+namespace Cutout.Providers;
+
+/// <summary>
+/// Supplies the ring0 sensors the in-process provider deliberately suppresses — CPU
+/// package temperature, motherboard fan RPM, voltages — by reading them from the elevated
+/// service over the named pipe.
+///
+/// It shares the <c>sensor:</c> scheme with <see cref="SensorProvider"/> on purpose. The
+/// two are complementary rather than competing: the in-process provider drops ring0
+/// sensors when it cannot read them, and this one contributes exactly those. A user
+/// binding <c>sensor:cpu.core-tctl-tdie.temperature</c> does not need to know, or change
+/// their config, depending on whether the service is installed — the address either
+/// resolves or is reported unavailable with a reason.
+///
+/// Only CPU and motherboard categories are taken from the service. GPU, storage and
+/// memory already work unelevated in-process, and round-tripping them through a pipe
+/// would add latency and a failure mode for no benefit.
+/// </summary>
+public sealed class SensorServiceProvider : IProvider
+{
+    public string Scheme => "sensor";
+    public int IntervalMs { get; }
+
+    public event EventHandler<ProviderFault>? Faulted;
+
+    private readonly SensorServiceClient _client = new();
+    private readonly Dictionary<string, string> _addressById = new(StringComparer.Ordinal);
+    private List<AddressInfo> _catalog = [];
+    private bool _enumerated;
+    private bool _disposed;
+    private int _consecutiveFailures;
+
+    /// <summary>True once a handshake has succeeded, for the settings UI.</summary>
+    public bool ServiceAvailable { get; private set; }
+    public string? ServiceVersion => _client.ServiceVersion;
+    public string? LastError => _client.LastError;
+
+    public SensorServiceProvider(int intervalMs) => IntervalMs = Math.Max(1000, intervalMs);
+
+    public async Task<IReadOnlyDictionary<string, object?>> PollAsync(CancellationToken ct)
+    {
+        var empty = new Dictionary<string, object?>();
+        if (_disposed) return empty;
+
+        if (!_client.IsConnected)
+        {
+            if (!await _client.TryConnectAsync(ct).ConfigureAwait(false))
+            {
+                // Absence is the normal case, not an error: most installs never add the
+                // service. Report it once, then stay quiet and keep retrying on interval.
+                if (ServiceAvailable || _consecutiveFailures == 0)
+                {
+                    Log.Info($"Sensor service unavailable ({_client.LastError}). " +
+                             "Ring0 sensors stay unavailable; every other tier is unaffected.");
+                }
+                _consecutiveFailures++;
+                ServiceAvailable = false;
+                _enumerated = false;
+                return empty;
+            }
+
+            ServiceAvailable = true;
+            _consecutiveFailures = 0;
+        }
+
+        if (!_enumerated && !await EnumerateAsync(ct).ConfigureAwait(false)) return empty;
+
+        var response = await _client.RequestAsync(new SensorRequest(SensorVerb.ReadAll), ct)
+            .ConfigureAwait(false);
+
+        if (response is not { Ok: true, Values: not null })
+        {
+            ServiceAvailable = false;
+            _enumerated = false;
+            Faulted?.Invoke(this, new ProviderFault(
+                Scheme, response?.Error ?? "No response from the sensor service.",
+                null, ++_consecutiveFailures, TimeSpan.FromMilliseconds(IntervalMs)));
+            return empty;
+        }
+
+        var values = new Dictionary<string, object?>(_addressById.Count);
+        foreach (var (id, value) in response.Values)
+            if (_addressById.TryGetValue(id, out var address))
+                values[address] = value;
+
+        return values;
+    }
+
+    private async Task<bool> EnumerateAsync(CancellationToken ct)
+    {
+        var response = await _client.RequestAsync(new SensorRequest(SensorVerb.Enumerate), ct)
+            .ConfigureAwait(false);
+
+        if (response is not { Ok: true, Sensors: not null }) return false;
+
+        _addressById.Clear();
+        var catalog = new List<AddressInfo>();
+        var counters = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var seenHardware = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sensor in response.Sensors)
+        {
+            var group = GroupOf(sensor.Category);
+            if (group is null) continue;   // GPU/storage/memory are handled in-process
+
+            // Index devices of the same kind the way the in-process provider does, so
+            // addresses line up: cpu, cpu1, ...
+            if (!seenHardware.TryGetValue(sensor.Hardware, out var prefix))
+            {
+                var index = counters.GetValueOrDefault(group);
+                counters[group] = index + 1;
+                prefix = index == 0 ? group : $"{group}{index}";
+                seenHardware[sensor.Hardware] = prefix;
+            }
+
+            var address = $"{prefix}.{Slug(sensor.Name)}.{sensor.Kind.ToLowerInvariant()}";
+            _addressById[sensor.Id] = address;
+
+            catalog.Add(new AddressInfo(
+                Address: address,
+                DisplayName: sensor.Name,
+                Category: sensor.Category,
+                Kind: KindOf(sensor.Kind),
+                NaturalMin: sensor.Kind is "Temperature" ? 20 : sensor.Kind is "Load" ? 0 : null,
+                NaturalMax: sensor.Kind is "Temperature" ? 95 : sensor.Kind is "Load" ? 100 : null));
+        }
+
+        _catalog = catalog;
+        _enumerated = true;
+
+        Log.Info($"Sensor service enumerated {_addressById.Count} ring0 address(es).");
+        return true;
+    }
+
+    public IReadOnlyList<AddressInfo> Describe() => _catalog;
+
+    /// <summary>Null means "the in-process provider already covers this".</summary>
+    private static string? GroupOf(string category) => category switch
+    {
+        "Cpu" => "cpu",
+        "Motherboard" or "SuperIO" => "mobo",
+        "Cooler" => "cooler",
+        _ => null
+    };
+
+    private static ValueKind KindOf(string kind) => kind switch
+    {
+        "Temperature" => ValueKind.Temperature,
+        "Load" or "Level" or "Control" => ValueKind.Percentage,
+        "Power" => ValueKind.Watts,
+        "Voltage" => ValueKind.Volts,
+        "Current" => ValueKind.Amps,
+        "Clock" => ValueKind.Megahertz,
+        "Fan" => ValueKind.Rpm,
+        "SmallData" => ValueKind.Megabytes,
+        "Data" => ValueKind.Gigabytes,
+        _ => ValueKind.Number
+    };
+
+    /// <summary>Must match SensorProvider.Slug so both tiers produce the same addresses.</summary>
+    private static string Slug(string name)
+    {
+        var sb = new StringBuilder(name.Length);
+        foreach (var c in name)
+        {
+            if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+            else if (sb.Length > 0 && sb[^1] != '-') sb.Append('-');
+        }
+        return sb.ToString().Trim('-') is { Length: > 0 } s ? s : "value";
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _client.Dispose();
+    }
+}

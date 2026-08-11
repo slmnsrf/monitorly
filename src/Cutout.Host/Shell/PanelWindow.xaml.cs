@@ -1,0 +1,570 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Cutout.Config;
+using Cutout.Diagnostics;
+using Cutout.Interop;
+using Cutout.Theming;
+
+namespace Cutout.Shell;
+
+/// <summary>
+/// One reserved band on one monitor edge.
+///
+/// Implements the spec section 4 window behavior matrix:
+///   overlap prevention .... SHAppBarMessage (delegated to AppBarManager)
+///   stays above ........... WS_EX_TOPMOST
+///   never takes focus ..... WS_EX_NOACTIVATE + MA_NOACTIVATE from WM_MOUSEACTIVATE
+///   no Alt+Tab / taskbar .. WS_EX_TOOLWINDOW, no WS_EX_APPWINDOW
+///   cannot move or resize . no WS_THICKFRAME/WS_CAPTION, swallow SC_MOVE/SC_SIZE,
+///                           HTNOWHERE from WM_NCHITTEST
+///   Explorer restart ...... TaskbarCreated (delegated to AppBarManager)
+/// </summary>
+public partial class PanelWindow : Window
+{
+    private readonly PanelConfig _config;
+    private readonly PanelViewModel _vm;
+
+    private AppBarManager? _appBar;
+    private HwndSource? _source;
+    private MonitorInfo _monitor;
+    private nint _hwnd;
+
+    public string PanelId => _config.Id;
+    public PanelViewModel ViewModel => _vm;
+    public AppBarManager? AppBar => _appBar;
+    public MonitorInfo Monitor => _monitor;
+
+    /// <summary>
+    /// When true the whole window is click-through. Per-widget hit testing needs
+    /// the WebView2 composition host (M3); until then this is all-or-nothing and
+    /// WM_NCHITTEST returns HTTRANSPARENT for the entire client area.
+    /// </summary>
+    public bool ClickThrough { get; private set; }
+
+    public PanelWindow(PanelConfig config, MonitorInfo monitor, PanelViewModel vm)
+    {
+        _config = config;
+        _monitor = monitor;
+        _vm = vm;
+
+        InitializeComponent();
+        DataContext = _vm;
+
+        ClickThrough = config.ClickThrough;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        ApplyOrientation(ParseEdge(config.Edge));
+        ApplyTemplate(config.Template);
+
+        // Fluent tracks the user's accent colour and light/dark setting, so it has to
+        // react when they change them, not only at startup.
+        ThemeService.OnSystemThemeChanged(() =>
+            Dispatcher.BeginInvoke(() => ApplyTemplate(_config.Template)));
+
+        // Position in DIPs for the initial show. The AppBar immediately re-places the
+        // window in physical pixels, but starting near the target avoids a visible
+        // jump across monitors on first paint.
+        var scale = monitor.Scale;
+        Left = monitor.Bounds.Left / scale;
+        Top = monitor.Bounds.Top / scale;
+        Width = config.ThicknessDip;
+        Height = monitor.Bounds.Height / scale;
+
+        _vm.PanelTitle = config.Title ?? "Cutout";
+    }
+
+    /// <summary>
+    /// A left or right band is tall and narrow, so tiles stack. A top or bottom band
+    /// is short and wide, where a stack would clip everything past the first tile, so
+    /// tiles share one row and the header moves inline to the left.
+    /// </summary>
+    private void ApplyOrientation(PanelEdge edge)
+    {
+        var horizontal = edge is PanelEdge.Top or PanelEdge.Bottom;
+        _vm.IsHorizontal = horizontal;
+
+        TilesHost.ItemsPanel = (ItemsPanelTemplate)FindResource(
+            horizontal ? "HorizontalPanel" : "VerticalPanel");
+
+        if (!horizontal) return;
+
+        DockPanel.SetDock(HeaderHost, Dock.Left);
+        HeaderHost.LastChildFill = false;
+        HeaderHost.Margin = new Thickness(2, 0, 12, 0);
+        HeaderHost.VerticalAlignment = VerticalAlignment.Center;
+
+        // The header's two children dock left and right against each other inside a
+        // narrow column when the band is horizontal; stack them instead.
+        var stack = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
+        var children = HeaderHost.Children.Cast<UIElement>().ToList();
+        HeaderHost.Children.Clear();
+        foreach (var child in children)
+        {
+            DockPanel.SetDock(child, Dock.Top);
+            stack.Children.Add(child);
+        }
+        HeaderHost.Children.Add(stack);
+
+        // The status line would eat vertical room that the single tile row needs.
+        StatusHost.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Swaps the active template in place. Deliberately does not rebuild the window:
+    /// every themed value is a DynamicResource, and rebuilding would churn the AppBar
+    /// and resize every window on the desktop for a colour change.
+    /// </summary>
+    public void ApplyTemplate(string? templateId)
+    {
+        var template = Templates.ById(templateId);
+        _activeTheme = template.Tokens;
+
+        ThemeService.Apply(Resources, template.Tokens, _vm.IsHorizontal);
+        _vm.ApplyTheme(template.Tokens);
+        ApplyLayout();
+
+        Log.Debug($"[{_config.Id}] template '{template.Id}' applied.");
+    }
+
+    /// <summary>
+    /// Recomputes presentation variants for the current geometry. Called on template
+    /// change, widget change, and any geometry change, because all three alter how much
+    /// room each tile actually has.
+    /// </summary>
+    public void ApplyLayout()
+    {
+        if (_activeTheme is null) return;
+
+        var horizontal = _vm.IsHorizontal;
+        var scale = _monitor.Scale;
+
+        // Prefer the window's realised size. The AppBar rect is authoritative but only
+        // exists after registration, and ApplyTemplate runs from the constructor — using
+        // the XAML placeholder size there produced a band that thought it was 800 dip
+        // tall and compacted every tile to Minimal.
+        var rect = _appBar?.CurrentRect;
+        var widthDip = ActualWidth > 1 ? ActualWidth
+            : rect is { } r && r.Width > 0 ? r.Width / scale : Width;
+        var heightDip = ActualHeight > 1 ? ActualHeight
+            : rect is { } r2 && r2.Height > 0 ? r2.Height / scale : Height;
+
+        var thickness = horizontal ? heightDip : widthDip;
+        var mainAxis = horizontal ? widthDip : heightDip;
+
+        // The header occupies main-axis room in a horizontal band and cross-axis room in
+        // a vertical one.
+        if (horizontal) mainAxis -= 80;
+        else thickness -= 0;
+
+        TrackLayout.Apply(_vm.Tiles.ToList(), _activeTheme, horizontal, thickness, mainAxis);
+    }
+
+    private ThemeTokens? _activeTheme;
+    public ThemeTokens? ActiveTheme => _activeTheme;
+
+    // ------------------------------------------------------------- interaction
+
+    private PopoverWindow? _popover;
+    private WidgetTile? _pressedTile;
+
+    /// <summary>Raised when a widget is clicked, so the host can supply contextual actions.</summary>
+    public event EventHandler<WidgetTile>? WidgetActivated;
+
+    /// <summary>
+    /// Hover and press tracking.
+    ///
+    /// The panel is WS_EX_NOACTIVATE, so Windows gives the user no focus feedback
+    /// whatsoever when they click it. The tile's own pressed state is the only
+    /// confirmation the click landed, which is why press feedback is instant and
+    /// hover is deliberately delayed — an undelayed hover makes the panel shimmer
+    /// every time the cursor merely transits it on the way to the desktop.
+    /// </summary>
+    private void HookTileInteraction()
+    {
+        TilesHost.AddHandler(MouseEnterEvent, new MouseEventHandler(OnTileMouseEnter), true);
+        TilesHost.AddHandler(MouseLeaveEvent, new MouseEventHandler(OnTileMouseLeave), true);
+        TilesHost.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(OnTileMouseDown), true);
+        TilesHost.AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler(OnTileMouseUp), true);
+    }
+
+    private static WidgetTile? TileOf(object? source) =>
+        (source as FrameworkElement)?.DataContext as WidgetTile;
+
+    private void OnTileMouseEnter(object sender, MouseEventArgs e)
+    {
+        if (TileOf(e.OriginalSource) is not { } tile || !tile.Interactive) return;
+        tile.IsHovered = true;
+        Mouse.OverrideCursor = Cursors.Hand;
+    }
+
+    private void OnTileMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (TileOf(e.OriginalSource) is not { } tile) return;
+        tile.IsHovered = false;
+        tile.IsPressed = false;
+        if (_vm.Tiles.All(t => !t.IsHovered)) Mouse.OverrideCursor = null;
+    }
+
+    private void OnTileMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (TileOf(e.OriginalSource) is not { } tile || !tile.Interactive) return;
+        tile.IsPressed = true;
+        _pressedTile = tile;
+        e.Handled = true;
+    }
+
+    private void OnTileMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        var tile = TileOf(e.OriginalSource);
+        if (_pressedTile is null) return;
+
+        _pressedTile.IsPressed = false;
+
+        // Only a press and release on the same tile counts, matching normal button
+        // semantics: press, drag away, release must not fire.
+        var activated = ReferenceEquals(tile, _pressedTile) ? _pressedTile : null;
+        _pressedTile = null;
+
+        if (activated is null) return;
+        e.Handled = true;
+        WidgetActivated?.Invoke(this, activated);
+    }
+
+    /// <summary>
+    /// Shows contextual UI for a tile. The popover is an owned window so the panel's
+    /// ReassertTopmost cannot reorder itself above its own popover.
+    /// </summary>
+    public void ShowPopover(WidgetTile tile, IReadOnlyList<PopoverAction> actions)
+    {
+        ClosePopover();
+        if (_activeTheme is null) { Log.Warn($"[{_config.Id}] no theme; popover skipped."); return; }
+
+        var anchor = AnchorRectOf(tile);
+        Log.Debug($"[{_config.Id}] opening popover for '{tile.InstanceId}' anchor={anchor}");
+
+        try
+        {
+            // Deliberately NOT Owner = this. An owner that is WS_EX_NOACTIVATE prevents
+            // the owned window from being activated properly, which is what a popover
+            // needs in order to take keyboard focus and to stay up.
+            _popover = new PopoverWindow(tile, _activeTheme, actions);
+            _popover.Closed += (_, _) => _popover = null;
+            _popover.Show();
+            _popover.PositionNear(anchor, ParseEdge(_config.Edge), _monitor);
+            _popover.Activate();
+
+            Log.Debug($"[{_config.Id}] popover shown at ({_popover.Left:0},{_popover.Top:0}) " +
+                      $"{_popover.ActualWidth:0}x{_popover.ActualHeight:0}");
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"[{_config.Id}] popover failed to open", ex);
+            _popover = null;
+        }
+    }
+
+    public void ClosePopover()
+    {
+        if (_popover is null) return;
+        var p = _popover;
+        _popover = null;
+        try { p.Close(); } catch (Exception ex) { Log.Debug($"Popover close threw: {ex.Message}"); }
+    }
+
+    /// <summary>Screen rect of a tile in physical pixels, for popover anchoring.</summary>
+    private RECT AnchorRectOf(WidgetTile tile)
+    {
+        var container = TilesHost.ItemContainerGenerator.ContainerFromItem(tile) as FrameworkElement;
+        var element = container ?? TilesHost;
+
+        try
+        {
+            var topLeft = element.PointToScreen(new Point(0, 0));
+            var bottomRight = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+            return new RECT
+            {
+                Left = (int)topLeft.X,
+                Top = (int)topLeft.Y,
+                Right = (int)bottomRight.X,
+                Bottom = (int)bottomRight.Y
+            };
+        }
+        catch (InvalidOperationException)
+        {
+            // Not yet connected to a presentation source; fall back to the whole panel.
+            return _appBar?.CurrentRect ?? default;
+        }
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+
+        _hwnd = new WindowInteropHelper(this).Handle;
+        _source = HwndSource.FromHwnd(_hwnd);
+        _source?.AddHook(WndProc);
+
+        HookTileInteraction();
+
+        // The AppBar re-places the window in physical pixels after registration, so the
+        // realised size is the only reliable input to the layout.
+        SizeChanged += (_, _) => ApplyLayout();
+
+        ApplyWindowStyles();
+        ApplyCornerPreference();
+
+        _appBar = new AppBarManager(
+            _hwnd,
+            _config.Id,
+            ParseEdge(_config.Edge),
+            _config.ThicknessDip,
+            _monitor.Bounds);
+
+        if (_config.ReserveWorkArea)
+        {
+            _appBar.Register();
+        }
+        else
+        {
+            // Floating mode: topmost overlay that does not reserve work area.
+            Log.Info($"[{_config.Id}] reserveWorkArea=false, running as a floating overlay.");
+            PositionWithoutReservation();
+        }
+
+        Log.Info($"[{_config.Id}] panel initialised on {_monitor}");
+    }
+
+    // ------------------------------------------------------------ window styles
+
+    private void ApplyWindowStyles()
+    {
+        var ex = NativeMethods.GetWindowLongPtr(_hwnd, Win32.GWL_EXSTYLE);
+
+        // Absent from Alt+Tab and the taskbar. TOOLWINDOW does the work; APPWINDOW
+        // would undo it, so it must be cleared explicitly.
+        ex |= Win32.WS_EX_TOOLWINDOW;
+        ex &= ~Win32.WS_EX_APPWINDOW;
+
+        // Never steal focus from the foreground window.
+        ex |= Win32.WS_EX_NOACTIVATE;
+
+        // Above normal windows. The AppBar reservation handles maximized windows;
+        // topmost is what defends against borderless-fullscreen apps that size to
+        // raw monitor bounds instead of the work area (spec 3.2).
+        ex |= Win32.WS_EX_TOPMOST;
+
+        if (ClickThrough)
+            ex |= Win32.WS_EX_LAYERED | Win32.WS_EX_TRANSPARENT;
+
+        NativeMethods.SetWindowLongPtr(_hwnd, Win32.GWL_EXSTYLE, ex);
+
+        // Strip anything that would let the user move or resize the panel.
+        var style = NativeMethods.GetWindowLongPtr(_hwnd, Win32.GWL_STYLE);
+        style &= ~(Win32.WS_CAPTION | Win32.WS_THICKFRAME | Win32.WS_SYSMENU
+                   | Win32.WS_MINIMIZEBOX | Win32.WS_MAXIMIZEBOX);
+        NativeMethods.SetWindowLongPtr(_hwnd, Win32.GWL_STYLE, style);
+
+        Log.Debug($"[{_config.Id}] styles applied ex=0x{ex:X} style=0x{style:X} clickThrough={ClickThrough}");
+    }
+
+    private void ApplyCornerPreference()
+    {
+        // Win11 only; the call is a harmless no-op returning a failure HRESULT on Win10.
+        var pref = _config.RoundedCorners ? Win32.DWMWCP_ROUND : Win32.DWMWCP_DONOTROUND;
+        NativeMethods.DwmSetWindowAttribute(
+            _hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+    }
+
+    /// <summary>Runtime toggle used by the tray menu and per-widget hit testing later.</summary>
+    public void SetClickThrough(bool enabled)
+    {
+        if (ClickThrough == enabled) return;
+        ClickThrough = enabled;
+
+        var ex = NativeMethods.GetWindowLongPtr(_hwnd, Win32.GWL_EXSTYLE);
+        if (enabled) ex |= Win32.WS_EX_LAYERED | Win32.WS_EX_TRANSPARENT;
+        else ex &= ~Win32.WS_EX_TRANSPARENT;
+        NativeMethods.SetWindowLongPtr(_hwnd, Win32.GWL_EXSTYLE, ex);
+
+        Log.Info($"[{_config.Id}] clickThrough={enabled}");
+    }
+
+    private void PositionWithoutReservation()
+    {
+        var t = (int)Math.Round(_config.ThicknessDip * _monitor.Scale);
+        var m = _monitor.Bounds;
+        var (x, y, w, h) = ParseEdge(_config.Edge) switch
+        {
+            PanelEdge.Left => (m.Left, m.Top, t, m.Height),
+            PanelEdge.Right => (m.Right - t, m.Top, t, m.Height),
+            PanelEdge.Top => (m.Left, m.Top, m.Width, t),
+            PanelEdge.Bottom => (m.Left, m.Bottom - t, m.Width, t),
+            _ => (m.Right - t, m.Top, t, m.Height)
+        };
+
+        NativeMethods.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, x, y, w, h,
+            Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
+    }
+
+    /// <summary>Re-assert topmost without activating. Used by the fullscreen policy.</summary>
+    public void ReassertTopmost()
+    {
+        NativeMethods.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+            Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER);
+    }
+
+    public void SetPanelVisible(bool visible)
+    {
+        if (visible)
+        {
+            if (Visibility != Visibility.Visible) Show();
+            ReassertTopmost();
+        }
+        else if (Visibility == Visibility.Visible)
+        {
+            Hide();
+        }
+    }
+
+    // -------------------------------------------------------------- message loop
+
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        // AppBar notifications and TaskbarCreated. Never does work inline.
+        if (_appBar is not null && _appBar.HandleMessage(msg, wParam, lParam))
+        {
+            handled = true;
+            return 0;
+        }
+
+        switch (msg)
+        {
+            // Clicking the panel must not move focus away from the foreground window.
+            case Win32.WM_MOUSEACTIVATE:
+                handled = true;
+                return Win32.MA_NOACTIVATE;
+
+            // Belt and braces alongside WS_EX_NOACTIVATE: never render as active.
+            case Win32.WM_NCACTIVATE:
+                handled = true;
+                return 1;
+
+            case Win32.WM_NCHITTEST:
+                handled = true;
+                // HTCLIENT, not HTNOWHERE. HTNOWHERE tells Windows the point is not in
+                // any part of the window, so no client mouse message is generated and
+                // WPF never sees the click — which silently disabled every interactive
+                // widget. Immovability does not need HTNOWHERE: it comes from having no
+                // WS_CAPTION or WS_THICKFRAME and from swallowing SC_MOVE/SC_SIZE below.
+                //
+                // On HTTRANSPARENT: it does NOT pass clicks to the desktop. Per the
+                // WM_NCHITTEST docs it only forwards to underlying windows *in the same
+                // thread*, and the window beneath the panel belongs to another process.
+                // The style bits in ApplyWindowStyles (WS_EX_LAYERED | WS_EX_TRANSPARENT)
+                // are what actually make the panel click-through.
+                //
+                // TODO(M3): per-widget click-through is a WS_EX_TRANSPARENT state
+                // machine driven by cursor tracking, not a hit-test return value.
+                // See docs/decisions/0003-webview2-hosting.md
+                return ClickThrough ? Win32.HTTRANSPARENT : Win32.HTCLIENT;
+
+            // Refuse every move and resize command, including the keyboard ones
+            // reachable through the system menu.
+            case Win32.WM_SYSCOMMAND:
+                var cmd = (int)wParam & 0xFFF0;
+                if (cmd is Win32.SC_MOVE or Win32.SC_SIZE or Win32.SC_MINIMIZE or Win32.SC_MAXIMIZE)
+                {
+                    handled = true;
+                    return 0;
+                }
+                break;
+
+            // Refuse the modal move/size loop outright.
+            case Win32.WM_ENTERSIZEMOVE:
+                handled = true;
+                return 0;
+
+            case Win32.WM_DPICHANGED:
+                // Per Monitor V2: the suggested rect arrives in lParam, but the AppBar
+                // owns our placement. Recompute thickness at the new scale instead.
+                var newDpi = (ushort)((uint)wParam & 0xFFFF);
+                Log.Info($"[{_config.Id}] WM_DPICHANGED dpi={newDpi}");
+                RefreshMonitorGeometry("dpi-changed");
+                handled = true;
+                return 0;
+
+            case Win32.WM_DISPLAYCHANGE:
+                Log.Info($"[{_config.Id}] WM_DISPLAYCHANGE");
+                RefreshMonitorGeometry("display-changed");
+                break;
+
+            case Win32.WM_SETTINGCHANGE:
+                // SPI_SETWORKAREA and friends. Debounced downstream.
+                _appBar?.ScheduleReposition("WM_SETTINGCHANGE");
+                break;
+
+            case Win32.WM_POWERBROADCAST:
+                if ((int)wParam is Win32.PBT_APMRESUMESUSPEND or Win32.PBT_APMRESUMEAUTOMATIC)
+                {
+                    Log.Info($"[{_config.Id}] resume from sleep");
+                    RefreshMonitorGeometry("resume");
+                }
+                break;
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Re-resolves this panel's monitor after a topology, DPI or resolution change and
+    /// hands the new bounds to the AppBar. Everything downstream is debounced, so a
+    /// storm of these during a resolution change collapses into one reposition.
+    /// </summary>
+    public void RefreshMonitorGeometry(string reason)
+    {
+        var monitors = MonitorResolver.Enumerate();
+        var resolved = MonitorResolver.Resolve(_config.Monitor?.DevicePath, monitors);
+        if (resolved is null)
+        {
+            Log.Warn($"[{_config.Id}] no monitors resolved during '{reason}'.");
+            return;
+        }
+
+        var changed = !resolved.Bounds.EqualsRect(_monitor.Bounds) || resolved.Dpi != _monitor.Dpi;
+        _monitor = resolved;
+
+        if (!changed)
+        {
+            Log.Trace($"[{_config.Id}] geometry refresh '{reason}': monitor unchanged, no action.");
+            return;
+        }
+
+        // Scale or bounds changed, so the room each tile has changed with it.
+        ApplyLayout();
+
+        Log.Info($"[{_config.Id}] geometry changed ({reason}): {resolved}");
+
+        if (_config.ReserveWorkArea)
+            _appBar?.UpdateGeometry(ParseEdge(_config.Edge), _config.ThicknessDip, resolved.Bounds);
+        else
+            PositionWithoutReservation();
+    }
+
+    public static PanelEdge ParseEdge(string? edge) => edge?.ToLowerInvariant() switch
+    {
+        "left" => PanelEdge.Left,
+        "top" => PanelEdge.Top,
+        "bottom" => PanelEdge.Bottom,
+        _ => PanelEdge.Right
+    };
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _appBar?.Dispose();
+        _appBar = null;
+        _source?.RemoveHook(WndProc);
+        _source = null;
+        base.OnClosed(e);
+    }
+}

@@ -1,0 +1,210 @@
+using System.IO.Pipes;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using Cutout.Diagnostics;
+
+namespace Cutout.Providers;
+
+/// <summary>
+/// Client for the elevated sensor service.
+///
+/// The security-critical step here is <b>verifying the server</b>, not the client. Sensor
+/// readings are not secret, so authenticating "which program is asking" protects nothing
+/// and is TOCTOU-racy anyway — the pipe DACL already restricts access to the interactive
+/// user. The dangerous direction is the reverse: any unelevated process could create a
+/// pipe with our name before the service starts and feed the UI fabricated hardware
+/// readings, or worse, receive our connection with impersonation rights.
+///
+/// So: connect with <see cref="TokenImpersonationLevel.Identification"/> so a malicious
+/// server cannot impersonate us, then require that the server process runs as LocalSystem
+/// before trusting a single byte. An unelevated impostor cannot satisfy that — which is
+/// the entire point of the elevation split.
+/// </summary>
+public sealed class SensorServiceClient : IDisposable
+{
+    private NamedPipeClientStream? _pipe;
+    private StreamReader? _reader;
+    private StreamWriter? _writer;
+    private bool _disposed;
+    private bool _warnedNotSystem;
+
+    public bool IsConnected => _pipe?.IsConnected == true;
+    public string? ServiceVersion { get; private set; }
+    public bool Ring0Usable { get; private set; }
+
+    /// <summary>Why the last connection attempt failed, for the settings UI.</summary>
+    public string? LastError { get; private set; }
+
+    public async Task<bool> TryConnectAsync(CancellationToken ct, int timeoutMs = 1500)
+    {
+        if (IsConnected) return true;
+        Cleanup();
+
+        try
+        {
+            _pipe = new NamedPipeClientStream(
+                serverName: ".",
+                pipeName: SensorProtocol.PipeName,
+                direction: PipeDirection.InOut,
+                options: PipeOptions.Asynchronous,
+                // Identification, not Impersonation: the server may learn who we are but
+                // must never be able to act as us.
+                impersonationLevel: TokenImpersonationLevel.Identification);
+
+            await _pipe.ConnectAsync(timeoutMs, ct).ConfigureAwait(false);
+
+            if (!VerifyServerIsSystem(_pipe))
+            {
+                LastError = "The sensor pipe is not owned by LocalSystem. Refusing to trust it.";
+
+                // Log once per occurrence, not once per poll. A squatter that stays up
+                // would otherwise emit a warning every interval and bury everything else
+                // in the log within minutes.
+                if (!_warnedNotSystem)
+                {
+                    _warnedNotSystem = true;
+                    Log.Warn($"SECURITY: {LastError} A non-service process may be squatting " +
+                             "the pipe name. Ring0 sensors will stay unavailable until this clears.");
+                }
+
+                Cleanup();
+                return false;
+            }
+
+            _warnedNotSystem = false;
+
+            _reader = new StreamReader(_pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
+            _writer = new StreamWriter(_pipe, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
+
+            var hello = await RequestAsync(new SensorRequest(SensorVerb.Hello), ct).ConfigureAwait(false);
+            if (hello is null || !hello.Ok)
+            {
+                LastError = hello?.Error ?? "The service did not answer the handshake.";
+                Cleanup();
+                return false;
+            }
+
+            if (hello.ProtocolVersion < SensorProtocol.MinimumVersion)
+            {
+                LastError = $"The sensor service speaks protocol {hello.ProtocolVersion}, " +
+                            $"but this build needs at least {SensorProtocol.MinimumVersion}. " +
+                            "Updating the service requires administrator rights.";
+                Log.Warn(LastError);
+                Cleanup();
+                return false;
+            }
+
+            ServiceVersion = hello.ServiceVersion;
+            Ring0Usable = hello.Ring0Usable;
+            LastError = null;
+
+            Log.Info($"Sensor service connected. version={ServiceVersion} ring0={Ring0Usable}");
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            LastError = "The sensor service is not running.";
+            Cleanup();
+            return false;
+        }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+            Log.Debug($"Sensor service connect failed: {ex.Message}");
+            Cleanup();
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Confirms the pipe server process is LocalSystem (S-1-5-18).
+    ///
+    /// Uses the pipe's own security information rather than resolving a PID, because a
+    /// PID can be recycled between the lookup and the check.
+    /// </summary>
+    private static bool VerifyServerIsSystem(NamedPipeClientStream pipe)
+    {
+        try
+        {
+            // GetImpersonationUserName is not available client-side; the owner of the
+            // pipe object is the reliable signal available to a client.
+            var security = pipe.GetAccessControl();
+            var owner = security.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+
+            if (owner is null)
+            {
+                Log.Warn("Sensor pipe has no resolvable owner.");
+                return false;
+            }
+
+            var isSystem = owner.IsWellKnown(WellKnownSidType.LocalSystemSid);
+            var isAdmins = owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid);
+
+            if (!isSystem && !isAdmins)
+                Log.Warn($"Sensor pipe owner is {owner.Value}, expected LocalSystem.");
+
+            // Administrators is accepted because a service installed by an admin may have
+            // its objects owned by the Administrators group rather than SYSTEM. Neither
+            // can be obtained by an unelevated impostor, which is the property that matters.
+            return isSystem || isAdmins;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not verify the sensor pipe owner, refusing to trust it: {ex.Message}");
+            return false;
+        }
+    }
+
+    public async Task<SensorResponse?> RequestAsync(SensorRequest request, CancellationToken ct)
+    {
+        if (_writer is null || _reader is null) return null;
+
+        try
+        {
+            await _writer.WriteLineAsync(JsonSerializer.Serialize(request, SensorProtocol.Json))
+                .ConfigureAwait(false);
+
+            var line = await _reader.ReadLineAsync(ct).ConfigureAwait(false);
+            if (line is null)
+            {
+                LastError = "The sensor service closed the connection.";
+                Cleanup();
+                return null;
+            }
+
+            if (line.Length > SensorProtocol.MaxMessageBytes)
+            {
+                LastError = "The sensor service sent an oversized message.";
+                Cleanup();
+                return null;
+            }
+
+            return JsonSerializer.Deserialize<SensorResponse>(line, SensorProtocol.Json);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LastError = ex.Message;
+            Log.Debug($"Sensor service request failed: {ex.Message}");
+            Cleanup();
+            return null;
+        }
+    }
+
+    private void Cleanup()
+    {
+        try { _writer?.Dispose(); } catch { /* closing */ }
+        try { _reader?.Dispose(); } catch { /* closing */ }
+        try { _pipe?.Dispose(); } catch { /* closing */ }
+        _writer = null;
+        _reader = null;
+        _pipe = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Cleanup();
+    }
+}
