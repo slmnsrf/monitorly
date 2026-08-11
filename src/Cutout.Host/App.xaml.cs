@@ -125,6 +125,12 @@ public partial class App : Application
             {
                 Console.Out.WriteLine($"Sensor probe failed: {ex}");
             }
+
+            // Reported in the same breath as the native tier: on a machine running AIDA64
+            // this is where the ring0 sensors the driverless tier cannot reach come from,
+            // and the user needs to see both lists side by side to know which they have.
+            try { Console.Out.Write(Providers.Aida64Provider.Probe()); }
+            catch (Exception ex) { Console.Out.WriteLine($"AIDA64 probe failed: {ex}"); }
             Console.Out.Flush();
             Shutdown(0);
             return;

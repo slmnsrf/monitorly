@@ -65,6 +65,18 @@ widget renderers, settings, first run, installer, MSI, and a test suite. See
   loads rather than when the click happens. Shell and script bindings are designed but
   deliberately not shipped — they need the per-item review UI first, and a test asserts no
   spelling of one starts parsing before then. See **[docs/WIDGETS.md](docs/WIDGETS.md)**.
+- **Works alongside AIDA64, HWiNFO and CPU-Z — and reads AIDA64's sensors.** Coexistence is
+  handled: LibreHardwareMonitorLib takes the same `Global\Access_ISABUS.HTP.Method` and
+  `Global\Access_PCI` mutexes those tools use (verified in the shipped assembly), and the
+  unelevated host does not touch those buses at all. On top of that, if AIDA64 is running
+  with Shared Memory enabled, Cutout reads its sensors under the `aida64:` scheme — CPU
+  package temperature, fan RPM and voltages with no driver, no elevation and no sensor
+  service. **The AIDA64 reader is built to FinalWire's documented format and tested against
+  their published example through the real shared-memory APIs, but has not been run against
+  a live AIDA64** — it is not installed on the development machine. HWiNFO is deliberately
+  not implemented: its layout is a packed C struct and the SDK is unreachable behind
+  Cloudflare, and guessing struct offsets produces plausible wrong temperatures rather than
+  a visible failure. See [ADR 0004](docs/decisions/0004-third-party-monitor-integration.md).
 - **Threshold colouring** from config: `warnAbove` / `criticalAbove` per widget
 - **Address metadata**: bind a widget to an address and the label, unit, and meter range
   fill themselves in
@@ -297,9 +309,10 @@ registration and none afterwards.
 dotnet test tests\Cutout.Tests\Cutout.Tests.csproj
 ```
 
-94 tests over the logic that fails silently: secret resolution and redaction, gesture
-tokens and rect clamping, action-binding schemes, address availability, config validation,
-layout variants, monitor resolution, unit formatting, JSONPath and widget path confinement.
+120 tests over the logic that fails silently: secret resolution and redaction, gesture
+tokens and rect clamping, action-binding schemes, address availability, AIDA64 shared-memory
+parsing and reading, config validation, layout variants, monitor resolution, unit formatting,
+JSONPath and widget path confinement.
 They are chosen for consequence rather than coverage — each asserts a property that was
 actually got wrong during development, or a boundary whose failure produces no error. The
 suite found a real config-loss bug on its first run.

@@ -132,6 +132,21 @@ public sealed class ProvidersConfig
     public SystemProviderConfig System { get; set; } = new();
     public SensorProviderConfig Sensor { get; set; } = new();
     public HttpProviderConfig Http { get; set; } = new();
+    public Aida64ProviderConfig Aida64 { get; set; } = new();
+}
+
+/// <summary>
+/// Reads sensors AIDA64 already publishes over shared memory.
+///
+/// On by default because it costs nothing when AIDA64 is absent — one failed
+/// OpenFileMapping per second, no driver, no elevation, no fault reported — and because a
+/// user who runs AIDA64 gets CPU package temperature and fan RPM without installing
+/// Cutout's sensor service to get them.
+/// </summary>
+public sealed class Aida64ProviderConfig
+{
+    public bool Enabled { get; set; } = true;
+    public int IntervalMs { get; set; } = 1000;
 }
 
 public sealed class SystemProviderConfig

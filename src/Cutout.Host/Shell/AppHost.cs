@@ -173,6 +173,22 @@ public sealed class AppHost : IAsyncDisposable
             }
         }
 
+        // Sensors another tool has already read privileged. On a machine that runs AIDA64
+        // this reaches CPU package temperature, fan RPM and voltages with no driver and no
+        // elevation. Registered whenever enabled, not only when AIDA64 is detected: it may
+        // start later, and it reports its own absence rather than faulting.
+        if (config.Providers.Aida64.Enabled)
+        {
+            try
+            {
+                _hub.Register(new Aida64Provider(config.Providers.Aida64.IntervalMs));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("AIDA64 provider failed to initialise; continuing without it.", ex);
+            }
+        }
+
         _hub.ValuesChanged += OnValuesChanged;
         _hub.ProviderFaulted += (_, fault) =>
             _dispatcher.BeginInvoke(() => _tray?.ShowProviderFault(fault));
