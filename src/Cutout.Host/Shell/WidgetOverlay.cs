@@ -67,6 +67,14 @@ public sealed class WidgetOverlay : IAsyncDisposable
     /// <summary>The overlay's own window. Exposed so diagnostics can inspect its real state
     /// rather than infer it from behaviour.</summary>
     public nint WindowHandle => _hwnd;
+
+    /// <summary>
+    /// True when the reported rects describe the current geometry. While false the overlay
+    /// refuses to hit-test at all, so this is the single condition that decides whether
+    /// widgets are clickable — worth asserting on directly rather than inferring from
+    /// whether a synthetic click happened to land.
+    /// </summary>
+    public bool GeometryFresh => _rectsVersion == _geometryVersion;
     public IReadOnlyList<WidgetRect> InteractiveRects => _host?.InteractiveRects ?? [];
 
     /// <summary>

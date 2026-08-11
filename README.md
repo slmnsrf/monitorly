@@ -56,6 +56,15 @@ widget renderers, settings, first run, installer, MSI, and a test suite. See
   processes. A hostile test widget cannot fetch, XHR, EventSource, WebSocket, traverse out
   of its folder, register a service worker, navigate away, invoke an undeclared action,
   forge a gesture token, or claim interactive area outside its own cell.
+- **Clickable, with contextual options.** Left-click belongs to the widget; right-click
+  opens the host's menu — live value, source address, update age, copy value, copy address,
+  next template, hide this widget, edit config. Widgets can also offer their own actions,
+  and **cannot decide what they do**: the manifest declares ids and labels only, and the
+  binding lives in the user's config (`"actions": { "open-dashboard": "https://…" }`).
+  Bindings are http/https URLs or one of five built-in verbs, validated when the config
+  loads rather than when the click happens. Shell and script bindings are designed but
+  deliberately not shipped — they need the per-item review UI first, and a test asserts no
+  spelling of one starts parsing before then. See **[docs/WIDGETS.md](docs/WIDGETS.md)**.
 - **Threshold colouring** from config: `warnAbove` / `criticalAbove` per widget
 - **Address metadata**: bind a widget to an address and the label, unit, and meter range
   fill themselves in
@@ -288,12 +297,12 @@ registration and none afterwards.
 dotnet test tests\Cutout.Tests\Cutout.Tests.csproj
 ```
 
-54 tests over the logic that fails silently: secret resolution and redaction, gesture
-tokens and rect clamping, config validation, layout variants, monitor resolution, unit
-formatting, JSONPath and widget path confinement. They are chosen for consequence rather
-than coverage — each asserts a property that was actually got wrong during development, or
-a boundary whose failure produces no error. The suite found a real config-loss bug on its
-first run.
+94 tests over the logic that fails silently: secret resolution and redaction, gesture
+tokens and rect clamping, action-binding schemes, address availability, config validation,
+layout variants, monitor resolution, unit formatting, JSONPath and widget path confinement.
+They are chosen for consequence rather than coverage — each asserts a property that was
+actually got wrong during development, or a boundary whose failure produces no error. The
+suite found a real config-loss bug on its first run.
 
 ### Verified on real hardware
 

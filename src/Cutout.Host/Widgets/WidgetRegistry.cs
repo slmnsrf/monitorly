@@ -257,8 +257,29 @@ public sealed class WidgetRegistry
             }
         }
 
-        // Granting happens elsewhere (first-run consent). Scanning records what was asked
-        // for; nothing is granted implicitly by being present on disk.
+        // Both capabilities in the closed set are granted by the widget being present in
+        // the widgets folder. This comment previously claimed a first-run consent flow
+        // granted them; there is no such flow, and a false comment on a security boundary
+        // is worse than none, so here is what actually happens and why it is defensible.
+        //
+        // Neither capability does anything on its own:
+        //
+        //   interactive — lets the widget receive pointer events and report rects, every
+        //     one of them clamped host-side to the widget's own cell (WidgetBridge
+        //     HandleLayout). The worst it buys is making its own cell clickable. It cannot
+        //     claim band area it was not given, and it grants no data access at all.
+        //
+        //   actions — lets the widget ask for one of its own declared action ids to be
+        //     dispatched, and only with a single-use token the host mints from a click the
+        //     host itself injected. What that id *does* lives solely in the user's config
+        //     (ActionBinding), so a widget with this capability and no matching entry in
+        //     config can cause exactly nothing. Binding the id is the consent, and it is
+        //     an explicit act in the user's own file.
+        //
+        // A capability that could act before that second step -- network, filesystem,
+        // shell, clipboard -- must not be added here without a real consent surface. That
+        // is why WidgetCapabilities is a closed set with an enforcement point per entry
+        // rather than a list of strings.
         widget = new InstalledWidget(
             folderName,
             Path.GetFullPath(directory),

@@ -182,47 +182,12 @@ public sealed class WidgetBridge
         ActionRequested?.Invoke(this, new WidgetActionRequest(instanceId, message.ActionId));
     }
 
-    /// <summary>
-    /// The script injected into every widget document. Deliberately small: it is the
-    /// entire API surface a widget sees, and every capability it exposes is re-checked
-    /// host-side, so nothing here is load-bearing for security.
-    /// </summary>
-    public static string BuildRuntimeScript(string instanceId, string settingsJson) => $$"""
-        (() => {
-          // Post the object, not a string. postMessage(JSON.stringify(m)) arrives on the
-          // host as WebMessageAsJson containing a quoted *string*, which then fails to
-          // deserialise into a message -- silently, so every widget looks mute.
-          const post = (m) => window.chrome.webview.postMessage(m);
-          const dataHandlers = [], staleHandlers = [], settingsHandlers = [], themeHandlers = [];
-
-          window.cutout = {
-            instanceId: {{JsonSerializer.Serialize(instanceId)}},
-            settings: {{settingsJson}},
-
-            onData:            (cb) => dataHandlers.push(cb),
-            onStale:           (cb) => staleHandlers.push(cb),
-            onSettingsChange:  (cb) => settingsHandlers.push(cb),
-            onThemeChange:     (cb) => themeHandlers.push(cb),
-
-            // Positions are relative to the widget's own box; the host clamps them to
-            // its cell regardless of what is sent.
-            reportLayout: (rects) => post({ kind: 'reportLayout', rects }),
-
-            // The host mints the token from a real click it injected. A widget cannot
-            // manufacture one, so an action cannot fire without a user gesture.
-            invokeAction: (actionId, token) => post({ kind: 'invokeAction', actionId, token }),
-
-            log: (...args) => post({ kind: 'log', text: args.map(String).join(' ') })
-          };
-
-          window.__cutoutDispatch = (payload) => {
-            const handlers = { data: dataHandlers, stale: staleHandlers,
-                               settings: settingsHandlers, theme: themeHandlers }[payload.channel];
-            if (!handlers) return;
-            for (const h of handlers) { try { h(payload.value); } catch (e) { window.cutout.log('handler error: ' + e); } }
-          };
-        })();
-        """;
+    // The widget-facing runtime deliberately does not live here. An earlier copy did, and
+    // it survived as dead code after WidgetShell.BuildWidgetFrameScript replaced it --
+    // reading exactly like the API contract while silently lacking the 'gesture' channel,
+    // so a widget written against it could never obtain a token and every action would
+    // fail. Two runtimes for one contract is a trap; there is now one, in WidgetShell,
+    // next to the shell relay it has to agree with.
 }
 
 public sealed record WidgetActionRequest(string InstanceId, string ActionId);

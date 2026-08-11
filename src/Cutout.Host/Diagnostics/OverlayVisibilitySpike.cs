@@ -150,6 +150,52 @@ public static class OverlayVisibilitySpike
             await Task.Delay(150);
             Check("7. visible again after SetVisible(true)", NativeMethods.IsWindowVisible(hwnd));
 
+            // 8. Visible is not the same as usable. Geometry changes while hidden bump the
+            //    version, and the overlay refuses to hit-test until a report arrives
+            //    against the current one. That report comes from the shell's
+            //    ResizeObserver -- inside a browser whose host window was hidden, and
+            //    Chromium throttles background work. If the report never lands, the band
+            //    comes back visible and permanently click-through: every widget dead,
+            //    nothing in the log, and it takes a hide plus a geometry change to
+            //    reproduce. That is the pause or idle path on a machine that changes
+            //    resolution for a game.
+            Say("");
+            Say("  Hidden geometry change, then restore:");
+
+            var widthBefore = overlay.InteractiveRects.FirstOrDefault()?.Width ?? 0;
+
+            // Narrower by a wide margin, so a rect measured against the new size cannot be
+            // confused with one measured against the old.
+            const int narrowed = 380;
+
+            overlay.SetVisible(false);
+            await Task.Delay(120);
+            overlay.Follow(new RECT
+            {
+                Left = rect.Left + 30, Top = rect.Top + 30,
+                Right = rect.Left + 30 + narrowed, Bottom = rect.Top + 30 + 120,
+            });
+            await Task.Delay(120);
+            overlay.SetVisible(true);
+
+            // Generous: the point is whether the report ever arrives, not how fast.
+            for (var i = 0; i < 40 && !overlay.GeometryFresh; i++) await Task.Delay(100);
+
+            Check("8. geometry fresh after hide -> move -> show",
+                  overlay.GeometryFresh,
+                  "<- false means every widget is dead but the band looks fine");
+
+            // Freshness alone is not enough to trust. _rectsVersion is stamped with
+            // whatever version is current when a report lands, so a report already in
+            // flight from before the move would mark the new geometry fresh while
+            // describing the old layout. Measuring the width closes that: it can only
+            // have shrunk if the shell re-laid out after the resize.
+            var widthAfter = overlay.InteractiveRects.FirstOrDefault()?.Width ?? 0;
+
+            Check("9. rects were re-measured, not merely re-stamped",
+                  overlay.InteractiveRects.Count > 0 && widthAfter < widthBefore,
+                  $"width {widthBefore:0} -> {widthAfter:0} for a {narrowed}px band");
+
             Say("");
             Say(fail == 0
                 ? $"All {pass} checks passed."
