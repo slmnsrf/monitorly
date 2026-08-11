@@ -1,10 +1,10 @@
-<#
+﻿<#
 .SYNOPSIS
     Registers or removes the Cutout sensor service.
 
 .DESCRIPTION
     The sensor service runs as LocalSystem so it can open the PawnIO device and read
-    ring0 sensors — CPU package temperature, motherboard fan RPM, voltages. The Cutout
+    ring0 sensors -- CPU package temperature, motherboard fan RPM, voltages. The Cutout
     UI never elevates, because it renders user-authored HTML and JavaScript, so anything
     privileged lives here instead (docs/decisions/0002-elevation-split.md).
 
@@ -39,7 +39,7 @@ function Assert-Elevated {
     $identity  = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "This script must run elevated. Registering a service requires administrator rights — " +
+        throw "This script must run elevated. Registering a service requires administrator rights -- " +
               "which is exactly why the Cutout UI does not, and never will, run elevated itself."
     }
 }
