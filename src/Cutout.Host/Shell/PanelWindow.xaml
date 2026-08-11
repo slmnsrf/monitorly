@@ -64,14 +64,24 @@
             swallows the click" cannot happen.
         -->
         <DataTemplate x:Key="TileTemplate" DataType="{x:Type shell:WidgetTile}">
-            <Border x:Name="Card"
+            <!--
+                AutomationProperties.Name carries the whole reading as one sentence, because
+                the visual tile relates its label, number and unit by position and colour and
+                none of that survives being read aloud. The children below are excluded from
+                the automation tree (IsColumnHeader-style noise otherwise: a screen reader
+                would announce the label, then the number, then the unit, as three unrelated
+                items, and read the affordance glyph as a private-use character).
+            -->
+            <shell:TileSurface x:Name="Card"
                     Background="{DynamicResource Theme.Surface}"
                     BorderBrush="{DynamicResource Theme.SurfaceEdge}"
                     BorderThickness="{DynamicResource Theme.BorderThickness}"
                     CornerRadius="{DynamicResource Theme.CornerRadius}"
                     Padding="{DynamicResource Theme.CardPadding}"
                     Margin="{DynamicResource Theme.CardMargin}"
-                    RenderTransformOrigin="0.5,0.5">
+                    RenderTransformOrigin="0.5,0.5"
+                    AutomationProperties.Name="{Binding AccessibleName}"
+                    AutomationProperties.HelpText="{Binding SourceDescription}">
                 <Grid VerticalAlignment="Center">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -157,7 +167,7 @@
                         </Border>
                     </Border>
                 </Grid>
-            </Border>
+            </shell:TileSurface>
 
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsHovered}" Value="True">
@@ -226,7 +236,8 @@
             <ItemsControl x:Name="TilesHost"
                           ItemsSource="{Binding Tiles}"
                           ItemTemplate="{StaticResource TileTemplate}"
-                          ItemsPanel="{StaticResource VerticalPanel}"/>
+                          ItemsPanel="{StaticResource VerticalPanel}"
+                          AutomationProperties.Name="Monitored values"/>
         </DockPanel>
     </Grid>
 </Window>

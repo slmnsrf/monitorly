@@ -165,6 +165,29 @@ public sealed class CompositionWebHost : IAsyncDisposable
     /// </summary>
     public double RasterizationScale => _controller?.RasterizationScale ?? 1.0;
 
+    // ---------------------------------------------------------------- accessibility
+    //
+    // The widget renderer cannot be made accessible, and this is where that is decided.
+    //
+    // Composition hosting is what makes the transparent band possible, and it is also what
+    // removes the browser's own HWND. With no child window there is nothing for a screen
+    // reader to find, so the page's entire automation tree is unreachable unless the host
+    // answers WM_GETOBJECT with the controller's UI Automation provider.
+    //
+    // That provider exists — ICoreWebView2CompositionController2::get_AutomationProvider —
+    // but only natively. Verified by reflecting over the shipped managed assembly
+    // (Microsoft.Web.WebView2.Core 1.0.4129.50): CoreWebView2CompositionController exposes
+    // RasterizationScale and nothing resembling AutomationProvider, and the assembly
+    // contains no automation types at all. Reaching it would mean declaring the COM
+    // interface and its vtable by hand from memory, which is the one thing this codebase
+    // has repeatedly been burned by.
+    //
+    // So the widget renderer is not accessible, and pretending otherwise with a
+    // WM_GETOBJECT hook that can only ever return nothing would be worse than saying so.
+    // The answer is at a level above this: a screen reader is detected and the panel stays
+    // on the native renderer, which shows the same data and is fully accessible. See
+    // PanelWindow.TryStartWidgetRendererAsync.
+
     public void Resize(int widthPx, int heightPx)
     {
         if (_controller is null) return;

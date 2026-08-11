@@ -148,6 +148,30 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsWindowVisible(nint hWnd);
 
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SystemParametersInfo(
+        uint uiAction, uint uiParam, ref int pvParam, uint fWinIni);
+
+    private const uint SPI_GETSCREENREADER = 0x0046;
+
+    /// <summary>
+    /// True when a screen reader is running.
+    ///
+    /// This is the flag Narrator, NVDA and JAWS all set, and it is the documented way for
+    /// an application to know it should present itself differently. Cutout uses it to stay
+    /// on the accessible native renderer rather than switching to the HTML one, whose
+    /// automation tree is unreachable through the managed WebView2 SDK.
+    ///
+    /// Not cached: a user can start Narrator at any time, and the answer has to be current
+    /// when it is asked.
+    /// </summary>
+    internal static bool IsScreenReaderRunning()
+    {
+        var running = 0;
+        return SystemParametersInfo(SPI_GETSCREENREADER, 0, ref running, 0) && running != 0;
+    }
+
     [LibraryImport("user32.dll", EntryPoint = "SetLayeredWindowAttributes")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
@@ -425,6 +449,12 @@ internal static class Win32
     // ShowWindow commands
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
+
+    /// <summary>
+    /// Sent when an accessibility client asks a window for its automation provider. A
+    /// window that does not answer it is invisible to Narrator, however much it renders.
+    /// </summary>
+    public const int WM_GETOBJECT = 0x003D;
 
     // WM_MOUSEACTIVATE results
     public const int MA_ACTIVATE = 1;

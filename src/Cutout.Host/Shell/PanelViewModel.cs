@@ -148,8 +148,72 @@ public sealed class WidgetTile : Observable
     public string DisplayValue
     {
         get => _displayValue;
-        private set => Set(ref _displayValue, value);
+        private set { if (Set(ref _displayValue, value)) Raise(nameof(AccessibleName)); }
     }
+
+    /// <summary>
+    /// What a screen reader says for this tile.
+    ///
+    /// The visual tile splits label, number and unit across three elements and leans on
+    /// position and colour to relate them; none of that survives being read aloud, so the
+    /// whole reading is composed here as one sentence. Unavailable tiles say why rather
+    /// than reading out a dash, and stale ones say so rather than presenting a frozen
+    /// number as current — the same information the dimming conveys visually.
+    ///
+    /// Deliberately <b>not</b> a live region. These values change every second; announcing
+    /// each one would make the desktop unusable with Narrator running. The tile is read
+    /// when the user navigates to it, which is when they asked.
+    /// </summary>
+    public string AccessibleName
+    {
+        get
+        {
+            var label = string.IsNullOrWhiteSpace(Label) ? WidgetId : Label;
+
+            if (Unavailable)
+                return $"{label}, unavailable. {UnavailableReason}";
+
+            // The em dash is the visual placeholder for "nothing yet". Spoken, it is read
+            // as "dash" or dropped entirely, and "CPU Load, dash percent" is worse than
+            // silence — so the no-reading case is worded, and carries no unit.
+            var missing = string.IsNullOrWhiteSpace(DisplayValue)
+                       || DisplayValue is "—" or "-";
+
+            var reading = missing
+                ? "no reading yet"
+                : string.IsNullOrEmpty(Unit) ? DisplayValue : $"{DisplayValue} {SpokenUnit}";
+
+            return Stale ? $"{label}, {reading}, not updating" : $"{label}, {reading}";
+        }
+    }
+
+    /// <summary>
+    /// Unit symbols spelled for speech. A screen reader reads "°C" as "degree C" at best
+    /// and skips it at worst, and "%" mid-sentence is inconsistent across engines.
+    /// </summary>
+    private string SpokenUnit => Unit switch
+    {
+        "°C" => "degrees Celsius",
+        "°F" => "degrees Fahrenheit",
+
+        // A bare degree sign is a real configuration: widgets on a narrow band are often
+        // set to "°" to save width. Found by reading the live automation tree, which was
+        // announcing "GPU, 59.9 °" — a character most engines read as "degree sign" or
+        // drop entirely.
+        "°" => "degrees",
+
+        "%" => "percent",
+        "W" => "watts",
+        "V" => "volts",
+        "A" => "amps",
+        "MB" => "megabytes",
+        "GB" => "gigabytes",
+        "MB/s" => "megabytes per second",
+        "Mb/s" => "megabits per second",
+        "KB/s" => "kilobytes per second",
+        "RPM" => "RPM",
+        _ => Unit
+    };
 
     /// <summary>0..1, drives the meter's ScaleTransform.</summary>
     public double FillFraction
@@ -161,7 +225,12 @@ public sealed class WidgetTile : Observable
     public bool Stale
     {
         get => _stale;
-        private set { if (Set(ref _stale, value)) Raise(nameof(StaleVisibility)); }
+        private set
+        {
+            if (!Set(ref _stale, value)) return;
+            Raise(nameof(StaleVisibility));
+            Raise(nameof(AccessibleName));
+        }
     }
 
     private TileVariant _variant = TileVariant.Full;

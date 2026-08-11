@@ -366,6 +366,20 @@ public partial class PanelWindow : Window
         if (!string.Equals(_config.Renderer, "widgets", StringComparison.OrdinalIgnoreCase)) return;
         if (_overlay is not null) return;
 
+        // A screen reader changes which renderer is correct, not just how this one looks.
+        // The HTML renderer is composition-hosted, so the browser has no HWND and its
+        // automation tree cannot be reached at all through the managed WebView2 SDK — a
+        // user running Narrator would get a band that reads as an empty window. The native
+        // renderer shows the same data from the same providers and is fully described to
+        // accessibility clients, so it is simply the right renderer for that user.
+        if (NativeMethods.IsScreenReaderRunning())
+        {
+            Log.Info($"[{_config.Id}] a screen reader is running; staying on the native " +
+                     "renderer, which is the accessible one. The HTML renderer's automation " +
+                     "tree is unreachable in a composition-hosted WebView2.");
+            return;
+        }
+
         var rect = _appBar?.CurrentRect ?? default;
         if (rect.Width <= 0 || rect.Height <= 0)
         {
@@ -649,6 +663,17 @@ public partial class PanelWindow : Window
             case Win32.WM_SETTINGCHANGE:
                 // SPI_SETWORKAREA and friends. Debounced downstream.
                 _appBar?.ScheduleReposition("WM_SETTINGCHANGE");
+
+                // SPI_SETSCREENREADER arrives here too. A user who starts Narrator with the
+                // panel already running would otherwise be left on the HTML renderer, whose
+                // automation tree cannot be reached — the band would read as an empty
+                // window until they restarted the app.
+                if (_overlay is not null && NativeMethods.IsScreenReaderRunning())
+                {
+                    Log.Info($"[{_config.Id}] a screen reader started; falling back to the " +
+                             "native renderer so the panel can be read.");
+                    Dispatcher.BeginInvoke(FallBackToNativeRenderer);
+                }
                 break;
 
             case Win32.WM_POWERBROADCAST:

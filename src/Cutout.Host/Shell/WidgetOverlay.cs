@@ -289,6 +289,13 @@ public sealed class WidgetOverlay : IAsyncDisposable
                 handled = true;
                 return Win32.MA_NOACTIVATE;
 
+            // WM_GETOBJECT is deliberately not handled. The page's automation provider is
+            // reachable only through a native WebView2 interface the managed SDK does not
+            // expose, so any handler here could only ever return nothing — and a hook that
+            // reads like accessibility support while providing none is worse than its
+            // absence. The panel stays on the accessible native renderer when a screen
+            // reader is running instead; see CompositionWebHost and PanelWindow.
+
             case Win32.WM_SETCURSOR:
                 // In composition mode there is no browser HWND to set the cursor, so the
                 // host owns it. This is also the affordance that a widget is clickable.

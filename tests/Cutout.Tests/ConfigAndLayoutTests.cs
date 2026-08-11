@@ -229,6 +229,97 @@ public class TileAvailabilityTests
     }
 }
 
+/// <summary>
+/// What a screen reader says for a tile.
+///
+/// The visual tile relates its label, number and unit by position, size and colour. None of
+/// that survives being spoken, so the whole reading is composed as one sentence — and the
+/// composition is the entire accessible experience of this app for a blind user, which makes
+/// it worth asserting rather than eyeballing.
+/// </summary>
+public class AccessibleNameTests
+{
+    private static WidgetTile Tile(AddressInfo? info, string address = "system:cpu.load") =>
+        new(new WidgetInstance
+        {
+            WidgetId = "meter",
+            InstanceId = "w1",
+            Inputs = { ["value"] = address },
+        }, info, catalogKnown: true);
+
+    private static AddressInfo Info(ValueKind kind, string name = "CPU Load") =>
+        new("system:cpu.load", name, "CPU", kind);
+
+    [Fact]
+    public void A_reading_is_one_sentence_of_label_value_and_spoken_unit()
+    {
+        var tile = Tile(Info(ValueKind.Percentage));
+        tile.Apply(new ProviderValue("system:cpu.load", 42.0, false, DateTimeOffset.UtcNow));
+
+        Assert.Equal("CPU Load, 42 percent", tile.AccessibleName);
+    }
+
+    [Theory]
+    [InlineData(ValueKind.Temperature, "degrees Celsius")]
+    [InlineData(ValueKind.Watts, "watts")]
+    [InlineData(ValueKind.Percentage, "percent")]
+    public void Units_are_spelled_for_speech_not_shown_as_symbols(ValueKind kind, string spoken)
+    {
+        // "°C" is read as "degree C" by some engines and skipped entirely by others, and a
+        // bare "%" mid-sentence is inconsistent across all of them.
+        var tile = Tile(Info(kind));
+        tile.Apply(new ProviderValue("system:cpu.load", 50.0, false, DateTimeOffset.UtcNow));
+
+        Assert.Contains(spoken, tile.AccessibleName);
+        Assert.DoesNotContain("°", tile.AccessibleName);
+    }
+
+    [Fact]
+    public void An_unavailable_tile_says_why_rather_than_reading_a_dash()
+    {
+        var tile = Tile(info: null, address: "sensor:gpu.gpu-core.temperature");
+
+        Assert.Contains("unavailable", tile.AccessibleName);
+        Assert.Contains("sensor:gpu.gpu-core.temperature", tile.AccessibleName);
+        Assert.DoesNotContain("—", tile.AccessibleName);
+    }
+
+    [Fact]
+    public void A_stale_tile_says_so_rather_than_presenting_a_frozen_number_as_current()
+    {
+        // Dimming conveys this visually. Without saying it, a screen reader user is given
+        // an old number with no indication that it stopped updating.
+        var tile = Tile(Info(ValueKind.Percentage));
+        tile.Apply(new ProviderValue("system:cpu.load", 42.0, true, DateTimeOffset.UtcNow));
+
+        Assert.Contains("not updating", tile.AccessibleName);
+    }
+
+    [Fact]
+    public void A_tile_with_no_reading_yet_says_so_rather_than_being_silent()
+    {
+        var tile = Tile(Info(ValueKind.Percentage));
+
+        Assert.Contains("no reading", tile.AccessibleName);
+        Assert.StartsWith("CPU Load", tile.AccessibleName);
+    }
+
+    [Fact]
+    public void The_name_updates_when_the_value_does()
+    {
+        // Bound through AutomationProperties.Name, so it only reaches a screen reader if
+        // the change notification fires.
+        var tile = Tile(Info(ValueKind.Percentage));
+        var raised = new List<string>();
+        tile.PropertyChanged += (_, e) => raised.Add(e.PropertyName ?? "");
+
+        tile.Apply(new ProviderValue("system:cpu.load", 77.0, false, DateTimeOffset.UtcNow));
+
+        Assert.Contains(nameof(WidgetTile.AccessibleName), raised);
+        Assert.Contains("77", tile.AccessibleName);
+    }
+}
+
 public class TrackLayoutTests
 {
     private static ThemeTokens Theme => Templates.Instrument().Tokens;
