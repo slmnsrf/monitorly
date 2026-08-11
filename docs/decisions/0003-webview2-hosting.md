@@ -82,6 +82,41 @@ The toggling machinery arrives with the first interactive widget.
 `onThemeChange`). The widget contract needs an upward channel and a staleness field
 before M3.
 
+## Verified 2026-08-11: the styles compose
+
+The open question — whether `WS_EX_TRANSPARENT` still behaves on a
+`WS_EX_NOREDIRECTIONBITMAP` window, given that layered-window semantics are defined in
+terms of the redirection surface that style removes — is now answered empirically by
+`--spike-transparency` (`Diagnostics/TransparencySpike.cs`), run on real hardware.
+
+| Ex-styles | Hit test at centre | Click-through |
+|---|---|---|
+| `TOPMOST\|NOACTIVATE` (control) | the probe window | **no** |
+| `LAYERED\|TRANSPARENT` | the window beneath | yes |
+| `NOREDIRECTIONBITMAP` alone (control) | the probe window | **no** |
+| `NOREDIRECTIONBITMAP\|LAYERED\|TRANSPARENT` | the window beneath | **yes** |
+
+Every requested ex-style was applied identically, and both controls correctly refused to
+pass clicks. **The A4 click-through state machine can therefore be built on a
+composition-hosted window**, and the renderer plan does not change shape.
+
+Two methodology notes, because the spike produced a false positive twice before it
+produced a fact:
+
+1. The first run used the predefined `STATIC` class. Its window procedure returns
+   `HTTRANSPARENT` from `WM_NCHITTEST`, so `WindowFromPoint` skipped it regardless of
+   ex-styles and *every* row reported click-through — including the baseline, which is
+   impossible. `BUTTON` hit-tests normally and makes the control fail as a control must.
+2. Probe windows need their messages pumped before they are fully realised; a bare
+   `ShowWindow` plus `Thread.Sleep` is not enough.
+
+The lesson generalises: a spike whose control case passes is not evidence, it is a broken
+instrument. This one was only trustworthy once the two negative rows came back negative.
+
+**Still unverified** and belonging to the fuller A1 spike: alpha-0 transparency through a
+real composition visual tree, behaviour at 125%/150% DPI, `WM_DPICHANGED`, resize during
+`AppBarManager.ApplyPosition`, and the DispatcherQueue-versus-raw-DComp choice.
+
 ## Current implementation status
 
 `Shell/PanelWindow.xaml.cs` already applies `WS_EX_LAYERED | WS_EX_TRANSPARENT` when

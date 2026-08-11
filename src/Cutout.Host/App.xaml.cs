@@ -24,7 +24,9 @@ public partial class App : Application
 
         Directory.CreateDirectory(AppDataDirectory);
 
-        if (diagnostics || sensorProbe || args.Contains("--console", StringComparer.OrdinalIgnoreCase))
+        if (diagnostics || sensorProbe
+            || args.Contains("--spike-transparency", StringComparer.OrdinalIgnoreCase)
+            || args.Contains("--console", StringComparer.OrdinalIgnoreCase))
         {
             ConsoleHelper.Attach();
             Log.ConsoleAttached = true;
@@ -45,6 +47,17 @@ public partial class App : Application
         // --sensors lists every hardware sensor readable as the current user. Which
         // sensors work without the kernel driver is hardware specific, so it has to be
         // measured on the machine in question rather than assumed.
+        // --spike-transparency answers the one assumption ADR 0003 could not verify from
+        // documentation. Places its probe on a secondary display by default.
+        if (args.Contains("--spike-transparency", StringComparer.OrdinalIgnoreCase))
+        {
+            try { Console.Out.Write(TransparencySpike.Run()); }
+            catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
+            Console.Out.Flush();
+            Shutdown(0);
+            return;
+        }
+
         if (sensorProbe)
         {
             try
