@@ -137,6 +137,25 @@ sign, and every settings row announcing its own type name.
 - WPF has no `FontWeights.SemiLight`; use `FontWeight.FromOpenTypeWeight(350)`.
 - A `ScaleTransform` inside `RenderTransform` cannot be a `DataTrigger` target.
 
+## MSI — verified at the table level, never installed
+
+`wix build installer\Cutout.wxs -arch x64 -o dist\Cutout-1.0.0-x64.msi` after publishing to
+`dist\Cutout`. Compiling is not the check that matters; the fix was about what lands in the
+tables, so the built package was opened with `WindowsInstaller.Installer` and queried:
+
+| | |
+|---|---|
+| `RemoveRegistry` | **absent** — this table was the destructive bug, and it is gone from the artifact, not just from the source |
+| `CustomAction` type 98 | `RemoveStartupEntry` is immediate + impersonated, which HKCU requires |
+| `CustomAction` type 3170 | the two `sc.exe` actions are deferred + no-impersonate, i.e. SYSTEM |
+| `InstallExecuteSequence` | all three carry `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, at 3497–3499, before `RemoveFiles` (3500) |
+| `RemoveFile` | shortcut folder removed on uninstall (InstallMode 2) |
+| `Upgrade` | both the upgrade and downgrade rows present |
+
+**Never actually installed.** Doing so needs elevation and would put a per-machine product
+on the user's box mid-session. Install, upgrade and uninstall behaviour is therefore reasoned
+from the tables above, which is strong for the authoring and says nothing about runtime.
+
 ## Sensor service — built and protocol-verified, not yet installed
 
 `src\Cutout.SensorService` hosts LibreHardwareMonitorLib as LocalSystem behind a named pipe.
