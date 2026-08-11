@@ -135,10 +135,22 @@ public sealed class WidgetOverlay : IAsyncDisposable
             {
                 ParentWindow = ownerHwnd,
                 WindowStyle = unchecked((int)(Win32.WS_POPUP | Win32.WS_VISIBLE)),
+                // No WS_EX_LAYERED. A layered window does not display until it is given
+                // content through SetLayeredWindowAttributes or UpdateLayeredWindow, and
+                // this window is painted by DirectComposition, which does neither. With the
+                // bit set the overlay ran perfectly and rendered nothing: widgets loaded,
+                // reported layout, tracked the cursor and toggled click-through, all inside
+                // a window Windows was never showing. The band looked like an empty panel.
+                //
+                // The bit was there because WS_EX_LAYERED | WS_EX_TRANSPARENT is the usual
+                // recipe for a click-through window. Only WS_EX_TRANSPARENT is doing that
+                // work: it removes the window from hit testing. LAYERED is about how a
+                // window's pixels reach the screen, and DirectComposition already answers
+                // that — the two are alternatives, not partners.
                 ExtendedWindowStyle = unchecked((int)(
                     Win32.WS_EX_NOREDIRECTIONBITMAP | Win32.WS_EX_TOPMOST |
                     Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW |
-                    Win32.WS_EX_LAYERED | Win32.WS_EX_TRANSPARENT)),
+                    Win32.WS_EX_TRANSPARENT)),
                 PositionX = panelRect.Left,
                 PositionY = panelRect.Top,
                 Width = Math.Max(1, panelRect.Width),
@@ -266,9 +278,12 @@ public sealed class WidgetOverlay : IAsyncDisposable
     {
         if (_clickThrough == clickThrough || _hwnd == 0) return;
 
+        // Only WS_EX_TRANSPARENT. Setting WS_EX_LAYERED here as well is what made the
+        // overlay invisible: a layered window is not displayed until something gives it
+        // content, and DirectComposition is not that something.
         var ex = NativeMethods.GetWindowLongPtr(_hwnd, Win32.GWL_EXSTYLE);
         ex = clickThrough
-            ? ex | Win32.WS_EX_TRANSPARENT | Win32.WS_EX_LAYERED
+            ? ex | Win32.WS_EX_TRANSPARENT
             : ex & ~Win32.WS_EX_TRANSPARENT;
 
         NativeMethods.SetWindowLongPtr(_hwnd, Win32.GWL_EXSTYLE, ex);

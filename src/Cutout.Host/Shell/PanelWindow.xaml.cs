@@ -625,9 +625,10 @@ public partial class PanelWindow : Window
                 // The style bits in ApplyWindowStyles (WS_EX_LAYERED | WS_EX_TRANSPARENT)
                 // are what actually make the panel click-through.
                 //
-                // TODO(M3): per-widget click-through is a WS_EX_TRANSPARENT state
-                // machine driven by cursor tracking, not a hit-test return value.
-                // See docs/decisions/0003-webview2-hosting.md
+                // This is the whole-panel switch. Per-widget click-through cannot be done
+                // here at all, for the reason above — it is a WS_EX_TRANSPARENT state
+                // machine driven by cursor polling, and it lives in WidgetOverlay
+                // (docs/decisions/0003-webview2-hosting.md).
                 return ClickThrough ? Win32.HTTRANSPARENT : Win32.HTCLIENT;
 
             // Refuse every move and resize command, including the keyboard ones

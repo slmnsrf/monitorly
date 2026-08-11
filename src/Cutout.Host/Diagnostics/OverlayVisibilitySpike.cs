@@ -23,6 +23,46 @@ namespace Cutout.Diagnostics;
 /// </summary>
 public static class OverlayVisibilitySpike
 {
+    /// <summary>
+    /// A grid of pixels from a screen region, for comparing one moment against another.
+    ///
+    /// Deliberately not a colour count. The first version of this counted distinct colours
+    /// and asserted "several", which an unpainted overlay passes easily by letting the
+    /// desktop show through — it passed against the exact bug it was written for. Counting
+    /// the other way is no better: a wallpaper has more colours than a flat dark panel, so
+    /// "fewer colours means painted" is just as wrong. What distinguishes a painting
+    /// overlay from an invisible one is that the region <i>changes</i> when it is hidden.
+    /// </summary>
+    private static int[] SampleRegion(RECT area)
+    {
+        try
+        {
+            using var shot = ScreenCapture.Capture(area.Left, area.Top, area.Width, area.Height);
+            var pixels = new List<int>();
+
+            for (var x = 2; x < shot.Width; x += 6)
+            for (var y = 2; y < shot.Height; y += 6)
+                pixels.Add(shot.GetPixel(x, y).ToArgb());
+
+            return [.. pixels];
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Screen sample failed: {ex.Message}");
+            return [];
+        }
+    }
+
+    /// <summary>Fraction of sampled pixels that differ between two captures, 0..1.</summary>
+    private static double FractionDifferent(int[] a, int[] b)
+    {
+        if (a.Length == 0 || a.Length != b.Length) return 0;
+
+        var differing = 0;
+        for (var i = 0; i < a.Length; i++) if (a[i] != b[i]) differing++;
+        return (double)differing / a.Length;
+    }
+
     public static async Task RunAsync(string appDataDir, Dispatcher dispatcher, int monitorIndex = 0)
     {
         void Say(string s) { Console.Out.WriteLine(s); Console.Out.Flush(); }
@@ -108,15 +148,50 @@ public static class OverlayVisibilitySpike
             Say($"Overlay  : hwnd=0x{hwnd:X}");
             Say("");
 
-            await Task.Delay(700);
+            await Task.Delay(1500);
+
+            // 0. Does anything actually appear on screen?
+            //
+            //    This check exists because its absence cost the whole feature. Every other
+            //    check here passed for hours against an overlay that rendered NOTHING: the
+            //    widgets loaded, reported layout, tracked the cursor and toggled
+            //    click-through, all inside a window carrying WS_EX_LAYERED, which Windows
+            //    does not display until something supplies its content through
+            //    SetLayeredWindowAttributes or UpdateLayeredWindow. DirectComposition does
+            //    neither. IsWindowVisible reports a style bit and says nothing about paint;
+            //    reported rects come from the page's own layout and are equally happy in an
+            //    invisible window. Only pixels can tell.
+            //    Captured here, compared at step 2b against the same region with the
+            //    overlay hidden. One capture on its own proves nothing whichever way it is
+            //    read — see SampleRegion.
+            var shown = SampleRegion(rect);
+            Check("0. the band could be sampled", shown.Length > 0, $"{shown.Length} pixels");
 
             // 1. Baseline. If this fails the rest measures nothing.
             Check("1. visible after start", NativeMethods.IsWindowVisible(hwnd));
 
             // 2. The fix itself.
             overlay.SetVisible(false);
-            await Task.Delay(150);
+            await Task.Delay(400);
             Check("2. hidden after SetVisible(false)", !NativeMethods.IsWindowVisible(hwnd));
+
+            // 2b. Does the overlay actually put anything on the screen?
+            //
+            //     Whatever is behind it is now the whole picture, so comparing the two
+            //     captures answers the question directly: if hiding the overlay changes
+            //     almost nothing, it was never drawing anything. This is the check whose
+            //     absence let the real bug survive — the overlay carried WS_EX_LAYERED,
+            //     which Windows will not display without SetLayeredWindowAttributes or
+            //     UpdateLayeredWindow, and DirectComposition supplies neither. Everything
+            //     else here passed: the widgets loaded, reported layout, tracked the cursor
+            //     and toggled click-through, all inside a window that was never shown.
+            var hidden = SampleRegion(rect);
+            var changed = FractionDifferent(shown, hidden);
+
+            Check("2b. hiding the overlay changes the screen",
+                  changed > 0.20,
+                  $"{changed:P0} of sampled pixels differ " +
+                  "<- near zero means the overlay was never painting");
 
             // 3. The one a smoke test misses. Follow() used to carry SWP_SHOWWINDOW
             //    unconditionally, so any geometry change resurrected the hidden band.

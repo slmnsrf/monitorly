@@ -127,11 +127,28 @@ public sealed class Aida64Provider : IProvider, IDynamicCatalog
 
         if (!TryRead(_sectionNames, out var raw, out var reason))
         {
-            bool hadAddresses;
+            bool wasAvailable;
             lock (_gate)
             {
-                hadAddresses = _catalog.Count > 0;
-                _catalog = [];
+                // "Was any of it readable", not "was the list non-empty". The list stays
+                // non-empty after AIDA64 goes away — see below — so counting entries would
+                // re-announce the same change on every poll, forever.
+                wasAvailable = _catalog.Any(a => a.Available);
+
+                // Keep describing the addresses, marked unavailable with the real reason,
+                // rather than dropping them. Dropping them made a widget bound to
+                // aida64:temp.tcpu report "nothing on this machine provides this" -- true,
+                // but the specific and actionable answer is "AIDA64 is not running", and we
+                // have it right here. Same treatment the sensor provider gives ring0
+                // addresses it cannot read.
+                _catalog = [.. _catalog.Select(a => a with
+                {
+                    Available = false,
+                    UnavailableReason = reason,
+                    FixHint = "Start AIDA64 and enable Shared Memory under " +
+                              "Preferences → Hardware Monitoring → External Applications.",
+                })];
+
                 _unavailableReason = reason;
 
                 // Everything that was readable a moment ago is now frozen, so say so. Not a
@@ -143,8 +160,8 @@ public sealed class Aida64Provider : IProvider, IDynamicCatalog
             }
 
             // AIDA64 was there and is not now: the catalog has to stop advertising its
-            // sensors as available, or Settings keeps offering addresses that cannot read.
-            if (hadAddresses) CatalogChanged?.Invoke(this, EventArgs.Empty);
+            // sensors as readable, or Settings keeps offering addresses that cannot read.
+            if (wasAvailable) CatalogChanged?.Invoke(this, EventArgs.Empty);
 
             return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
         }
@@ -157,14 +174,20 @@ public sealed class Aida64Provider : IProvider, IDynamicCatalog
             catalog.Add(entry.Info);
         }
 
-        bool addressesChanged;
+        bool catalogChanged;
         lock (_gate)
         {
-            // Compared by address set, not by count: a sensor swapped for another is a
-            // catalog change even though the total is unchanged.
-            addressesChanged = _catalog.Count != catalog.Count
+            // By address set, not count: a sensor swapped for another is a change even
+            // though the total is unchanged.
+            //
+            // And by availability, because AIDA64 coming back changes nothing about the
+            // set — the previous poll left exactly these addresses in place, marked
+            // unavailable. Comparing only the set would leave the catalog advertising them
+            // as unreadable after they started reading again.
+            catalogChanged = _catalog.Count != catalog.Count
+                || _catalog.Any(a => !a.Available)
                 || !_catalog.Select(a => a.Address).ToHashSet(StringComparer.OrdinalIgnoreCase)
-                             .SetEquals(catalog.Select(a => a.Address));
+                            .SetEquals(catalog.Select(a => a.Address));
 
             _catalog = catalog;
 
@@ -185,7 +208,7 @@ public sealed class Aida64Provider : IProvider, IDynamicCatalog
                 : null;
         }
 
-        if (addressesChanged) CatalogChanged?.Invoke(this, EventArgs.Empty);
+        if (catalogChanged) CatalogChanged?.Invoke(this, EventArgs.Empty);
 
         return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
     }

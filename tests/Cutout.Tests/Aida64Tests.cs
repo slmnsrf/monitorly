@@ -384,6 +384,77 @@ public class Aida64SharedMemoryTests : IDisposable
     }
 
     [Fact]
+    public async Task When_AIDA64_leaves_its_addresses_stay_described_with_the_real_reason()
+    {
+        // Dropping them made a widget bound to aida64:temp.tcpu report "nothing on this
+        // machine provides this" — true, but the specific answer is "AIDA64 is not
+        // running", and the provider has it. Same treatment the sensor provider gives
+        // ring0 addresses it cannot read.
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>");
+
+        using var provider = Provider();
+        await Poll(provider);
+
+        _mmf!.Dispose();
+        _mmf = null;
+        await Poll(provider);
+
+        var info = Assert.Single(provider.Describe());
+        Assert.Equal("temp.tcpu", info.Address);
+        Assert.False(info.Available);
+        Assert.Contains("Shared Memory", info.UnavailableReason);
+        Assert.False(string.IsNullOrWhiteSpace(info.FixHint));
+    }
+
+    [Fact]
+    public async Task Leaving_is_announced_once_no_matter_how_long_it_stays_away()
+    {
+        // The list stays non-empty after AIDA64 goes, so a "was it non-empty" check would
+        // re-announce the same change on every poll — once a second, forever, each one
+        // dropping the catalog and triggering a hardware walk.
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>");
+
+        using var provider = Provider();
+        var changes = 0;
+        await Poll(provider);
+        provider.CatalogChanged += (_, _) => changes++;
+
+        _mmf!.Dispose();
+        _mmf = null;
+
+        await Poll(provider);
+        await Poll(provider);
+        await Poll(provider);
+
+        Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public async Task Coming_back_is_announced_even_though_the_address_set_is_unchanged()
+    {
+        // The previous poll left exactly these addresses in place, marked unavailable, so
+        // comparing only the address set would see no change — and the catalog would go on
+        // advertising them as unreadable after they started reading again.
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>");
+
+        using var provider = Provider();
+        await Poll(provider);
+
+        _mmf!.Dispose();
+        _mmf = null;
+        await Poll(provider);
+
+        var changes = 0;
+        provider.CatalogChanged += (_, _) => changes++;
+
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>");
+        await Poll(provider);
+
+        Assert.Equal(1, changes);
+        Assert.True(Assert.Single(provider.Describe()).Available);
+    }
+
+    [Fact]
     public async Task An_empty_block_is_reported_as_empty_rather_than_missing()
     {
         // AIDA64 running with monitoring stopped publishes a section with nothing in it.
