@@ -98,6 +98,16 @@ public sealed class WidgetInstance
     /// <summary>Free form per widget settings, validated against the widget manifest.</summary>
     public Dictionary<string, JsonElement> Settings { get; set; } = [];
 
+    /// <summary>
+    /// Action id to binding, e.g. <c>"open-dashboard": "https://grafana.local"</c>.
+    ///
+    /// The widget declares action <i>ids</i> in its manifest and can send nothing but an id
+    /// plus a host-minted gesture token. What an id actually does lives here, in the user's
+    /// own config, so a widget can neither invent an action nor smuggle a command through
+    /// its manifest. An id with no entry here does nothing at all.
+    /// </summary>
+    public Dictionary<string, string> Actions { get; set; } = [];
+
     public GridPlacement? Grid { get; set; }
 
     public string? GetString(string key, string? fallback = null) =>

@@ -35,8 +35,35 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     /// <summary>Raised when the browser process dies, so the panel can fall back.</summary>
     public event EventHandler? RendererLost;
 
+    /// <summary>
+    /// Raised whenever <see cref="InteractiveRects"/> changes. The overlay uses it to know
+    /// that the rects it is hit-testing against describe the current geometry.
+    /// </summary>
+    public event EventHandler? LayoutChanged;
+
     /// <summary>Interactive rects, already clamped to their widgets' cells.</summary>
     public IReadOnlyList<WidgetRect> InteractiveRects { get; private set; } = [];
+
+    private void RebuildInteractiveRects()
+    {
+        InteractiveRects = [.. _rectsByInstance.Values.SelectMany(r => r)];
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Drops every trace of an instance that is no longer on the panel.
+    ///
+    /// Removing a widget from config previously left its rects behind, so the band went on
+    /// capturing clicks over a region with nothing in it.
+    /// </summary>
+    public void ForgetInstance(string instanceId)
+    {
+        _byInstance.Remove(instanceId);
+        _cells.Remove(instanceId);
+        _addressesByInstance.Remove(instanceId);
+
+        if (_rectsByInstance.Remove(instanceId)) RebuildInteractiveRects();
+    }
 
     private readonly string _appDataDir;
     private WidgetContentServer? _serverInstance;
@@ -50,12 +77,15 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         // Merge per instance rather than replace. Each widget reports only its own rects,
         // so assigning wholesale meant the last widget to report erased every other
         // widget's interactive regions.
-        _bridge.LayoutReported += (_, rects) =>
+        //
+        // A report replaces that instance's entry outright, including when it is empty:
+        // the report is the widget's complete current state, not an addition to it.
+        _bridge.LayoutReported += (_, report) =>
         {
-            foreach (var group in rects.GroupBy(r => r.InstanceId, StringComparer.OrdinalIgnoreCase))
-                _rectsByInstance[group.Key] = group.ToList();
+            if (report.Rects.Count == 0) _rectsByInstance.Remove(report.InstanceId);
+            else _rectsByInstance[report.InstanceId] = [.. report.Rects];
 
-            InteractiveRects = _rectsByInstance.Values.SelectMany(r => r).ToList();
+            RebuildInteractiveRects();
         };
     }
 

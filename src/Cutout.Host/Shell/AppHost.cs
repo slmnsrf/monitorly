@@ -240,6 +240,7 @@ public sealed class AppHost : IAsyncDisposable
 
         var panel = new PanelWindow(panelConfig, monitor, vm);
         panel.WidgetActivated += (_, tile) => OnWidgetActivated(panel, panelConfig, tile);
+        panel.WidgetActionRequested += (_, request) => OnWidgetActionRequested(panelConfig, request);
         panel.Show();
 
         // Attempted after Show so the native renderer is already on screen with live data.
@@ -374,6 +375,70 @@ public sealed class AppHost : IAsyncDisposable
         panel.ShowPopover(tile, actions);
     }
 
+    /// <summary>
+    /// Runs the action a widget invoked, as the <i>user</i> defined it.
+    ///
+    /// Everything security-relevant has already happened by the time this runs: the bridge
+    /// verified a live, single-use, instance-bound gesture token the host minted from a
+    /// click it injected itself, and checked the id against the widget's own manifest. What
+    /// is left is the step that keeps the widget out of the decision entirely — the id is
+    /// looked up in config, and only a binding found there can run. An unbound id does
+    /// nothing, which is the correct behaviour and not an error.
+    /// </summary>
+    private void OnWidgetActionRequested(PanelConfig panelConfig, Widgets.WidgetActionRequest request)
+    {
+        var instance = panelConfig.Widgets.FirstOrDefault(w =>
+            string.Equals(w.InstanceId, request.InstanceId, StringComparison.OrdinalIgnoreCase));
+
+        if (instance is null) return;
+
+        if (!instance.Actions.TryGetValue(request.ActionId, out var bindingText))
+        {
+            Log.Debug($"[{panelConfig.Id}] widget '{request.InstanceId}' invoked " +
+                      $"'{request.ActionId}', which is not bound in config. Ignored.");
+            return;
+        }
+
+        // Re-parsed rather than trusted: config is validated at load, but it is also the
+        // file the user edits by hand while the app is running.
+        if (Widgets.ActionBinding.Parse(bindingText) is not { } binding) return;
+
+        Log.Info($"[{panelConfig.Id}] widget '{request.InstanceId}' action " +
+                 $"'{request.ActionId}' -> {binding.Kind} {binding.Target}");
+
+        switch (binding.Kind)
+        {
+            case Widgets.ActionBindingKind.OpenUrl:
+                try
+                {
+                    System.Diagnostics.Process.Start(
+                        new System.Diagnostics.ProcessStartInfo(binding.Target) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Opening '{binding.Target}' failed.", ex);
+                }
+                break;
+
+            case Widgets.ActionBindingKind.Builtin:
+                RunBuiltin(binding.Target, panelConfig, request.InstanceId);
+                break;
+        }
+    }
+
+    private void RunBuiltin(string verb, PanelConfig panelConfig, string instanceId)
+    {
+        switch (verb)
+        {
+            case "cutout:settings": OpenSettings(); break;
+            case "cutout:next-template": CycleTemplate(panelConfig.Id); break;
+            case "cutout:hide-widget": RemoveWidget(panelConfig.Id, instanceId); break;
+            case "cutout:reload": ReloadNow(); break;
+            case "cutout:pause": SetPaused(!_paused); break;
+            default: Log.Warn($"Unknown built-in action '{verb}'."); break;
+        }
+    }
+
     /// <summary>Rotates the panel's template and persists it.</summary>
     public void CycleTemplate(string panelId)
     {
@@ -412,10 +477,24 @@ public sealed class AppHost : IAsyncDisposable
 
         if (_panels.TryGetValue(panelId, out var panel))
         {
-            panel.ViewModel.LoadWidgets(panelConfig.Widgets, _hub?.Catalog);
+            panel.ViewModel.LoadWidgets(panelConfig.Widgets, _hub?.CatalogIfBuilt);
             if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
             SeedFromSnapshot(panel.ViewModel);
             _panelFingerprints[panelId] = Fingerprint(panelConfig);
+
+            // The HTML renderer lays every cell out when its document is built, so a
+            // removed widget stays on screen -- and its interactive rects stay live over
+            // it -- until the renderer is rebuilt. Rects are dropped first so the band
+            // stops capturing clicks over the removed widget during the rebuild.
+            if (panel.UsesWidgetRenderer && _widgetRegistry is not null)
+            {
+                panel.ForgetWidgetInstance(instanceId);
+                _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+                {
+                    try { await panel.RestartWidgetRendererAsync(_widgetRegistry, _appDataDir); }
+                    catch (Exception ex) { Log.Error($"[{panelId}] renderer rebuild failed.", ex); }
+                });
+            }
         }
 
         _configStore.Save(config);

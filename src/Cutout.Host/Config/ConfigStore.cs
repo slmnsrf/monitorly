@@ -163,6 +163,16 @@ public sealed class ConfigStore : IDisposable
                         errors.Add($"Panel '{p.Id}' widget '{w.InstanceId}': input '{input}' " +
                                    $"address '{address}' must be scheme:path, e.g. system:cpu.load.");
                 }
+
+                // Rejected at load rather than at fire time. An unusable binding that only
+                // reveals itself when the user clicks is a trap, and rejecting the whole
+                // config keeps the file the single source of truth about what can happen.
+                foreach (var (actionId, bindingText) in w.Actions)
+                {
+                    if (!Widgets.ActionBinding.TryParse(bindingText, out _, out var why))
+                        errors.Add($"Panel '{p.Id}' widget '{w.InstanceId}': action " +
+                                   $"'{actionId}' cannot be bound because {why}.");
+                }
             }
         }
 

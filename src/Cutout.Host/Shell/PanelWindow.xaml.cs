@@ -174,6 +174,12 @@ public partial class PanelWindow : Window
     public event EventHandler<WidgetTile>? WidgetActivated;
 
     /// <summary>
+    /// Raised when an HTML widget invokes a declared action with a valid gesture token.
+    /// The host resolves the id against the user's config; the widget never sends a command.
+    /// </summary>
+    public event EventHandler<Widgets.WidgetActionRequest>? WidgetActionRequested;
+
+    /// <summary>
     /// Hover and press tracking.
     ///
     /// The panel is WS_EX_NOACTIVATE, so Windows gives the user no focus feedback
@@ -374,12 +380,27 @@ public partial class PanelWindow : Window
         // process crash must restore working tiles, not leave a blank band.
         overlay.RendererLost += (_, _) => Dispatcher.BeginInvoke(FallBackToNativeRenderer);
 
+        overlay.ActionRequested += (_, request) => WidgetActionRequested?.Invoke(this, request);
+
+        // Right-click on a widget raises the same contextual menu the native tiles use, so
+        // the two renderers behave alike from the user's side.
+        overlay.ContextRequested += (_, instanceId) =>
+        {
+            var tile = ViewModel.Tiles.FirstOrDefault(t =>
+                string.Equals(t.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (tile is not null) WidgetActivated?.Invoke(this, tile);
+        };
+
         if (await overlay.TryStartAsync(_hwnd, rect, _monitor, themeJson))
         {
             _overlay = overlay;
             // Hide the native tiles only once the widget renderer is genuinely up, so
             // there is never a frame where the panel shows nothing.
             NativeHost.Visibility = Visibility.Collapsed;
+
+            // The panel can already be hidden — started while paused, or a game was
+            // detected during startup — and the overlay comes up visible.
+            if (Visibility != Visibility.Visible) overlay.SetVisible(false);
         }
         else
         {
@@ -403,6 +424,35 @@ public partial class PanelWindow : Window
 
     public Task PushToWidgetsAsync(IReadOnlyList<Providers.ProviderValue> changed) =>
         _overlay?.PushValuesAsync(changed) ?? Task.CompletedTask;
+
+    /// <summary>True when the HTML widget renderer is the one on screen.</summary>
+    public bool UsesWidgetRenderer => _overlay is not null;
+
+    /// <summary>Drops an instance's interactive rects immediately, ahead of a rebuild.</summary>
+    public void ForgetWidgetInstance(string instanceId) => _overlay?.ForgetInstance(instanceId);
+
+    /// <summary>
+    /// Rebuilds the widget renderer after this panel's widget list changed.
+    ///
+    /// Removing a widget cannot be done incrementally: the shell document lays every cell
+    /// out at construction. Without a rebuild, "Hide this widget" removed the tile from
+    /// config and from the native view model while the HTML widget stayed on screen — and
+    /// its interactive rects stayed live over it.
+    /// </summary>
+    public async Task RestartWidgetRendererAsync(Widgets.WidgetRegistry registry, string appDataDir)
+    {
+        if (_overlay is null) return;
+
+        var overlay = _overlay;
+        _overlay = null;
+
+        // Native tiles carry the panel across the gap, exactly as in the crash path.
+        NativeHost.Visibility = Visibility.Visible;
+        ApplyLayout();
+
+        await overlay.DisposeAsync();
+        await TryStartWidgetRendererAsync(registry, appDataDir);
+    }
 
     /// <summary>Keeps the widget overlay aligned after any geometry change.</summary>
     private void SyncOverlay()
@@ -492,16 +542,29 @@ public partial class PanelWindow : Window
             Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER);
     }
 
+    /// <summary>
+    /// Shows or hides the whole panel, widget overlay included.
+    ///
+    /// The overlay is a separate top-level window and is only <i>owned</i> by this one;
+    /// hiding an owner does not hide what it owns. Hiding the panel alone therefore left
+    /// the topmost widget band on screen — over the fullscreen game the fullscreen policy
+    /// had just hidden the panel for.
+    /// </summary>
     public void SetPanelVisible(bool visible)
     {
         if (visible)
         {
             if (Visibility != Visibility.Visible) Show();
             ReassertTopmost();
+            _overlay?.SetVisible(true);
         }
-        else if (Visibility == Visibility.Visible)
+        else
         {
-            Hide();
+            // Hide the overlay first and unconditionally: this window's Visibility may
+            // already be Collapsed while the overlay is still up, and in that case the old
+            // guard skipped the whole method.
+            _overlay?.SetVisible(false);
+            if (Visibility == Visibility.Visible) Hide();
         }
     }
 

@@ -10,6 +10,16 @@ namespace Cutout.Widgets;
 public sealed record WidgetRect(string InstanceId, double X, double Y, double Width, double Height);
 
 /// <summary>
+/// One widget's complete set of interactive rects.
+///
+/// The instance id travels with the list rather than being inferred from the rects, so an
+/// <b>empty</b> report still identifies who sent it. Without that, a widget could add
+/// interactive regions but never remove them: a report with no rects grouped to nothing and
+/// left the previous ones in place, so a button that disappeared went on capturing clicks.
+/// </summary>
+public sealed record WidgetLayoutReport(string InstanceId, IReadOnlyList<WidgetRect> Rects);
+
+/// <summary>
 /// The host side of the widget bridge: what a widget may say, and what the host does
 /// about it.
 ///
@@ -35,7 +45,7 @@ public sealed class WidgetBridge
     public event EventHandler<WidgetActionRequest>? ActionRequested;
 
     /// <summary>Raised when a widget reports its interactive rects, already clamped.</summary>
-    public event EventHandler<IReadOnlyList<WidgetRect>>? LayoutReported;
+    public event EventHandler<WidgetLayoutReport>? LayoutReported;
 
     /// <summary>
     /// Mints a token for a click the host injected at a known point over a known widget.
@@ -107,10 +117,13 @@ public sealed class WidgetBridge
             return;
         }
 
-        if (message.Rects is null) return;
+        // A missing array and an empty one both mean "I have no interactive regions".
+        // Treating null as "ignore this message" would make cutout.reportLayout() -- the
+        // obvious way to say a widget is no longer clickable -- do nothing at all.
+        var reported = message.Rects ?? [];
 
-        var clamped = new List<WidgetRect>(message.Rects.Count);
-        foreach (var r in message.Rects)
+        var clamped = new List<WidgetRect>(reported.Count);
+        foreach (var r in reported)
         {
             // Clamp to the widget's own cell. Unclamped, a widget could claim the whole
             // band -- making a strip of desktop permanently unclickable -- or overlay an
@@ -124,10 +137,10 @@ public sealed class WidgetBridge
             clamped.Add(new WidgetRect(instanceId, x, y, right - x, bottom - y));
         }
 
-        if (clamped.Count != (message.Rects?.Count ?? 0))
+        if (clamped.Count != reported.Count)
             Log.Debug($"Widget '{instanceId}' reported rects outside its cell; they were clipped.");
 
-        LayoutReported?.Invoke(this, clamped);
+        LayoutReported?.Invoke(this, new WidgetLayoutReport(instanceId, clamped));
     }
 
     private void HandleAction(InstalledWidget widget, string instanceId, BridgeMessage message)

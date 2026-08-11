@@ -409,6 +409,23 @@ internal static class Win32
     public const int WM_DESTROY = 0x0002;
     public const int WM_ENTERSIZEMOVE = 0x0231;
 
+    // Mouse input. WM_MOUSEFIRST..WM_MOUSEHWHEEL is the contiguous range the overlay
+    // forwards to the browser; WM_CAPTURECHANGED sits outside it and must be handled
+    // separately, because capture can be taken away without a matching button-up.
+    public const int WM_MOUSEFIRST = 0x0200;
+    public const int WM_MOUSEHWHEEL = 0x020E;
+    public const int WM_LBUTTONDOWN = 0x0201;
+    public const int WM_LBUTTONUP = 0x0202;
+    public const int WM_RBUTTONDOWN = 0x0204;
+    public const int WM_RBUTTONUP = 0x0205;
+    public const int WM_MBUTTONDOWN = 0x0207;
+    public const int WM_MBUTTONUP = 0x0208;
+    public const int WM_CAPTURECHANGED = 0x0215;
+
+    // ShowWindow commands
+    public const int SW_HIDE = 0;
+    public const int SW_SHOWNOACTIVATE = 4;
+
     // WM_MOUSEACTIVATE results
     public const int MA_ACTIVATE = 1;
     public const int MA_NOACTIVATE = 3;

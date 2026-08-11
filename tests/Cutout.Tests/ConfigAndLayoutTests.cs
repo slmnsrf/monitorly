@@ -45,6 +45,35 @@ public class ConfigValidationTests
     }
 
     [Fact]
+    public void An_action_bound_to_a_dangerous_scheme_fails_the_whole_config()
+    {
+        // Rejected at load, not at fire time. A binding that only reveals itself as
+        // unusable when the user clicks it is worse than a config that refuses to load and
+        // says why.
+        var result = LoadJson("""
+            { "schemaVersion": 1, "panels": [ { "id": "p", "edge": "top", "widgets": [
+              { "widgetId": "readout", "instanceId": "w1",
+                "actions": { "go": "ms-msdt:/id PCWDiagnostic" } } ] } ] }
+            """);
+
+        Assert.False(result.Ok);
+        Assert.Contains(result.Errors, e => e.Contains("'go'"));
+    }
+
+    [Fact]
+    public void An_action_bound_to_an_https_url_loads()
+    {
+        var result = LoadJson("""
+            { "schemaVersion": 1, "panels": [ { "id": "p", "edge": "top", "widgets": [
+              { "widgetId": "readout", "instanceId": "w1",
+                "actions": { "go": "https://example.com/dash" } } ] } ] }
+            """);
+
+        Assert.True(result.Ok);
+        Assert.Equal("https://example.com/dash", result.Config!.Panels[0].Widgets[0].Actions["go"]);
+    }
+
+    [Fact]
     public void An_invalid_edge_is_rejected()
     {
         var result = LoadJson("""

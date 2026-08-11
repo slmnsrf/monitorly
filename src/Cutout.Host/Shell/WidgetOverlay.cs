@@ -39,13 +39,34 @@ public sealed class WidgetOverlay : IAsyncDisposable
 
     private nint _hwnd;
     private bool _clickThrough = true;
-    private bool _buttonDown;
-    private bool _geometryStale;
+    private bool _visible = true;
+
+    /// <summary>Bitmask of buttons currently held: 1 left, 2 right, 4 middle.</summary>
+    private int _buttonsDown;
+
+    /// <summary>
+    /// Bumped by every geometry change, and copied into <see cref="_rectsVersion"/> when
+    /// the shell reports fresh rects. Stale iff they differ.
+    ///
+    /// This replaces a 250ms timer that cleared a stale flag whether or not a report had
+    /// arrived. The timer was wrong in both directions: two moves in quick succession let
+    /// the first timer declare the second one's rects fresh, and a wedged renderer that
+    /// never reported again was treated as up to date. A counter cannot do either, and it
+    /// fails in the safe direction — an overlay that stays click-through — rather than
+    /// silently swallowing clicks aimed at the desktop.
+    /// </summary>
+    private int _geometryVersion;
+    private int _rectsVersion;
+
     private string? _hoveredInstance;
     private bool _disposed;
     private int _tickCount;
 
     public bool IsReady => _host?.IsReady == true;
+
+    /// <summary>The overlay's own window. Exposed so diagnostics can inspect its real state
+    /// rather than infer it from behaviour.</summary>
+    public nint WindowHandle => _hwnd;
     public IReadOnlyList<WidgetRect> InteractiveRects => _host?.InteractiveRects ?? [];
 
     /// <summary>
@@ -54,6 +75,21 @@ public sealed class WidgetOverlay : IAsyncDisposable
     /// forever, because the native host is hidden once the widget renderer starts.
     /// </summary>
     public event EventHandler? RendererLost;
+
+    /// <summary>
+    /// Raised when a widget legitimately invokes one of its declared actions, having proved
+    /// a real user gesture. The host resolves the id against the user's config.
+    /// </summary>
+    public event EventHandler<WidgetActionRequest>? ActionRequested;
+
+    /// <summary>
+    /// Raised when the user right-clicks a widget, so the host can offer contextual actions.
+    ///
+    /// Right-click rather than left: in widget mode the primary click belongs to the widget,
+    /// which is the whole point of the gesture-token path. Without this the widget renderer
+    /// had no contextual menu at all — it exists only on the native tile path.
+    /// </summary>
+    public event EventHandler<string>? ContextRequested;
 
     public WidgetOverlay(PanelConfig config, WidgetRegistry registry, string appDataDir, Dispatcher dispatcher)
     {
@@ -110,6 +146,12 @@ public sealed class WidgetOverlay : IAsyncDisposable
             _host = new WidgetPanelHost(_hwnd, _appDataDir, _registry);
             _host.RendererLost += (_, _) => RendererLost?.Invoke(this, EventArgs.Empty);
 
+            // Rects that arrive now describe the geometry current when they were measured.
+            _host.LayoutChanged += (_, _) => _rectsVersion = _geometryVersion;
+
+            _host.Bridge.ActionRequested += (_, request) =>
+                ActionRequested?.Invoke(this, request);
+
             var horizontal = PanelWindow.ParseEdge(_config.Edge) is PanelEdge.Top or PanelEdge.Bottom;
             var ok = await _host.InitialiseAsync(
                 _config.Widgets, horizontal, panelRect.Width, panelRect.Height, themeJson);
@@ -157,15 +199,20 @@ public sealed class WidgetOverlay : IAsyncDisposable
     {
         if (_disposed || _hwnd == 0 || _host is null) return;
 
+        // A hidden overlay must never become hit-testable. Without this the fullscreen and
+        // pause policies would hide the panel while the tracker went on clearing
+        // WS_EX_TRANSPARENT underneath a game.
+        if (!_visible) return;
+
         // Never flip while a button is held. Doing so would either strand a drag that
         // began inside the panel, or make the panel a drop target for a drag it never
         // received the press for.
-        if (_buttonDown) return;
+        if (_buttonsDown != 0) return;
 
         // After a geometry change the reported rects describe the old layout. Fail
         // transparent until fresh ones arrive: a band that wrongly swallows clicks is a
         // far worse failure than one that wrongly passes them through.
-        if (_geometryStale)
+        if (_rectsVersion != _geometryVersion)
         {
             SetClickThrough(true);
             return;
@@ -178,7 +225,7 @@ public sealed class WidgetOverlay : IAsyncDisposable
 
         if (++_tickCount % 50 == 0)
             Log.Trace($"[{_config.Id}] tracker: cursor ({client.X},{client.Y}) " +
-                      $"rects={_host.InteractiveRects.Count} stale={_geometryStale}");
+                      $"rects={_host.InteractiveRects.Count} geom={_geometryVersion}/{_rectsVersion}");
 
         var over = HitTest(_host.InteractiveRects, client.X, client.Y);
         SetClickThrough(over is null);
@@ -244,18 +291,52 @@ public sealed class WidgetOverlay : IAsyncDisposable
                 }
                 break;
 
-            case >= 0x0200 and <= 0x020E:   // WM_MOUSEFIRST..WM_MOUSEHWHEEL
-                if (msg is 0x0201) { _buttonDown = true; NativeMethods.SetCapture(hwnd); }
-                if (msg is 0x0202)
+            // Capture can be lost without a button-up: another window calls SetCapture, the
+            // user alt-tabs, a system modal appears. Untracked, the held-button flag stayed
+            // set forever and the click-through tracker early-returned on every tick after,
+            // freezing the overlay in whatever state it was in — permanently swallowing
+            // desktop clicks if it happened to be hit-testable.
+            case Win32.WM_CAPTURECHANGED:
+                if (_buttonsDown != 0)
+                    Log.Debug($"[{_config.Id}] mouse capture lost mid-gesture; releasing.");
+                _buttonsDown = 0;
+                break;
+
+            case >= Win32.WM_MOUSEFIRST and <= Win32.WM_MOUSEHWHEEL:
+            {
+                // All three buttons, not just left: a right-drag over a widget used to let
+                // the tracker flip click-through mid-gesture, which matters now that a
+                // right-click is how a widget's contextual menu is reached.
+                var button = msg switch
                 {
-                    _buttonDown = false;
-                    NativeMethods.ReleaseCapture();
-                    OnClickReleased(lParam);
+                    Win32.WM_LBUTTONDOWN or Win32.WM_LBUTTONUP => 1,
+                    Win32.WM_RBUTTONDOWN or Win32.WM_RBUTTONUP => 2,
+                    Win32.WM_MBUTTONDOWN or Win32.WM_MBUTTONUP => 4,
+                    _ => 0
+                };
+
+                if (msg is Win32.WM_LBUTTONDOWN or Win32.WM_RBUTTONDOWN or Win32.WM_MBUTTONDOWN)
+                {
+                    // Capture on the first button down only, released when the last comes up.
+                    if (_buttonsDown == 0) NativeMethods.SetCapture(hwnd);
+                    _buttonsDown |= button;
+                }
+                else if (button != 0)
+                {
+                    _buttonsDown &= ~button;
+                    if (_buttonsDown == 0) NativeMethods.ReleaseCapture();
+                    if (msg is Win32.WM_LBUTTONUP) OnClickReleased(lParam);
+                    if (msg is Win32.WM_RBUTTONUP) OnRightClickReleased(lParam);
                 }
 
-                _host.SendMouse(msg, (nuint)wParam, lParam);
+                // The right button is the host's contextual gesture and is not forwarded:
+                // a widget that opened its own menu on right-click would render it inside
+                // the band, unable to overflow, and competing with the host's.
+                if (button != 2) _host.SendMouse(msg, (nuint)wParam, lParam);
+
                 handled = true;
                 return 0;
+            }
         }
 
         return 0;
@@ -273,17 +354,43 @@ public sealed class WidgetOverlay : IAsyncDisposable
     {
         if (_host is null) return;
 
-        var x = unchecked((short)(lParam & 0xFFFF));
-        var y = unchecked((short)((lParam >> 16) & 0xFFFF));
-
-        var hit = _host.InteractiveRects.FirstOrDefault(r =>
-            x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height);
-
+        var (x, y) = PointFrom(lParam);
+        var hit = HitTest(_host.InteractiveRects, x, y);
         if (hit is null) return;
 
         var token = _host.Bridge.IssueGestureToken(hit.InstanceId);
         _ = _host.OfferGestureTokenAsync(hit.InstanceId, token);
     }
+
+    /// <summary>
+    /// Opens the host's contextual menu for the widget under the cursor.
+    ///
+    /// Uses the widget's cell rather than its interactive rects, so a widget that reports
+    /// no clickable regions — the common case, and every read-only widget — still has a
+    /// menu. The overlay is only hit-testable over reported rects, so this fires only when
+    /// the widget declared itself interactive; the panel's own tray menu covers the rest.
+    /// </summary>
+    private void OnRightClickReleased(nint lParam)
+    {
+        if (_host is null) return;
+
+        var (x, y) = PointFrom(lParam);
+        var hit = HitTest(_host.InteractiveRects, x, y);
+        if (hit is null) return;
+
+        ContextRequested?.Invoke(this, hit.InstanceId);
+    }
+
+    /// <summary>
+    /// Client-relative point from a mouse message's lParam. Signed 16-bit halves, not
+    /// unsigned: a click just off the left or top edge arrives as a negative coordinate,
+    /// and reading it unsigned turns -1 into 65535.
+    /// </summary>
+    private static (double X, double Y) PointFrom(nint lParam) =>
+        (unchecked((short)(lParam & 0xFFFF)), unchecked((short)((lParam >> 16) & 0xFFFF)));
+
+    /// <summary>Forgets an instance that is no longer configured on this panel.</summary>
+    public void ForgetInstance(string instanceId) => _host?.ForgetInstance(instanceId);
 
     // -------------------------------------------------------------------- geometry
 
@@ -293,30 +400,56 @@ public sealed class WidgetOverlay : IAsyncDisposable
         if (_hwnd == 0) return;
 
         // Rects from before the move describe the wrong layout, so hit testing is
-        // suspended until the shell reports fresh ones.
-        _geometryStale = true;
+        // suspended until the shell reports fresh ones against this version.
+        _geometryVersion++;
         SetClickThrough(true);
+
+        // SWP_SHOWWINDOW only when the overlay is meant to be visible. It un-hides, so
+        // including it unconditionally meant any geometry change while hidden — a
+        // resolution change when a game starts, a work-area change, a monitor arriving —
+        // put the widget band back on top of whatever the panel had been hidden for.
+        var flags = Win32.SWP_NOACTIVATE | (_visible ? Win32.SWP_SHOWWINDOW : 0);
 
         NativeMethods.SetWindowPos(
             _hwnd, Win32.HWND_TOPMOST,
             panelRect.Left, panelRect.Top, panelRect.Width, panelRect.Height,
-            Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
+            flags);
 
         _host?.Resize(panelRect.Width, panelRect.Height);
         _host?.NotifyMoved();
-
-        // The shell re-reports cell geometry via its ResizeObserver; give it a moment.
-        _dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
-        {
-            await Task.Delay(250);
-            _geometryStale = false;
-        });
     }
 
+    /// <summary>
+    /// Shows or hides the overlay with the panel.
+    ///
+    /// The overlay is a separate top-level window, and hiding an owner does not cascade to
+    /// windows it owns — only minimising does. So without this the fullscreen, idle and
+    /// pause policies hid the panel and left a topmost widget band over the foreground
+    /// application.
+    /// </summary>
     public void SetVisible(bool visible)
     {
         if (_hwnd == 0) return;
-        NativeMethods.ShowWindow(_hwnd, visible ? 4 /* SW_SHOWNOACTIVATE */ : 0 /* SW_HIDE */);
+
+        // Deliberately no "already in that state" short-circuit. _visible records what the
+        // host intends, and window state can move without it: Follow() carries
+        // SWP_SHOWWINDOW, and anything else holding the handle can show it too. Gating the
+        // call on the cached flag turned a desync into a hide that silently did nothing —
+        // which is the exact failure this method exists to prevent, and is what the
+        // visibility spike's control case exposed.
+        _visible = visible;
+
+        // Give up hit testing before hiding rather than after, so there is no window in
+        // which the overlay is invisible and still eating clicks.
+        if (!visible) SetClickThrough(true);
+
+        NativeMethods.ShowWindow(_hwnd, visible ? Win32.SW_SHOWNOACTIVATE : Win32.SW_HIDE);
+
+        // Deliberately no version bump on show. The version tracks geometry, and every
+        // geometry change routes through Follow whether the overlay is visible or not — so
+        // rects measured before hiding are still correct on show. Bumping here would mark
+        // them stale with nothing left to re-report, leaving the overlay permanently
+        // click-through after the first pause or idle-hide.
     }
 
     public Task PushValuesAsync(IReadOnlyList<ProviderValue> changed) =>

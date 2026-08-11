@@ -1,0 +1,112 @@
+using Cutout.Diagnostics;
+
+namespace Cutout.Widgets;
+
+/// <summary>What a bound action does when it fires.</summary>
+public enum ActionBindingKind
+{
+    /// <summary>Open an http/https URL in the user's default browser.</summary>
+    OpenUrl,
+
+    /// <summary>Run one of the host's own built-in verbs.</summary>
+    Builtin,
+}
+
+/// <summary>
+/// A parsed <c>actions</c> entry from a widget instance's config.
+///
+/// The grammar is deliberately closed. Everything a widget can cause to happen has to be
+/// spelled here, so reading this type is enough to know the full blast radius of a widget
+/// invoking an action — which is the only way that blast radius stays reviewable.
+///
+/// <para><b>Not supported, on purpose:</b> shell commands and script bodies. Both are in
+/// PLAN §2, and both arrive <i>disabled</i> behind a review UI where the user enables each
+/// one individually. Until that UI exists, shipping them would mean a widget's JavaScript
+/// could reach arbitrary code execution through a binding the user pasted from a template
+/// and never consciously approved. A binding the user never consented to is not
+/// customisability, it is a foothold.</para>
+///
+/// <para><b>URL constraint (PLAN D3).</b> http and https only. <c>file:</c> and UNC paths
+/// open Explorer or run executables; custom protocol handlers — <c>ms-msdt:</c>,
+/// <c>search-ms:</c>, <c>javascript:</c> — turn an "open a link" feature into an
+/// arbitrary-protocol-handler primitive, which is how several real Office and Windows
+/// exploits worked.</para>
+/// </summary>
+public sealed record ActionBinding(ActionBindingKind Kind, string Target)
+{
+    /// <summary>The verbs a binding may name. Anything else is a config error.</summary>
+    public static readonly string[] Builtins =
+    [
+        "cutout:settings",       // open the settings window
+        "cutout:next-template",  // cycle this panel's template
+        "cutout:hide-widget",    // remove the invoking widget from the panel
+        "cutout:reload",         // re-read config from disk
+        "cutout:pause",          // toggle the paused state
+    ];
+
+    /// <summary>
+    /// Parses a binding, or explains in one sentence why it is not one.
+    ///
+    /// Fail-closed and shared by the validator and the dispatcher, so a binding the config
+    /// UI accepted can never be rejected at fire time or -- much worse -- the reverse.
+    /// </summary>
+    public static bool TryParse(string? value, out ActionBinding? binding, out string? error)
+    {
+        binding = null;
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            error = "the binding is empty";
+            return false;
+        }
+
+        var trimmed = value.Trim();
+
+        if (trimmed.StartsWith("cutout:", StringComparison.OrdinalIgnoreCase))
+        {
+            var match = Builtins.FirstOrDefault(b =>
+                string.Equals(b, trimmed, StringComparison.OrdinalIgnoreCase));
+
+            if (match is null)
+            {
+                error = $"'{trimmed}' is not a built-in action. Known: {string.Join(", ", Builtins)}";
+                return false;
+            }
+
+            binding = new ActionBinding(ActionBindingKind.Builtin, match);
+            return true;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            error = $"'{trimmed}' is neither a built-in action nor an absolute URL";
+            return false;
+        }
+
+        if (uri.Scheme is not ("http" or "https"))
+        {
+            error = $"scheme '{uri.Scheme}' is not allowed; only http and https URLs can be bound";
+            return false;
+        }
+
+        // A UNC authority survives Uri parsing as an http host in some spellings; the
+        // scheme check above already covers file:, and this catches the rest.
+        if (uri.IsUnc || uri.IsFile)
+        {
+            error = $"'{trimmed}' resolves to a local or network path, which cannot be bound";
+            return false;
+        }
+
+        binding = new ActionBinding(ActionBindingKind.OpenUrl, uri.AbsoluteUri);
+        return true;
+    }
+
+    /// <summary>Parses without an error message, for the dispatch path.</summary>
+    public static ActionBinding? Parse(string? value)
+    {
+        if (TryParse(value, out var binding, out var error)) return binding;
+        Log.Warn($"Action binding refused: {error}");
+        return null;
+    }
+}

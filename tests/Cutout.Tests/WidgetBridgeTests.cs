@@ -122,7 +122,7 @@ public class WidgetBridgeTests
         // screen permanently unclickable.
         var bridge = new WidgetBridge();
         IReadOnlyList<WidgetRect>? reported = null;
-        bridge.LayoutReported += (_, r) => reported = r;
+        bridge.LayoutReported += (_, r) => reported = r.Rects;
 
         bridge.HandleMessage(Widget(WidgetCapabilities.Interactive), "inst",
             Message(new
@@ -143,7 +143,7 @@ public class WidgetBridgeTests
     {
         var bridge = new WidgetBridge();
         IReadOnlyList<WidgetRect>? reported = null;
-        bridge.LayoutReported += (_, r) => reported = r;
+        bridge.LayoutReported += (_, r) => reported = r.Rects;
 
         bridge.HandleMessage(Widget(WidgetCapabilities.Interactive), "inst",
             Message(new
@@ -171,6 +171,60 @@ public class WidgetBridgeTests
             }), Cell);
 
         Assert.False(reported);
+    }
+
+    [Fact]
+    public void A_report_carries_the_instance_that_sent_it()
+    {
+        // The instance id must come from the host's own knowledge of the sender, never
+        // from the message -- and it must survive an empty report, which is the only way
+        // a widget can say it has stopped being clickable.
+        var bridge = new WidgetBridge();
+        WidgetLayoutReport? reported = null;
+        bridge.LayoutReported += (_, r) => reported = r;
+
+        bridge.HandleMessage(Widget(WidgetCapabilities.Interactive), "inst",
+            Message(new { kind = "reportLayout", rects = Array.Empty<object>() }), Cell);
+
+        Assert.NotNull(reported);
+        Assert.Equal("inst", reported!.InstanceId);
+        Assert.Empty(reported.Rects);
+    }
+
+    [Fact]
+    public void Reporting_no_rects_at_all_still_reports()
+    {
+        // cutout.reportLayout() with no argument omits the array entirely. Treating that
+        // as an ignorable message left the widget's previous rects capturing clicks over
+        // controls it had already removed.
+        var bridge = new WidgetBridge();
+        WidgetLayoutReport? reported = null;
+        bridge.LayoutReported += (_, r) => reported = r;
+
+        bridge.HandleMessage(Widget(WidgetCapabilities.Interactive), "inst",
+            Message(new { kind = "reportLayout" }), Cell);
+
+        Assert.NotNull(reported);
+        Assert.Empty(reported!.Rects);
+    }
+
+    [Fact]
+    public void A_report_cannot_claim_another_widgets_instance_id()
+    {
+        var bridge = new WidgetBridge();
+        WidgetLayoutReport? reported = null;
+        bridge.LayoutReported += (_, r) => reported = r;
+
+        bridge.HandleMessage(Widget(WidgetCapabilities.Interactive), "inst",
+            Message(new
+            {
+                kind = "reportLayout",
+                instanceId = "victim",
+                rects = new[] { new { x = 0.0, y = 0.0, width = 10.0, height = 10.0 } }
+            }), Cell);
+
+        Assert.Equal("inst", reported!.InstanceId);
+        Assert.All(reported.Rects, r => Assert.Equal("inst", r.InstanceId));
     }
 
     [Fact]

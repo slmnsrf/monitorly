@@ -29,6 +29,7 @@ public partial class App : Application
             || args.Contains("--spike-composition", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--spike-widgets", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--spike-panel", StringComparer.OrdinalIgnoreCase)
+            || args.Contains("--spike-visibility", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--console", StringComparer.OrdinalIgnoreCase))
         {
             ConsoleHelper.Attach();
@@ -80,6 +81,20 @@ public partial class App : Application
             Dispatcher.BeginInvoke(async () =>
             {
                 try { await WidgetPanelSpike.RunAsync(AppDataDirectory); }
+                catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
+                Console.Out.Flush();
+                Shutdown(0);
+            });
+            return;
+        }
+
+        // Verifies that hiding the panel hides the widget overlay and keeps it hidden
+        // through a geometry change. Carries its own control case; see the spike.
+        if (args.Contains("--spike-visibility", StringComparer.OrdinalIgnoreCase))
+        {
+            Dispatcher.BeginInvoke(async () =>
+            {
+                try { await OverlayVisibilitySpike.RunAsync(AppDataDirectory, Dispatcher); }
                 catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
                 Console.Out.Flush();
                 Shutdown(0);
