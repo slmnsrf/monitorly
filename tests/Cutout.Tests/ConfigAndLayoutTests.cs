@@ -129,6 +129,77 @@ public class ConfigValidationTests
     }
 }
 
+/// <summary>
+/// A tile bound to an address that produces no value must say so. The failure this guards
+/// is not a crash: it is a tile that renders a bare dash, which on a machine without the
+/// hardware in question is indistinguishable from the app being broken.
+/// </summary>
+public class TileAvailabilityTests
+{
+    private static WidgetTile Tile(string address, AddressInfo? info, bool catalogKnown) =>
+        new(new WidgetInstance
+        {
+            WidgetId = "readout",
+            InstanceId = "w1",
+            Inputs = { ["value"] = address },
+        }, info, catalogKnown);
+
+    [Fact]
+    public void An_address_no_provider_offers_is_unavailable_with_a_reason()
+    {
+        var tile = Tile("sensor:gpu.gpu-core.temperature", info: null, catalogKnown: true);
+
+        Assert.True(tile.Unavailable);
+        Assert.False(string.IsNullOrWhiteSpace(tile.UnavailableReason));
+        // The reason has to name the address; "unavailable" alone tells the user nothing
+        // about which of their widgets to go and fix.
+        Assert.Contains("sensor:gpu.gpu-core.temperature", tile.UnavailableReason);
+    }
+
+    [Fact]
+    public void An_address_the_catalog_marks_unreadable_keeps_the_providers_own_reason()
+    {
+        var info = new AddressInfo("sensor:cpu.package.temperature", "CPU Package", "CPU",
+            ValueKind.Temperature, Available: false,
+            UnavailableReason: "Requires the Cutout sensor service.");
+
+        var tile = Tile(info.Address, info, catalogKnown: true);
+
+        Assert.True(tile.Unavailable);
+        Assert.Equal("Requires the Cutout sensor service.", tile.UnavailableReason);
+    }
+
+    [Fact]
+    public void A_readable_address_is_available()
+    {
+        var info = new AddressInfo("system:cpu.load", "CPU Load", "CPU", ValueKind.Percentage);
+
+        var tile = Tile(info.Address, info, catalogKnown: true);
+
+        Assert.False(tile.Unavailable);
+        Assert.Null(tile.UnavailableReason);
+    }
+
+    [Fact]
+    public void Before_the_catalog_exists_nothing_is_claimed_either_way()
+    {
+        // The panel builds tiles once before providers have been enumerated. Declaring
+        // everything unavailable at that moment would flash a wall of errors on startup.
+        var tile = Tile("system:cpu.load", info: null, catalogKnown: false);
+
+        Assert.False(tile.Unavailable);
+    }
+
+    [Fact]
+    public void A_widget_with_no_bound_address_is_not_reported_as_unavailable()
+    {
+        // A clock has no input. It is not broken; it simply has nothing to resolve.
+        var tile = Tile("", info: null, catalogKnown: true);
+
+        Assert.False(tile.Unavailable);
+    }
+}
+
 public class TrackLayoutTests
 {
     private static ThemeTokens Theme => Templates.Instrument().Tokens;

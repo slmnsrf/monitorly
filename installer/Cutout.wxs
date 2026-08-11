@@ -74,18 +74,28 @@
          silently deleting settings on uninstall is worse than leaving a folder behind.
          Documented in README instead.
     -->
-    <ComponentGroup Id="Cleanup" Directory="INSTALLFOLDER">
-      <Component Id="RemoveStartupEntry" Guid="3b8d4f21-6c95-4a72-9d13-5e7f2a8c04b6">
-        <RegistryValue Root="HKCU" Key="Software\Cutout" Name="cleanup" Type="integer" Value="1" KeyPath="yes" />
-        <RemoveRegistryValue Root="HKCU"
-                             Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
-                             Name="Cutout" />
-      </Component>
-    </ComponentGroup>
+    <!--
+      The startup entry is removed by a custom action, not by RemoveRegistryValue.
+
+      RemoveRegistryValue compiles to the MSI RemoveRegistry table, which deletes the
+      value when the component is INSTALLED, not when it is removed. Using it here was
+      wrong twice over: every install, repair and upgrade would delete the user's
+      "start with Windows" setting, and uninstall would leave it behind — the exact
+      orphan it was added to remove.
+
+      Impersonated and immediate on purpose: the value lives in HKCU, and a deferred
+      action runs as SYSTEM, whose hive is not the user's.
+    -->
+    <CustomAction Id="RemoveStartupEntry"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="[System64Folder]reg.exe delete &quot;HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run&quot; /v Cutout /f"
+                  Execute="immediate" Impersonate="yes" Return="ignore" />
 
     <!--
-      Stop and delete the service on uninstall only. Both are tolerant of it being
-      absent, which is the common case since the service is opt-in.
+      Stop and delete the service on uninstall only, and NOT during the uninstall half of
+      a major upgrade: REMOVE="ALL" is true then too, so without the UPGRADINGPRODUCTCODE
+      guard every upgrade would silently remove a sensor service the user opted into and
+      nothing would put it back.
     -->
     <CustomAction Id="StopSensorService"
                   Directory="INSTALLFOLDER"
@@ -99,15 +109,16 @@
 
     <InstallExecuteSequence>
       <Custom Action="StopSensorService" Before="DeleteSensorService"
-              Condition="REMOVE=&quot;ALL&quot;" />
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="DeleteSensorService" Before="RemoveFiles"
-              Condition="REMOVE=&quot;ALL&quot;" />
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveStartupEntry" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 
     <Feature Id="Main" Title="Cutout" Level="1">
       <ComponentGroupRef Id="ApplicationFiles" />
       <ComponentGroupRef Id="Shortcuts" />
-      <ComponentGroupRef Id="Cleanup" />
     </Feature>
 
   </Package>

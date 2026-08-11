@@ -76,7 +76,7 @@ public sealed class WidgetTile : Observable
     /// settings yields "GPU Core", "°C" and a 20-95 range rather than four blank
     /// fields the user has to research and type.
     /// </summary>
-    public WidgetTile(WidgetInstance instance, AddressInfo? info)
+    public WidgetTile(WidgetInstance instance, AddressInfo? info, bool catalogKnown = false)
     {
         InstanceId = instance.InstanceId;
         WidgetId = instance.WidgetId;
@@ -97,8 +97,26 @@ public sealed class WidgetTile : Observable
         Min = instance.GetNumber("min") ?? range?.Min ?? 0;
         Max = instance.GetNumber("max") ?? range?.Max ?? 100;
 
-        Unavailable = info is { Available: false };
-        UnavailableReason = info?.UnavailableReason;
+        // Three states, not two. An address the catalog describes as unreadable is
+        // unavailable — but so is an address the catalog has never heard of, which is what
+        // a widget bound to hardware this machine does not have looks like. Treating only
+        // the first as unavailable is what made GPU tiles render a bare dash on machines
+        // without a discrete card: indistinguishable from a broken app.
+        //
+        // catalogKnown is false when the catalog has not been built yet, in which case
+        // nothing is claimed either way and the tile is re-evaluated after re-seeding.
+        if (info is not null)
+        {
+            Unavailable = !info.Available;
+            UnavailableReason = info.UnavailableReason;
+        }
+        else if (catalogKnown && !string.IsNullOrEmpty(ValueAddress))
+        {
+            Unavailable = true;
+            UnavailableReason =
+                $"Nothing on this machine provides '{ValueAddress}'. " +
+                "The hardware or data source may not be present.";
+        }
 
         // Conditional colour, driven from config rather than requiring a custom widget.
         WarnAbove = instance.GetNumber("warnAbove");
@@ -110,7 +128,11 @@ public sealed class WidgetTile : Observable
             : true;
     }
 
-    /// <summary>True when the address exists but cannot be read in this process.</summary>
+    /// <summary>
+    /// True when the bound address will not produce a value: either it exists and cannot
+    /// be read in this process, or nothing on this machine provides it at all.
+    /// <see cref="UnavailableReason"/> says which, and is always set when this is true.
+    /// </summary>
     public bool Unavailable { get; }
     public string? UnavailableReason { get; }
 
@@ -350,7 +372,10 @@ public sealed class PanelViewModel : Observable
             if (boundAddress is not null)
                 catalog?.TryGetValue(boundAddress, out info);
 
-            var tile = new WidgetTile(instance, info);
+            // catalog != null means the catalog has been built, so an address missing from
+            // it genuinely does not exist on this machine rather than merely being unknown
+            // yet.
+            var tile = new WidgetTile(instance, info, catalogKnown: catalog is not null);
             Tiles.Add(tile);
 
             if (string.IsNullOrEmpty(tile.ValueAddress)) continue;

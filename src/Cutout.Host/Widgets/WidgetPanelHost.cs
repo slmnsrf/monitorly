@@ -17,7 +17,6 @@ public sealed class WidgetPanelHost : IAsyncDisposable
 {
     private readonly CompositionWebHost _web;
     private readonly WidgetRegistry _registry;
-    private readonly WidgetContentServer _server;
     private readonly WidgetBridge _bridge = new();
 
     private readonly Dictionary<string, InstalledWidget> _byInstance = new(StringComparer.OrdinalIgnoreCase);
