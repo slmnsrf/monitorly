@@ -26,6 +26,7 @@ public partial class App : Application
 
         if (diagnostics || sensorProbe
             || args.Contains("--spike-transparency", StringComparer.OrdinalIgnoreCase)
+            || args.Contains("--spike-composition", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--console", StringComparer.OrdinalIgnoreCase))
         {
             ConsoleHelper.Attach();
@@ -55,6 +56,20 @@ public partial class App : Application
             catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
             Console.Out.Flush();
             Shutdown(0);
+            return;
+        }
+
+        // The full A1 spike needs a live message pump and an async WebView2 handshake, so
+        // it runs on the dispatcher rather than inline, then shuts the app down.
+        if (args.Contains("--spike-composition", StringComparer.OrdinalIgnoreCase))
+        {
+            Dispatcher.BeginInvoke(async () =>
+            {
+                try { await CompositionSpike.RunAsync(); }
+                catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
+                Console.Out.Flush();
+                Shutdown(0);
+            });
             return;
         }
 

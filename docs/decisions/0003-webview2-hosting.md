@@ -113,9 +113,34 @@ produced a fact:
 The lesson generalises: a spike whose control case passes is not evidence, it is a broken
 instrument. This one was only trustworthy once the two negative rows came back negative.
 
-**Still unverified** and belonging to the fuller A1 spike: alpha-0 transparency through a
-real composition visual tree, behaviour at 125%/150% DPI, `WM_DPICHANGED`, resize during
-`AppBarManager.ApplyPosition`, and the DispatcherQueue-versus-raw-DComp choice.
+## Verified 2026-08-11: rendering works too — A1 passes
+
+`--spike-composition` (`Diagnostics/CompositionSpike.cs`) builds the real thing: a raw
+`WS_EX_NOREDIRECTIONBITMAP` window, a DirectComposition device and visual bound to
+`CoreWebView2CompositionController.RootVisualTarget`, `DefaultBackgroundColor` at
+`argb(0,0,0,0)`, and an HTML page navigated into it.
+
+Result on hardware:
+
+- Composition host initialised against runtime 151.0.4129.72; navigation completed
+- Pixel inside the page's opaque card: `#0B0E14` — exactly its CSS colour, so the page
+  rendered through the composition visual
+- Pixel in the page's transparent area: `#505239` — the desktop behind the window, not
+  black, so **alpha-0 genuinely composites over the desktop**
+- A `rgba(76,154,255,0.35)` panel showed the desktop through it, so this is per-pixel
+  alpha compositing rather than binary transparency
+
+The window used the predefined `BUTTON` class deliberately: a button paints itself via
+GDI, and with no redirection surface that painting has nowhere to go. Anything visible
+therefore came from the composition visual and nothing else.
+
+**The DispatcherQueue question is settled by avoidance.** Raw DirectComposition is used
+rather than `Windows.UI.Composition`, because a WinRT `Compositor` throws without a
+`DispatcherQueueController` on the calling thread and WPF's `Dispatcher` is not one.
+`RootVisualTarget` accepts an `IDCompositionVisual` directly, so nothing is given up.
+
+**Still unverified**, and now ordinary work rather than an unknown: behaviour at 125%/150%
+DPI, `WM_DPICHANGED`, and resize during `AppBarManager.ApplyPosition`.
 
 ## Current implementation status
 
