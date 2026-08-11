@@ -196,6 +196,45 @@ public static class OverlayVisibilitySpike
                   overlay.InteractiveRects.Count > 0 && widthAfter < widthBefore,
                   $"width {widthBefore:0} -> {widthAfter:0} for a {narrowed}px band");
 
+            // 10. Popover anchoring. Right-click in widget mode resolves the widget's
+            //     position through the overlay, because the panel's own native tiles are
+            //     Collapsed and WPF does not lay out collapsed elements — every container
+            //     reports zero size at the window origin. Getting this wrong puts a
+            //     contextual popover somewhere the user did not click, and the failure mode
+            //     worth guarding is a fallback to screen (0,0), which is the primary
+            //     display. This machine's primary is the one the user games on.
+            Say("");
+            Say("  Popover anchoring:");
+
+            var anchor = overlay.ScreenRectOf("cpu");
+
+            Check("10. the overlay can locate a widget on screen",
+                  anchor is { Width: > 0, Height: > 0 },
+                  anchor is { } a ? $"({a.Left},{a.Top}) {a.Width}x{a.Height}" : "null");
+
+            if (anchor is { } rect2)
+            {
+                var b = target.Bounds;
+                Check("11. the anchor is on the panel's own monitor",
+                      rect2.Left >= b.Left && rect2.Top >= b.Top &&
+                      rect2.Right <= b.Right && rect2.Bottom <= b.Bottom,
+                      $"monitor ({b.Left},{b.Top})-({b.Right},{b.Bottom})");
+
+                var primary = monitors.FirstOrDefault(m => m.IsPrimary);
+                Check("12. the anchor is NOT on the primary display",
+                      primary is null ||
+                      rect2.Right <= primary.Bounds.Left || rect2.Left >= primary.Bounds.Right ||
+                      rect2.Bottom <= primary.Bounds.Top || rect2.Top >= primary.Bounds.Bottom,
+                      "<- a zero anchor would land here");
+            }
+            else
+            {
+                // Not skipped. A check that quietly does not run reads as a check that
+                // passed, and these two are the ones guarding the primary display.
+                Check("11. the anchor is on the panel's own monitor", false, "(no anchor)");
+                Check("12. the anchor is NOT on the primary display", false, "(no anchor)");
+            }
+
             Say("");
             Say(fail == 0
                 ? $"All {pass} checks passed."

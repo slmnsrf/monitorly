@@ -41,8 +41,15 @@ namespace Cutout.Providers;
 /// not been exercised. Said plainly here and in the README rather than implied to be
 /// tested.</para>
 /// </summary>
-public sealed class Aida64Provider : IProvider
+public sealed class Aida64Provider : IProvider, IDynamicCatalog
 {
+    /// <summary>
+    /// Raised when the set of readable addresses changes — first successful read, AIDA64
+    /// exiting, a sensor appearing or disappearing. The catalog is built once and cached,
+    /// so without this an AIDA64 started after Cutout would never show up in Settings.
+    /// </summary>
+    public event EventHandler? CatalogChanged;
+
     /// <summary>
     /// Documented as available in both the local and global namespace. Global first: a
     /// Cutout and an AIDA64 in different sessions only meet there.
@@ -86,6 +93,24 @@ public sealed class Aida64Provider : IProvider
     private List<AddressInfo> _catalog = [];
     private bool _disposed;
 
+    /// <summary>
+    /// Paths the last successful read produced, so they can be marked stale when AIDA64
+    /// goes away.
+    ///
+    /// This provider reports absence by returning nothing rather than throwing, which keeps
+    /// a missing AIDA64 from raising a fault the user never asked for — but on its own that
+    /// left the hub out of backoff with nothing marked stale, so every widget bound to
+    /// aida64:* went on showing its last reading indefinitely, presented as live. A frozen
+    /// temperature that looks current is worse than a blank one.
+    /// </summary>
+    private HashSet<string> _stalePaths = [];
+    private HashSet<string> _lastGoodPaths = [];
+
+    public IReadOnlySet<string> StalePaths
+    {
+        get { lock (_gate) return _stalePaths; }
+    }
+
     /// <summary>Why the last read produced nothing, for the address catalog to explain.</summary>
     private string? _unavailableReason = "AIDA64 has not been read yet.";
 
@@ -102,12 +127,25 @@ public sealed class Aida64Provider : IProvider
 
         if (!TryRead(_sectionNames, out var raw, out var reason))
         {
-            lock (_gate) { _unavailableReason = reason; }
+            bool hadAddresses;
+            lock (_gate)
+            {
+                hadAddresses = _catalog.Count > 0;
+                _catalog = [];
+                _unavailableReason = reason;
 
-            // Deliberately not a fault. AIDA64 not running is the normal state on most
-            // machines, and reporting it as a provider failure would put a permanent error
-            // badge in the tray for a data source the user never asked for. Absence shows
-            // up as unavailable addresses, with the reason, which is the honest rendering.
+                // Everything that was readable a moment ago is now frozen, so say so. Not a
+                // fault: AIDA64 not running is the normal state on most machines, and a
+                // fault would put a permanent error badge in the tray for a data source the
+                // user never asked for. Absence is reported as staleness plus unavailable
+                // addresses carrying the reason.
+                _stalePaths = [.. _lastGoodPaths];
+            }
+
+            // AIDA64 was there and is not now: the catalog has to stop advertising its
+            // sensors as available, or Settings keeps offering addresses that cannot read.
+            if (hadAddresses) CatalogChanged?.Invoke(this, EventArgs.Empty);
+
             return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
         }
 
@@ -119,13 +157,35 @@ public sealed class Aida64Provider : IProvider
             catalog.Add(entry.Info);
         }
 
+        bool addressesChanged;
         lock (_gate)
         {
+            // Compared by address set, not by count: a sensor swapped for another is a
+            // catalog change even though the total is unchanged.
+            addressesChanged = _catalog.Count != catalog.Count
+                || !_catalog.Select(a => a.Address).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                             .SetEquals(catalog.Select(a => a.Address));
+
             _catalog = catalog;
+
+            // Anything that used to read and does not now is stale, whether AIDA64 went
+            // away entirely or simply stopped publishing that sensor -- a card pulled, a
+            // sensor removed from its layout. Computed against the previous good set before
+            // that set is replaced, and previously-stale paths that are still absent stay
+            // stale rather than being quietly forgotten.
+            _stalePaths =
+            [
+                .. _lastGoodPaths.Concat(_stalePaths).Where(p => !values.ContainsKey(p))
+            ];
+
+            _lastGoodPaths = [.. values.Keys];
+
             _unavailableReason = catalog.Count == 0
                 ? "AIDA64 is publishing an empty sensor block. Check that hardware monitoring is running."
                 : null;
         }
+
+        if (addressesChanged) CatalogChanged?.Invoke(this, EventArgs.Empty);
 
         return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
     }

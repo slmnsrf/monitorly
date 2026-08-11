@@ -283,6 +283,12 @@ public partial class PanelWindow : Window
     /// <summary>Screen rect of a tile in physical pixels, for popover anchoring.</summary>
     private RECT AnchorRectOf(WidgetTile tile)
     {
+        // With the widget renderer up, the native tiles are collapsed. WPF does not lay out
+        // collapsed elements, so every container below would report zero size at the
+        // window's origin and the popover would open at the far left of the band whichever
+        // widget was clicked. Only the overlay knows where the widget really is.
+        if (_overlay?.ScreenRectOf(tile.InstanceId) is { } fromOverlay) return fromOverlay;
+
         var container = TilesHost.ItemContainerGenerator.ContainerFromItem(tile) as FrameworkElement;
         var element = container ?? TilesHost;
 

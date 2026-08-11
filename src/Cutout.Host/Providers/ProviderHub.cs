@@ -35,10 +35,30 @@ public sealed class ProviderHub : IAsyncDisposable
 
     public IReadOnlyCollection<IProvider> Providers => _providers;
 
+    /// <summary>
+    /// Raised when a provider's set of addresses changed and the cached catalog has been
+    /// dropped. The host rebuilds off the UI thread and re-seeds the panels.
+    /// </summary>
+    public event EventHandler? CatalogChanged;
+
     public void Register(IProvider provider)
     {
         _providers.Add(provider);
         provider.Faulted += (_, fault) => ProviderFaulted?.Invoke(this, fault);
+
+        // A provider that discovers its addresses rather than knowing them up front can
+        // change the catalog after it was built and cached. Without this an AIDA64 started
+        // after Cutout would publish sensors that never appeared anywhere in the UI.
+        if (provider is IDynamicCatalog dynamic)
+        {
+            dynamic.CatalogChanged += (_, _) =>
+            {
+                InvalidateCatalog();
+                Log.Debug($"Provider '{provider.Scheme}' changed its address set; catalog dropped.");
+                CatalogChanged?.Invoke(this, EventArgs.Empty);
+            };
+        }
+
         Log.Info($"Provider registered: {provider.Scheme} @ {provider.IntervalMs}ms");
     }
 

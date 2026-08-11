@@ -298,6 +298,92 @@ public class Aida64SharedMemoryTests : IDisposable
     }
 
     [Fact]
+    public async Task When_AIDA64_goes_away_its_values_are_marked_stale()
+    {
+        // The bug this prevents: the provider reports absence by returning nothing rather
+        // than throwing, so the hub never enters backoff and nothing is marked stale --
+        // and every widget bound to aida64:* goes on showing its last reading as if live.
+        // A frozen temperature presented as current is worse than a blank one.
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>" +
+                "<fan><id>FCPU</id><label>CPU Fan</label><value>1200</value></fan>");
+
+        using var provider = Provider();
+        await Poll(provider);
+        Assert.Empty(provider.StalePaths);
+
+        _mmf!.Dispose();   // AIDA64 exits
+        _mmf = null;
+
+        await Poll(provider);
+
+        Assert.Equal(["fan.fcpu", "temp.tcpu"], provider.StalePaths.OrderBy(p => p).ToArray());
+    }
+
+    [Fact]
+    public async Task A_sensor_that_disappears_while_AIDA64_runs_is_stale_too()
+    {
+        // A card pulled, or a sensor removed from AIDA64's layout. The provider looks
+        // perfectly healthy, so nothing else would notice.
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>" +
+                "<temp><id>TGPU1</id><label>GPU</label><value>60</value></temp>");
+
+        using var provider = Provider();
+        await Poll(provider);
+
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>43</value></temp>");
+        await Poll(provider);
+
+        Assert.Equal(["temp.tgpu1"], provider.StalePaths.ToArray());
+    }
+
+    [Fact]
+    public async Task Coming_back_clears_staleness()
+    {
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>");
+        using var provider = Provider();
+        await Poll(provider);
+
+        _mmf!.Dispose();
+        _mmf = null;
+        await Poll(provider);
+        Assert.NotEmpty(provider.StalePaths);
+
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>50</value></temp>");
+        await Poll(provider);
+
+        Assert.Empty(provider.StalePaths);
+    }
+
+    [Fact]
+    public async Task The_catalog_announces_itself_when_AIDA64_appears_and_when_it_leaves()
+    {
+        // The address catalog is built once and cached. Without this signal an AIDA64
+        // started after Cutout would publish sensors that never appeared in Settings and
+        // never filled in a widget's label or unit.
+        using var provider = Provider();
+        var changes = 0;
+        provider.CatalogChanged += (_, _) => changes++;
+
+        await Poll(provider);                       // nothing there yet
+        Assert.Equal(0, changes);
+
+        Publish("<temp><id>TCPU</id><label>CPU</label><value>42</value></temp>");
+        await Poll(provider);
+        Assert.Equal(1, changes);                   // appeared
+
+        await Poll(provider);
+        Assert.Equal(1, changes);                   // unchanged set does not re-announce
+
+        _mmf!.Dispose();
+        _mmf = null;
+        await Poll(provider);
+        Assert.Equal(2, changes);                   // left
+
+        await Poll(provider);
+        Assert.Equal(2, changes);                   // still gone, still quiet
+    }
+
+    [Fact]
     public async Task An_empty_block_is_reported_as_empty_rather_than_missing()
     {
         // AIDA64 running with monitoring stopped publishes a section with nothing in it.

@@ -400,6 +400,45 @@ public sealed class WidgetOverlay : IAsyncDisposable
     /// <summary>Forgets an instance that is no longer configured on this panel.</summary>
     public void ForgetInstance(string instanceId) => _host?.ForgetInstance(instanceId);
 
+    /// <summary>
+    /// Where an instance actually is on screen, in physical pixels, or null if it has
+    /// reported nothing.
+    ///
+    /// The panel cannot work this out itself while the widget renderer is up: its native
+    /// tiles are collapsed, and WPF does not lay out collapsed elements, so every tile
+    /// container reports zero size at the panel's origin. A popover anchored on that opens
+    /// at the far left of the band no matter which widget was right-clicked.
+    ///
+    /// The union of the instance's rects rather than the one under the cursor, so the
+    /// popover points at the whole widget rather than at whichever sub-region reported.
+    /// </summary>
+    public RECT? ScreenRectOf(string instanceId)
+    {
+        if (_hwnd == 0 || _host is null) return null;
+
+        var rects = _host.InteractiveRects
+            .Where(r => string.Equals(r.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (rects.Count == 0) return null;
+        if (!NativeMethods.GetWindowRect(_hwnd, out var window)) return null;
+
+        // The overlay is WS_POPUP with no border, so client (0,0) is the window's top-left
+        // and no ClientToScreen round trip is needed.
+        var left = rects.Min(r => r.X);
+        var top = rects.Min(r => r.Y);
+        var right = rects.Max(r => r.X + r.Width);
+        var bottom = rects.Max(r => r.Y + r.Height);
+
+        return new RECT
+        {
+            Left = window.Left + (int)left,
+            Top = window.Top + (int)top,
+            Right = window.Left + (int)right,
+            Bottom = window.Top + (int)bottom,
+        };
+    }
+
     // -------------------------------------------------------------------- geometry
 
     /// <summary>Keeps the overlay exactly over the panel after any geometry change.</summary>

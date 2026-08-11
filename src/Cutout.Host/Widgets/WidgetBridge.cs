@@ -151,7 +151,18 @@ public sealed class WidgetBridge
             return;
         }
 
-        if (string.IsNullOrEmpty(message.ActionId) || string.IsNullOrEmpty(message.Token)) return;
+        if (string.IsNullOrEmpty(message.ActionId)) return;
+
+        // Logged rather than dropped in silence. Invoking without a live token is what a
+        // widget does when it fires outside a gesture, and a widget author debugging "my
+        // button does nothing" needs to be told that is why.
+        if (string.IsNullOrEmpty(message.Token))
+        {
+            Log.Debug($"Widget '{instanceId}' invoked action '{message.ActionId}' with no " +
+                      "gesture token. Actions can only fire from a real click; use " +
+                      "cutout.onGesture.");
+            return;
+        }
 
         Prune();
 

@@ -40,6 +40,22 @@ public interface IProvider : IDisposable
     event EventHandler<ProviderFault>? Faulted;
 }
 
+/// <summary>
+/// A provider whose set of addresses is discovered rather than fixed, and can therefore
+/// change while the app is running.
+///
+/// The address catalog is built once and cached, because building it walks the hardware
+/// tree. That is right for providers that know their addresses up front, and wrong for one
+/// that learns them from a source which may not exist yet: AIDA64 started ten minutes after
+/// Cutout has sensors to offer, and without this its addresses would never appear in the
+/// settings Data tab or fill in a widget's label and unit.
+/// </summary>
+public interface IDynamicCatalog
+{
+    /// <summary>Raised when <see cref="IProvider.Describe"/> would now return something different.</summary>
+    event EventHandler? CatalogChanged;
+}
+
 internal static class ProviderDefaults
 {
     public static readonly IReadOnlySet<string> NoStalePaths = new HashSet<string>();

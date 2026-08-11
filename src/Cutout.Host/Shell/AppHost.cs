@@ -86,14 +86,7 @@ public sealed class AppHost : IAsyncDisposable
         // Build the address catalog off the UI thread, then re-seed the panels so their
         // widgets pick up labels, units and ranges. Doing this after the panels are up
         // means hardware enumeration never delays the band appearing.
-        if (_hub is not null)
-        {
-            _ = _hub.BuildCatalogAsync().ContinueWith(t =>
-            {
-                if (t.IsFaulted) { Log.Error("Catalog build failed", t.Exception); return; }
-                _dispatcher.BeginInvoke(() => ReseedPanelMetadata(t.Result));
-            }, TaskScheduler.Default);
-        }
+        RebuildCatalogAndReseed();
 
         _fullscreen = new FullscreenWatcher(_dispatcher);
         _fullscreen.StateChanged += OnFullscreenChanged;
@@ -192,6 +185,10 @@ public sealed class AppHost : IAsyncDisposable
         _hub.ValuesChanged += OnValuesChanged;
         _hub.ProviderFaulted += (_, fault) =>
             _dispatcher.BeginInvoke(() => _tray?.ShowProviderFault(fault));
+
+        // A provider can discover addresses after the catalog was built -- AIDA64 started
+        // later, or closed. Rebuild off the UI thread and re-seed, exactly as at startup.
+        _hub.CatalogChanged += (_, _) => RebuildCatalogAndReseed();
 
         _hub.Start();
     }
@@ -537,6 +534,34 @@ public sealed class AppHost : IAsyncDisposable
 
         Log.Debug($"Panel metadata re-seeded from {catalog.Count} address(es).");
     }
+
+    /// <summary>
+    /// Builds the address catalog off the UI thread and re-seeds every panel from it, so
+    /// widgets pick up labels, units and ranges.
+    ///
+    /// Runs at startup after the panels are already on screen — hardware enumeration must
+    /// never delay the band appearing — and again whenever a provider's address set
+    /// changes. Coalesced: a provider that flaps would otherwise queue a hardware walk per
+    /// poll, and the catalog build takes the sensor provider's lock.
+    /// </summary>
+    private void RebuildCatalogAndReseed()
+    {
+        if (_hub is not { } hub || _disposed) return;
+        if (Interlocked.Exchange(ref _catalogBuildPending, 1) == 1) return;
+
+        _ = hub.BuildCatalogAsync().ContinueWith(t =>
+        {
+            Interlocked.Exchange(ref _catalogBuildPending, 0);
+
+            if (t.IsFaulted) { Log.Error("Catalog build failed", t.Exception); return; }
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed) ReseedPanelMetadata(t.Result);
+            });
+        }, TaskScheduler.Default);
+    }
+
+    private int _catalogBuildPending;
 
     private void SeedFromSnapshot(PanelViewModel vm)
     {
