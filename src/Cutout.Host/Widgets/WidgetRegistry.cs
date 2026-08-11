@@ -8,21 +8,34 @@ public sealed record InstalledWidget(
     string FolderName,
     string RootPath,
     WidgetManifest Manifest,
-    IReadOnlySet<string> GrantedCapabilities)
-{
-    /// <summary>
-    /// The origin this widget's content is served from. Unique per widget, so widgets are
-    /// cross-origin to one another — same-origin policy then isolates their DOM and JS,
-    /// and because site isolation is on by default they also land in separate renderer
-    /// processes. That is process isolation between widgets for free, without the ~100 MB
-    /// per instance that separate WebView2 environments would cost.
-    ///
-    /// <c>.invalid</c> is reserved by RFC 2606 and can never resolve publicly.
-    /// </summary>
-    public string VirtualHost => $"widget-{FolderName.ToLowerInvariant()}.invalid";
+    IReadOnlySet<string> GrantedCapabilities);
 
+/// <summary>
+/// One placed instance of a widget, and the origin its content is served from.
+///
+/// The origin is keyed on the <b>instance</b>, not the widget. Two copies of the same
+/// widget on a panel are then cross-origin to each other as well as to everything else,
+/// which buys two things: same-origin policy isolates them, and — since the host serves
+/// every response — the runtime injected into each frame can carry that frame's own
+/// identity. Keying on the widget id instead meant both copies shared an origin and the
+/// second one's identity overwrote the first's.
+///
+/// <c>.invalid</c> is reserved by RFC 2606 and can never resolve publicly.
+/// </summary>
+public sealed record WidgetInstanceBinding(
+    string InstanceId,
+    InstalledWidget Widget,
+    string SettingsJson)
+{
+    public string VirtualHost => $"w-{Sanitise(InstanceId)}.invalid";
     public string Origin => $"https://{VirtualHost}";
-    public string EntryUrl => $"{Origin}/{Manifest.Entry.TrimStart('/')}";
+    public string EntryUrl => $"{Origin}/{Widget.Manifest.Entry.TrimStart('/')}";
+
+    /// <summary>Host-served, per-instance. Injected into every HTML document we serve.</summary>
+    public const string RuntimePath = "__cutout/runtime.js";
+
+    private static string Sanitise(string value) =>
+        new(value.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
 }
 
 /// <summary>

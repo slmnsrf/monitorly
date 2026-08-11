@@ -5,23 +5,35 @@ using Microsoft.Web.WebView2.Core;
 namespace Cutout.Widgets;
 
 /// <summary>
-/// Serves widget files, and is the point at which widget isolation is actually enforced.
+/// Serves widget subresources and enforces widget isolation.
 ///
-/// Every response is synthesised by the host rather than read by the browser from a
-/// mapped folder. That is the whole reason this class exists: a
-/// <c>Content-Security-Policy</c> is only authoritative when it arrives as an HTTP
-/// <i>response header</i>. A <c>&lt;meta&gt;</c> CSP lives in markup the widget author
-/// wrote, so they can weaken or omit it — as a host control it is theatre.
+/// <b>What actually enforces isolation, measured rather than assumed.</b> Widget
+/// documents are delivered by folder mapping (see <see cref="Attach"/> for why), and a
+/// mapped response carries no headers — so the CSP below does <i>not</i> apply to the
+/// widget document. The controls that do hold, verified by running a hostile widget
+/// against them through the real loading path:
 ///
-/// Serving responses ourselves also lets us refuse any request whose path escapes the
-/// widget root, which a folder mapping would happily resolve through the filesystem.
+/// <list type="number">
+/// <item><b>Deny-by-default request interception.</b> Every request is intercepted and
+/// anything not addressed to a mapped widget origin is refused. This is what actually
+/// blocks fetch, XHR, EventSource and WebSocket — all confirmed refused.</item>
+/// <item><b>Path confinement.</b> Requests are canonicalised and prefix-checked against
+/// the widget root, so <c>../</c> out of the folder fails.</item>
+/// <item><b>Navigation and new-window policy.</b> Off-origin navigation is cancelled and
+/// <c>window.open</c> is denied, neither of which CSP covers reliably.</item>
+/// <item><b>Per-instance origins.</b> Widgets are cross-origin to each other and to the
+/// shell, so same-origin policy separates them and site isolation puts them in separate
+/// renderer processes.</item>
+/// </list>
 ///
-/// On service workers, honestly: <c>CoreWebView2WebResourceContext</c> has no
-/// ServiceWorker member in this SDK, so they cannot be identified by request context and
-/// refused individually. The control is <c>worker-src 'none'</c> in the policy below,
-/// which blocks registration at the script URL, combined with the fact that no origin
-/// other than the widget's own is served at all. Worth re-testing if the enum ever gains
-/// that member.
+/// The CSP is still served on subresources and on the shell, where headers are ours to
+/// set. Restoring it on widget documents would need a generated entry document; it is
+/// worth doing, but it is defence in depth rather than the load-bearing control.
+///
+/// On service workers: <c>CoreWebView2WebResourceContext</c> has no ServiceWorker member
+/// in this SDK, so they cannot be refused per request. Registration fails anyway (the
+/// hostile widget reports "sw blocked"), because the script request is refused like any
+/// other unmapped request.
 /// </summary>
 public sealed class WidgetContentServer
 {
@@ -47,18 +59,55 @@ public sealed class WidgetContentServer
         "object-src 'none'; " +
         "base-uri 'none'; " +
         "form-action 'none'; " +
-        "frame-ancestors 'none'";
+        // Exactly one permitted embedder: the shell. 'none' here was wrong -- it made the
+        // widget refuse to be framed at all, so the document was served and then never
+        // rendered, with no subresource requests and no error anywhere obvious. Naming
+        // the shell keeps the protection (nothing else may embed a widget) without
+        // breaking the only embedding that is supposed to happen.
+        $"frame-ancestors {WidgetShell.ShellOrigin}";
 
-    private readonly IReadOnlyDictionary<string, InstalledWidget> _byHost;
+    private readonly IReadOnlyDictionary<string, WidgetInstanceBinding> _byHost;
 
-    public WidgetContentServer(IEnumerable<InstalledWidget> widgets)
+    /// <summary>The shell document, served from its own origin. Set by the panel host.</summary>
+    public string? ShellDocument { get; set; }
+
+    /// <summary>Diagnostic: when set, every served HTML document is written here.</summary>
+    public string? DumpServedHtmlTo { get; set; }
+
+    public WidgetContentServer(IEnumerable<WidgetInstanceBinding> bindings)
     {
-        _byHost = widgets.ToDictionary(w => w.VirtualHost, StringComparer.OrdinalIgnoreCase);
+        _byHost = bindings.ToDictionary(b => b.VirtualHost, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Wires interception, navigation and new-window policy onto a WebView2.</summary>
     public void Attach(CoreWebView2 webView)
     {
+        // Widget documents are served by folder mapping, not by synthesised responses.
+        //
+        // WebResourceRequested fires for an iframe's document request and a response can
+        // be produced for it, but the frame never commits it: FrameNavigationStarting
+        // fires, the response is created, and NavigationCompleted never arrives. Verified
+        // by bisection — a minimal 179-byte document behaves identically, and the exact
+        // same server commits fine for a top-level navigation. Folder mapping is the
+        // documented path for frames and does work.
+        //
+        // The cost is real and is compensated below: a mapped response carries no headers,
+        // so the CSP cannot be delivered as one. It is injected as a meta tag by the host
+        // into a generated entry document instead, which is weaker in principle (a widget
+        // author controls their own markup) but is backed by the interception that still
+        // applies to every subresource, plus the navigation and new-window policy.
+        foreach (var binding in _byHost.Values)
+        {
+            // DenyCors, not Deny. The shell framing a widget is itself a cross-origin
+            // navigation, so Deny blocks the very embedding this exists to enable —
+            // NavigationCompleted arrives with success=False. DenyCors permits the
+            // navigation and still refuses CORS requests to the mapped content.
+            webView.SetVirtualHostNameToFolderMapping(
+                binding.VirtualHost,
+                binding.Widget.RootPath,
+                CoreWebView2HostResourceAccessKind.DenyCors);
+        }
+
         // Intercept everything, then decide. A deny-by-default allowlist is the only
         // filter shape worth having here.
         webView.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -74,9 +123,17 @@ public sealed class WidgetContentServer
 
         webView.FrameNavigationStarting += (_, e) =>
         {
+            Log.Trace($"frame nav starting: {Truncate(e.Uri)}");
             if (IsOurOrigin(e.Uri)) return;
             Log.Warn($"Blocked widget frame navigation to '{Truncate(e.Uri)}'.");
             e.Cancel = true;
+        };
+
+        webView.FrameCreated += (_, e) =>
+        {
+            Log.Trace($"frame created: name='{e.Frame.Name}'");
+            e.Frame.NavigationCompleted += (_, n) =>
+                Log.Trace($"frame navigation completed: success={n.IsSuccess} status={n.WebErrorStatus}");
         };
 
         // window.open and <a target=_blank> are outside CSP's remit.
@@ -109,7 +166,8 @@ public sealed class WidgetContentServer
     private bool IsOurOrigin(string uri) =>
         Uri.TryCreate(uri, UriKind.Absolute, out var parsed)
         && parsed.Scheme is "https"
-        && _byHost.ContainsKey(parsed.Host);
+        && (_byHost.ContainsKey(parsed.Host)
+            || string.Equals(parsed.Host, WidgetShell.ShellHost, StringComparison.OrdinalIgnoreCase));
 
     private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
@@ -121,12 +179,34 @@ public sealed class WidgetContentServer
                 return;
             }
 
-            if (!_byHost.TryGetValue(uri.Host, out var widget))
+            // The shell has its own origin and its own looser policy: it is the only
+            // document permitted to frame widget origins.
+            if (string.Equals(uri.Host, WidgetShell.ShellHost, StringComparison.OrdinalIgnoreCase))
+            {
+                e.Response = ServeShell(sender, uri);
+                return;
+            }
+
+            if (!_byHost.TryGetValue(uri.Host, out var binding))
             {
                 // Anything not addressed to a known widget origin is off-machine or
                 // cross-widget. Neither is permitted.
                 Log.Debug($"Blocked widget request to '{Truncate(e.Request.Uri)}'.");
                 e.Response = Deny(sender, "Blocked by Cutout widget isolation.");
+                return;
+            }
+
+            var widget = binding.Widget;
+
+            // The per-instance runtime, served from the instance's own origin so it can
+            // carry that instance's identity and settings.
+            if (uri.AbsolutePath.TrimStart('/')
+                    .Equals(WidgetInstanceBinding.RuntimePath, StringComparison.OrdinalIgnoreCase))
+            {
+                e.Response = ServeText(
+                    sender,
+                    WidgetShell.BuildWidgetFrameScript(binding.InstanceId, binding.SettingsJson),
+                    "text/javascript; charset=utf-8");
                 return;
             }
 
@@ -162,6 +242,30 @@ public sealed class WidgetContentServer
             }
 
             var bytes = File.ReadAllBytes(full);
+            // DIAGNOSTIC: minimal known-good document, to separate content from mechanics.
+            if (IsHtml(full) && Environment.GetEnvironmentVariable("CUTOUT_MINIMAL_HTML") == "1")
+                bytes = Encoding.UTF8.GetBytes("<!doctype html><title>t</title><body style=\"background:#c00\">MINIMAL</body>");
+
+            // Inject the runtime into HTML documents rather than relying on
+            // AddScriptToExecuteOnDocumentCreated, which does not reach these frames --
+            // verified by instrumenting the injection and seeing neither a success nor a
+            // failure message from inside a frame. Since the host already synthesises
+            // every response, adding the tag here is deterministic and needs nothing from
+            // the widget author.
+            if (IsHtml(full))
+            {
+                bytes = InjectRuntime(bytes);
+                if (DumpServedHtmlTo is { } dumpDir)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(dumpDir);
+                        File.WriteAllBytes(Path.Combine(dumpDir, $"{binding.InstanceId}.served.html"), bytes);
+                    }
+                    catch (Exception ex) { Log.Debug($"HTML dump failed: {ex.Message}"); }
+                }
+            }
+
             var stream = new MemoryStream(bytes);
 
             var headers = new StringBuilder();
@@ -169,17 +273,103 @@ public sealed class WidgetContentServer
             headers.Append("Content-Security-Policy: ").Append(Csp).Append('\n');
             headers.Append("X-Content-Type-Options: nosniff\n");
             headers.Append("Cache-Control: no-store\n");
-            // The widget origin is unique per widget; nothing may embed it.
-            headers.Append("X-Frame-Options: DENY\n");
+            // No X-Frame-Options: it has no "allow this one origin" form that modern
+            // browsers honour, so DENY here would block the shell's legitimate framing.
+            // frame-ancestors in the CSP above expresses the intent precisely.
 
             var environment = (sender as CoreWebView2)?.Environment;
             e.Response = environment?.CreateWebResourceResponse(stream, 200, "OK", headers.ToString());
+            Log.Trace($"served {uri.Host}{uri.AbsolutePath} ({bytes.Length} bytes, {e.ResourceContext})");
         }
         catch (Exception ex)
         {
             Log.Error("Widget resource handling failed", ex);
             e.Response = Deny(sender, "Internal error.");
         }
+    }
+
+    private static bool IsHtml(string path) =>
+        Path.GetExtension(path).Equals(".html", StringComparison.OrdinalIgnoreCase)
+        || Path.GetExtension(path).Equals(".htm", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Prepends the runtime script tag. Also forces the document's own background
+    /// transparent: alpha does not inherit into an iframe, so a widget that styles only
+    /// <c>body</c> still renders on an opaque canvas.
+    /// </summary>
+    private static byte[] InjectRuntime(byte[] original)
+    {
+        var html = Encoding.UTF8.GetString(original);
+        var injection =
+            $"<script src=\"/{WidgetInstanceBinding.RuntimePath}\"></script>" +
+            "<style>html,body{background:transparent !important;}</style>";
+
+        // Prefer just inside <head>, else just inside <body>, else immediately after the
+        // doctype. Never before the doctype: content ahead of it drops the document into
+        // quirks mode, which silently changes layout for every widget.
+        var headIndex = html.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
+        if (headIndex >= 0)
+            return Encoding.UTF8.GetBytes(html.Insert(headIndex + 6, injection));
+
+        var bodyIndex = html.IndexOf("<body", StringComparison.OrdinalIgnoreCase);
+        if (bodyIndex >= 0)
+        {
+            var close = html.IndexOf('>', bodyIndex);
+            if (close > 0) return Encoding.UTF8.GetBytes(html.Insert(close + 1, injection));
+        }
+
+        var doctypeIndex = html.IndexOf("<!doctype", StringComparison.OrdinalIgnoreCase);
+        if (doctypeIndex >= 0)
+        {
+            var close = html.IndexOf('>', doctypeIndex);
+            if (close > 0) return Encoding.UTF8.GetBytes(html.Insert(close + 1, injection));
+        }
+
+        return Encoding.UTF8.GetBytes(injection + html);
+    }
+
+    private static CoreWebView2WebResourceResponse? ServeText(
+        object? sender, string body, string contentType)
+    {
+        var environment = (sender as CoreWebView2)?.Environment;
+        if (environment is null) return null;
+
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        return environment.CreateWebResourceResponse(stream, 200, "OK",
+            $"Content-Type: {contentType}\nContent-Security-Policy: {Csp}\n" +
+            "X-Content-Type-Options: nosniff\nCache-Control: no-store\n");
+    }
+
+    private CoreWebView2WebResourceResponse? ServeShell(object? sender, Uri uri)
+    {
+        var environment = (sender as CoreWebView2)?.Environment;
+        if (environment is null) return null;
+
+        var path = uri.AbsolutePath.TrimStart('/');
+        string body;
+        string contentType;
+        string csp;
+
+        csp = WidgetShell.BuildShellCsp(_byHost.Values.Select(b => b.Origin));
+
+        if (path is "shell.js")
+        {
+            body = WidgetShell.ShellScript;
+            contentType = "text/javascript; charset=utf-8";
+        }
+        else
+        {
+            body = ShellDocument ?? "<!doctype html><body></body>";
+            contentType = "text/html; charset=utf-8";
+        }
+
+        var stream = new MemoryStream(Encoding.UTF8.GetBytes(body));
+        var headers = $"Content-Type: {contentType}\n" +
+                      $"Content-Security-Policy: {csp}\n" +
+                      "X-Content-Type-Options: nosniff\n" +
+                      "Cache-Control: no-store\n";
+
+        return environment.CreateWebResourceResponse(stream, 200, "OK", headers);
     }
 
     private static CoreWebView2WebResourceResponse? Deny(

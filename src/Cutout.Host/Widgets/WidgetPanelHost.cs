@@ -1,0 +1,278 @@
+using System.Text.Json;
+using System.Windows;
+using Cutout.Diagnostics;
+using Cutout.Providers;
+using Cutout.Shell;
+
+namespace Cutout.Widgets;
+
+/// <summary>
+/// Renders a panel's widgets in a composition-hosted WebView2.
+///
+/// Owns the shell document, the per-widget frames, and the push of provider values down
+/// to each widget. Cell geometry is reported back up by the shell, so interactive-rect
+/// clamping and popover anchoring use real layout rather than assumptions about it.
+/// </summary>
+public sealed class WidgetPanelHost : IAsyncDisposable
+{
+    private readonly CompositionWebHost _web;
+    private readonly WidgetRegistry _registry;
+    private readonly WidgetContentServer _server;
+    private readonly WidgetBridge _bridge = new();
+
+    private readonly Dictionary<string, InstalledWidget> _byInstance = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Rect> _cells = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<string>> _addressesByInstance = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<WidgetRect>> _rectsByInstance = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool _ready;
+
+    /// <summary>Diagnostic: when set, served HTML is written here for inspection.</summary>
+    public string? DumpServedHtmlTo { get; set; }
+
+    public WidgetBridge Bridge => _bridge;
+    public bool IsReady => _ready;
+
+    /// <summary>Interactive rects, already clamped to their widgets' cells.</summary>
+    public IReadOnlyList<WidgetRect> InteractiveRects { get; private set; } = [];
+
+    private readonly string _appDataDir;
+    private WidgetContentServer? _serverInstance;
+
+    public WidgetPanelHost(nint hwnd, string appDataDir, WidgetRegistry registry)
+    {
+        _registry = registry;
+        _appDataDir = appDataDir;
+        _web = new CompositionWebHost(hwnd, Path.Combine(appDataDir, "webview"));
+
+        // Merge per instance rather than replace. Each widget reports only its own rects,
+        // so assigning wholesale meant the last widget to report erased every other
+        // widget's interactive regions.
+        _bridge.LayoutReported += (_, rects) =>
+        {
+            foreach (var group in rects.GroupBy(r => r.InstanceId, StringComparer.OrdinalIgnoreCase))
+                _rectsByInstance[group.Key] = group.ToList();
+
+            InteractiveRects = _rectsByInstance.Values.SelectMany(r => r).ToList();
+        };
+    }
+
+    public async Task<bool> InitialiseAsync(
+        IReadOnlyList<Config.WidgetInstance> instances,
+        bool horizontal,
+        int widthPx,
+        int heightPx,
+        string themeJson)
+    {
+        if (!await _web.InitialiseAsync(widthPx, heightPx)) return false;
+
+        var placements = new List<WidgetShell.Placement>();
+        var bindings = new List<WidgetInstanceBinding>();
+        var order = 0;
+
+        foreach (var instance in instances)
+        {
+            if (!_registry.Widgets.TryGetValue(instance.WidgetId, out var widget))
+            {
+                Log.Warn($"Widget '{instance.WidgetId}' (instance '{instance.InstanceId}') is not installed.");
+                continue;
+            }
+
+            _byInstance[instance.InstanceId] = widget;
+            _addressesByInstance[instance.InstanceId] = instance.Inputs.Values.ToList();
+
+            var binding = new WidgetInstanceBinding(
+                instance.InstanceId, widget, JsonSerializer.Serialize(instance.Settings));
+            bindings.Add(binding);
+            placements.Add(new WidgetShell.Placement(binding, order++));
+        }
+
+        if (placements.Count == 0)
+        {
+            Log.Warn("No installed widgets matched this panel's configuration.");
+            return false;
+        }
+
+        // The runtime is injected into each served HTML document rather than through
+        // AddScriptToExecuteOnDocumentCreated, which does not reach these frames.
+        _serverInstance = new WidgetContentServer(bindings)
+        {
+            ShellDocument = WidgetShell.BuildDocument(placements, horizontal, themeJson),
+            DumpServedHtmlTo = DumpServedHtmlTo
+        };
+
+        if (DumpServedHtmlTo is { } dumpDir)
+        {
+            Directory.CreateDirectory(dumpDir);
+            File.WriteAllText(Path.Combine(dumpDir, "shell.served.html"), _serverInstance.ShellDocument!);
+        }
+        _serverInstance.Attach(_web.WebView!);
+
+        // Now that frames actually load, inject each instance's runtime into its own
+        // origin. The earlier conclusion that this never reaches frames was wrong — it
+        // was measured while frames were failing to load for an unrelated reason.
+        foreach (var binding in bindings)
+        {
+            await _web.WebView!.AddScriptToExecuteOnDocumentCreatedAsync(
+                $$"""
+                (() => {
+                  if (location.origin !== {{JsonSerializer.Serialize(binding.Origin)}}) return;
+                  {{WidgetShell.BuildWidgetFrameScript(binding.InstanceId, binding.SettingsJson)}}
+                })();
+                """);
+        }
+
+        _web.MessageReceived += OnShellMessage;
+
+        var done = new TaskCompletionSource<bool>();
+        _web.WebView!.NavigationCompleted += (_, e) => done.TrySetResult(e.IsSuccess);
+        _web.WebView.Navigate($"{WidgetShell.ShellOrigin}/index.html");
+
+        _ready = await done.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Log.Info($"Widget panel host {(_ready ? "ready" : "failed")} with {placements.Count} widget(s).");
+        return _ready;
+    }
+
+    private void OnShellMessage(object? sender, string json)
+    {
+        try
+        {
+            Log.Trace($"shell -> host: {(json.Length > 160 ? json[..160] + "..." : json)}");
+
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("kind", out var kindProperty)) return;
+
+            switch (kindProperty.GetString())
+            {
+                case "cellLayout":
+                    if (!root.TryGetProperty("rects", out var rects)) return;
+                    foreach (var r in rects.EnumerateArray())
+                    {
+                        var id = r.GetProperty("instanceId").GetString();
+                        if (id is null) continue;
+                        _cells[id] = new Rect(
+                            r.GetProperty("x").GetDouble(), r.GetProperty("y").GetDouble(),
+                            r.GetProperty("width").GetDouble(), r.GetProperty("height").GetDouble());
+                    }
+                    break;
+
+                case "fromWidget":
+                    // The shell stamps the sender from the frame the message actually came
+                    // from, so this id is trustworthy in a way a self-declared one is not.
+                    var instanceId = root.GetProperty("instanceId").GetString();
+                    if (instanceId is null || !_byInstance.TryGetValue(instanceId, out var widget)) return;
+
+                    var cell = _cells.TryGetValue(instanceId, out var c) ? c : new Rect(0, 0, 0, 0);
+                    _bridge.HandleMessage(widget, instanceId, root.GetProperty("message").GetRawText(), cell);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Shell message handling failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Pushes changed values to whichever widgets are bound to them.</summary>
+    public async Task PushValuesAsync(IReadOnlyList<ProviderValue> changed)
+    {
+        if (!_ready || _web.WebView is null) return;
+
+        foreach (var (instanceId, addresses) in _addressesByInstance)
+        {
+            var relevant = changed.Where(v => addresses.Contains(v.Address, StringComparer.OrdinalIgnoreCase))
+                                  .ToList();
+            if (relevant.Count == 0) continue;
+
+            var values = relevant.ToDictionary(v => KeyFor(instanceId, v.Address), v => v.Value);
+            var stale = relevant.Where(v => v.Stale)
+                                .ToDictionary(v => KeyFor(instanceId, v.Address), _ => true);
+
+            var payload = JsonSerializer.Serialize(new { channel = "data", value = values });
+            await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {payload})");
+
+            if (stale.Count > 0)
+            {
+                var stalePayload = JsonSerializer.Serialize(new { channel = "stale", value = stale });
+                await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {stalePayload})");
+            }
+        }
+    }
+
+    /// <summary>Maps a provider address back to the input name the widget declared.</summary>
+    private string KeyFor(string instanceId, string address)
+    {
+        if (!_addressesByInstance.TryGetValue(instanceId, out _)) return address;
+        return "value";
+    }
+
+    private async Task Execute(string script)
+    {
+        try { await _web.WebView!.ExecuteScriptAsync(script); }
+        catch (Exception ex) { Log.Trace($"Widget push failed: {ex.Message}"); }
+    }
+
+    /// <summary>
+    /// Surfaces browser console output, including CSP violation reports, via the DevTools
+    /// Protocol. There is no first-class console API on CoreWebView2 in this SDK, and
+    /// without this a blocked resource is completely silent on the host side — which cost
+    /// several wrong hypotheses before it was wired up.
+    /// </summary>
+    public async Task EnableConsoleCaptureAsync(Action<string> sink)
+    {
+        try
+        {
+            var log = _web.WebView!.GetDevToolsProtocolEventReceiver("Log.entryAdded");
+            log.DevToolsProtocolEventReceived += (_, e) => sink(e.ParameterObjectAsJson);
+
+            var console = _web.WebView.GetDevToolsProtocolEventReceiver("Runtime.consoleAPICalled");
+            console.DevToolsProtocolEventReceived += (_, e) => sink(e.ParameterObjectAsJson);
+
+            await _web.WebView.CallDevToolsProtocolMethodAsync("Log.enable", "{}");
+            await _web.WebView.CallDevToolsProtocolMethodAsync("Runtime.enable", "{}");
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Console capture unavailable: {ex.Message}");
+        }
+    }
+
+    /// <summary>Diagnostic: what the shell actually built, from the shell's own view.</summary>
+    public async Task<string> ProbeShellAsync()
+    {
+        try
+        {
+            return await _web.WebView!.ExecuteScriptAsync("""
+                JSON.stringify({
+                  cells: document.querySelectorAll('.cell').length,
+                  frames: [...document.querySelectorAll('iframe')].map(f => ({
+                    src: f.getAttribute('src'),
+                    w: Math.round(f.getBoundingClientRect().width),
+                    h: Math.round(f.getBoundingClientRect().height)
+                  })),
+                  relay: typeof window.__cutoutToWidget,
+                  postMessage: typeof (window.chrome && window.chrome.webview && window.chrome.webview.postMessage)
+                })
+                """);
+        }
+        catch (Exception ex) { return $"probe failed: {ex.Message}"; }
+    }
+
+    public async Task ReloadAsync()
+    {
+        var done = new TaskCompletionSource<bool>();
+        void OnNav(object? s, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs e)
+            => done.TrySetResult(e.IsSuccess);
+        _web.WebView!.NavigationCompleted += OnNav;
+        _web.WebView.Reload();
+        try { await done.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
+        finally { _web.WebView.NavigationCompleted -= OnNav; }
+    }
+
+    public void Resize(int widthPx, int heightPx) => _web.Resize(widthPx, heightPx);
+    public void NotifyMoved() => _web.NotifyParentMoved();
+    public void SendMouse(int msg, nuint wParam, nint lParam) => _web.SendMouse(msg, wParam, lParam);
+
+    public async ValueTask DisposeAsync() => await _web.DisposeAsync();
+}
