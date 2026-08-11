@@ -223,7 +223,11 @@ public static class WidgetShell
           else document.addEventListener('DOMContentLoaded', enforce);
 
           const post = (m) => parent.postMessage(m, '*');
-          const data = [], stale = [], settings = [], theme = [];
+          const data = [], stale = [], settings = [], theme = [], gesture = [];
+
+          // The most recent gesture token the host offered, and the only way an action
+          // can be invoked. It is single-use and short-lived; a widget cannot mint one.
+          let pendingToken = null;
 
           window.cutout = {
             instanceId: {{JsonSerializer.Serialize(instanceId)}},
@@ -233,14 +237,24 @@ public static class WidgetShell
             onSettingsChange: (cb) => settings.push(cb),
             onThemeChange: (cb) => theme.push(cb),
             reportLayout: (rects) => post({ kind: 'reportLayout', rects }),
-            invokeAction: (actionId, token) => post({ kind: 'invokeAction', actionId, token }),
+
+            // Fires when the user actually clicks this widget. Callers get the token
+            // implicitly; passing one explicitly is supported but unnecessary.
+            onGesture: (cb) => gesture.push(cb),
+
+            invokeAction: (actionId, token) =>
+              post({ kind: 'invokeAction', actionId, token: token ?? pendingToken }),
+
             log: (...a) => post({ kind: 'log', text: a.map(String).join(' ') })
           };
 
           window.addEventListener('message', (e) => {
             const p = e.data && e.data.__cutout ? e.data.payload : null;
             if (!p) return;
-            const list = { data, stale, settings, theme }[p.channel];
+
+            if (p.channel === 'gesture') pendingToken = p.value.token;
+
+            const list = { data, stale, settings, theme, gesture }[p.channel];
             if (!list) return;
             for (const cb of list) { try { cb(p.value); } catch (err) { window.cutout.log('handler error: ' + err); } }
           });

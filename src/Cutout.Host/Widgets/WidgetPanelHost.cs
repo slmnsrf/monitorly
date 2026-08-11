@@ -279,6 +279,30 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         finally { _web.WebView.NavigationCompleted -= OnNav; }
     }
 
+    /// <summary>Current cursor the page requests; the host sets it in WM_SETCURSOR.</summary>
+    public nint Cursor => _web.Cursor;
+
+    public void SendMouseLeave() => _web.SendMouseLeave();
+
+    /// <summary>
+    /// Hands a widget a single-use gesture token for a click the host received.
+    ///
+    /// The widget cannot mint one, so this is the only way an action can fire — which is
+    /// what stops a widget invoking a user's bound shell command from a timer.
+    /// </summary>
+    public async Task OfferGestureTokenAsync(string instanceId, string token)
+    {
+        if (!_ready || _web.WebView is null) return;
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            channel = "gesture",
+            value = new { token }
+        });
+
+        await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {payload})");
+    }
+
     public void Resize(int widthPx, int heightPx) => _web.Resize(widthPx, heightPx);
     public void NotifyMoved() => _web.NotifyParentMoved();
     public void SendMouse(int msg, nuint wParam, nint lParam) => _web.SendMouse(msg, wParam, lParam);

@@ -361,7 +361,7 @@ public partial class PanelWindow : Window
             NativeMethods.GetWindowRect(_hwnd, out rect);
         }
 
-        var overlay = new WidgetOverlay(_config, registry, appDataDir);
+        var overlay = new WidgetOverlay(_config, registry, appDataDir, Dispatcher);
         var themeJson = System.Text.Json.JsonSerializer.Serialize(new
         {
             accent = _activeTheme?.Accent.ToString(),

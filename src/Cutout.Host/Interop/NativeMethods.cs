@@ -118,6 +118,17 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool ScreenToClient(nint hWnd, ref POINT lpPoint);
 
+    [LibraryImport("user32.dll", EntryPoint = "GetCursorPos")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetCursorPos(out POINT lpPoint);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetCapture")]
+    internal static partial nint SetCapture(nint hWnd);
+
+    [LibraryImport("user32.dll", EntryPoint = "ReleaseCapture")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ReleaseCapture();
+
     [LibraryImport("user32.dll", EntryPoint = "SetCursor")]
     internal static partial nint SetCursor(nint hCursor);
 
@@ -386,6 +397,7 @@ internal static class Win32
     public const int WM_ACTIVATE = 0x0006;
     public const int WM_NCACTIVATE = 0x0086;
     public const int WM_NCHITTEST = 0x0084;
+    public const int WM_SETCURSOR = 0x0020;
     public const int WM_MOUSEACTIVATE = 0x0021;
     public const int WM_SYSCOMMAND = 0x0112;
     public const int WM_WINDOWPOSCHANGED = 0x0047;
