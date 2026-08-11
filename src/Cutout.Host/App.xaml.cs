@@ -27,6 +27,7 @@ public partial class App : Application
         if (diagnostics || sensorProbe
             || args.Contains("--spike-transparency", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--spike-composition", StringComparer.OrdinalIgnoreCase)
+            || args.Contains("--spike-widgets", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--console", StringComparer.OrdinalIgnoreCase))
         {
             ConsoleHelper.Attach();
@@ -66,6 +67,18 @@ public partial class App : Application
             Dispatcher.BeginInvoke(async () =>
             {
                 try { await CompositionSpike.RunAsync(); }
+                catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
+                Console.Out.Flush();
+                Shutdown(0);
+            });
+            return;
+        }
+
+        if (args.Contains("--spike-widgets", StringComparer.OrdinalIgnoreCase))
+        {
+            Dispatcher.BeginInvoke(async () =>
+            {
+                try { await WidgetSandboxSpike.RunAsync(AppDataDirectory); }
                 catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
                 Console.Out.Flush();
                 Shutdown(0);
