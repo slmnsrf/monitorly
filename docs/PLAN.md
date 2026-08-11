@@ -1,5 +1,22 @@
 # Cutout: Full Build Plan (rev 2)
 
+> **This document is the plan, not the state.** It was written before the build and is kept
+> as the record of what was decided and why. For what actually exists, what is verified and
+> what is still open, read **[HANDOFF.md](HANDOFF.md)** — it is maintained; this is not.
+>
+> Everything in §14's sequence has been built. The parts of this plan that were *not* built
+> as described, and why, are worth knowing:
+>
+> - **§2 shell/script bindings.** Shell bindings shipped with the per-item review UI this
+>   plan required. A separate `script:` execution surface was not built — shell covers the
+>   use case, and a second one would need its own gate.
+> - **§4 action dispatch.** Built as specified, including the gesture token. The token is
+>   bound to `(instanceId, timestamp)`; the `actionSlot` component was dropped as redundant
+>   once the id was checked against the manifest separately.
+> - **Accessibility** was not in this plan at all and should have been. It is now built for
+>   the native renderer; the HTML renderer cannot be made accessible through the managed
+>   WebView2 SDK, so a screen reader keeps the panel on the native one. See HANDOFF.
+
 **Status:** Reviewed. Revised against three independent critiques — architecture/reliability,
 security/sandboxing, product/UX.
 **Baseline:** M1, M2 complete. Native WPF renderer, AppBar, config hot reload, `system`,
