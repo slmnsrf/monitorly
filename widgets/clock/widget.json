@@ -1,0 +1,12 @@
+{
+  "id": "clock",
+  "name": "Clock",
+  "version": "1.0.0",
+  "description": "Time and date.",
+  "author": "Cutout",
+  "entry": "index.html",
+  "permissions": ["interactive"],
+  "variants": ["full", "compact"],
+  "inputs": { "value": { "type": "string", "required": true }, "date": { "type": "string" } },
+  "settings": { "label": { "type": "string" } }
+}

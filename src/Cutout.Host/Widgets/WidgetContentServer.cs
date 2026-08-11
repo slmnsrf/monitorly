@@ -198,15 +198,33 @@ public sealed class WidgetContentServer
 
             var widget = binding.Widget;
 
+            var hostPath = uri.AbsolutePath.TrimStart('/');
+
             // The per-instance runtime, served from the instance's own origin so it can
             // carry that instance's identity and settings.
-            if (uri.AbsolutePath.TrimStart('/')
-                    .Equals(WidgetInstanceBinding.RuntimePath, StringComparison.OrdinalIgnoreCase))
+            if (hostPath.Equals(WidgetInstanceBinding.RuntimePath, StringComparison.OrdinalIgnoreCase))
             {
                 e.Response = ServeText(
                     sender,
                     WidgetShell.BuildWidgetFrameScript(binding.InstanceId, binding.SettingsJson),
                     "text/javascript; charset=utf-8");
+                return;
+            }
+
+            // The shared kit, served from every widget origin rather than a common one.
+            //
+            // A widget cannot reference a sibling folder — path confinement stops it, and
+            // a shared origin would undo the per-widget isolation that confinement exists
+            // to provide. Serving the same bytes under each origin gives every widget,
+            // bundled or third-party, a stable styling and helper contract without any
+            // widget being able to reach another's files.
+            if (hostPath.StartsWith("__cutout/kit.", StringComparison.OrdinalIgnoreCase))
+            {
+                var isCss = hostPath.EndsWith(".css", StringComparison.OrdinalIgnoreCase);
+                e.Response = ServeText(
+                    sender,
+                    ReadKit(isCss ? "kit.css" : "kit.js"),
+                    isCss ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8");
                 return;
             }
 
@@ -285,6 +303,28 @@ public sealed class WidgetContentServer
         {
             Log.Error("Widget resource handling failed", ex);
             e.Response = Deny(sender, "Internal error.");
+        }
+    }
+
+    private static readonly Dictionary<string, string> _kitCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Reads a kit file from beside the executable, cached after first read.</summary>
+    private static string ReadKit(string fileName)
+    {
+        if (_kitCache.TryGetValue(fileName, out var cached)) return cached;
+
+        try
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var path = Path.Combine(baseDir, "kit", fileName);
+            var content = File.Exists(path) ? File.ReadAllText(path) : "";
+            if (content.Length == 0) Log.Warn($"Widget kit file '{fileName}' is missing from {baseDir}kit.");
+            return _kitCache[fileName] = content;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not read widget kit '{fileName}': {ex.Message}");
+            return _kitCache[fileName] = "";
         }
     }
 

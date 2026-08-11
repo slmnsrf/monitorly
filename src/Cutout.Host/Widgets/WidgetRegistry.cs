@@ -72,8 +72,82 @@ public sealed class WidgetRegistry
         Directory.CreateDirectory(_widgetsRoot);
     }
 
+    /// <summary>
+    /// Copies bundled widgets into the user's widgets folder if they are not already
+    /// there.
+    ///
+    /// They live in %AppData% rather than being served from Program Files so a user can
+    /// edit them — which is most of the point of widgets being HTML — and so an update
+    /// cannot silently overwrite changes they made. A widget folder that already exists
+    /// is never touched, for the same reason.
+    /// </summary>
+    private void SeedBundledWidgets()
+    {
+        var bundled = Path.Combine(AppContext.BaseDirectory, "widgets");
+        if (!Directory.Exists(bundled)) return;
+
+        foreach (var source in Directory.EnumerateDirectories(bundled))
+        {
+            var name = Path.GetFileName(source);
+            var destination = Path.Combine(_widgetsRoot, name);
+            if (Directory.Exists(destination)) continue;
+
+            try
+            {
+                Directory.CreateDirectory(destination);
+                foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                {
+                    var relative = Path.GetRelativePath(source, file);
+                    var target = Path.Combine(destination, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(file, target, overwrite: false);
+                }
+
+                Log.Info($"Installed bundled widget '{name}'.");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Could not install bundled widget '{name}': {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Copies the shared kit into every widget folder.
+    ///
+    /// It cannot be served by the host from a virtual path: widget documents are
+    /// delivered by folder mapping, and <b>a mapped host bypasses
+    /// WebResourceRequested entirely</b> — not just for documents but for every
+    /// subresource. A host-served <c>/__cutout/kit.js</c> was therefore never requested
+    /// and every widget failed with "CutoutKit is not defined". Physical files inside
+    /// each widget's own folder are what the mapping can actually serve, and they keep
+    /// path confinement intact because no widget reaches outside itself.
+    ///
+    /// Overwritten every scan so an app update refreshes the kit, unlike widget content
+    /// which is never touched once installed.
+    /// </summary>
+    private void SyncKitInto(string widgetFolder)
+    {
+        var kit = Path.Combine(AppContext.BaseDirectory, "kit");
+        if (!Directory.Exists(kit)) return;
+
+        foreach (var file in Directory.EnumerateFiles(kit))
+        {
+            try
+            {
+                File.Copy(file, Path.Combine(widgetFolder, Path.GetFileName(file)), overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"Could not sync kit file into '{widgetFolder}': {ex.Message}");
+            }
+        }
+    }
+
     public void Scan()
     {
+        SeedBundledWidgets();
+
         _widgets.Clear();
         _rejected.Clear();
 
@@ -82,6 +156,9 @@ public sealed class WidgetRegistry
             var folderName = Path.GetFileName(directory);
             try
             {
+                // Every widget gets the kit, third-party ones included, so they can rely
+                // on the same styling and helper contract as the bundled set.
+                SyncKitInto(directory);
                 if (TryLoad(directory, folderName, out var widget, out var reason))
                 {
                     _widgets[folderName] = widget!;

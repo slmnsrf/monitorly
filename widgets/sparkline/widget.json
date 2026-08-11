@@ -1,0 +1,16 @@
+{
+  "id": "sparkline",
+  "name": "Sparkline",
+  "version": "1.0.0",
+  "description": "Recent history as a filled line. Scales to what it has seen.",
+  "author": "Cutout",
+  "entry": "index.html",
+  "permissions": ["interactive"],
+  "variants": ["full", "compact"],
+  "inputs": { "value": { "type": "number", "required": true } },
+  "settings": {
+    "label":   { "type": "string" },
+    "unit":    { "type": "string" },
+    "samples": { "type": "number", "default": 90 }
+  }
+}

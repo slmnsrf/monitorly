@@ -69,7 +69,17 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="widgets\**\*">
+    <!-- The shared widget kit, served by the host from every widget origin. -->
+    <None Update="kit\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+
+    <!--
+      Bundled widgets ship beside the exe and are copied into %AppData% on first run, so
+      a user can edit them without touching Program Files and an update cannot silently
+      overwrite their changes.
+    -->
+    <None Include="..\..\widgets\**\*" LinkBase="widgets">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

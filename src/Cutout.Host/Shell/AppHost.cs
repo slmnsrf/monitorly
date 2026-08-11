@@ -253,7 +253,17 @@ public sealed class AppHost : IAsyncDisposable
 
             _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
             {
-                try { await panel.TryStartWidgetRendererAsync(_widgetRegistry, _appDataDir); }
+                try
+                {
+                    await panel.TryStartWidgetRendererAsync(_widgetRegistry, _appDataDir);
+
+                    // Seed from the current snapshot. Widgets otherwise receive only
+                    // *changed* values, so anything slow-moving — uptime, drive free
+                    // space, a 10-minute weather poll — stays blank until it happens to
+                    // change, which can be minutes or never.
+                    if (_hub is not null)
+                        await panel.PushToWidgetsAsync(_hub.Snapshot().Values.ToList());
+                }
                 catch (Exception ex) { Log.Error($"[{panelConfig.Id}] widget renderer start failed", ex); }
             });
         }

@@ -1,0 +1,97 @@
+/*
+  Shared styling contract for the bundled widgets.
+
+  Every value here is a CSS custom property the host sets from the active theme, with a
+  fallback that keeps a widget legible if it is ever loaded without one. Widget authors
+  should style against these rather than hard-coded colours, so a template switch restyles
+  third-party widgets too instead of leaving them looking foreign.
+
+  Documented and stable: user CSS and third-party widgets can rely on these names.
+*/
+:root {
+  --cutout-ink:        #E8EDF5;
+  --cutout-ink-dim:    #7C8698;
+  --cutout-surface:    #141924;
+  --cutout-edge:       #2A3242;
+  --cutout-accent:     #4C9AFF;
+  --cutout-ok:         #6CCB5F;
+  --cutout-warn:       #FFB900;
+  --cutout-critical:   #E81123;
+  --cutout-radius:     10px;
+  --cutout-pad:        12px;
+  --cutout-font:       "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --cutout-font-num:   "Segoe UI Variable Display", "Segoe UI", sans-serif;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--cutout-font);
+  color: var(--cutout-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+.card {
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--cutout-pad);
+  background: var(--cutout-surface);
+  border: 1px solid var(--cutout-edge);
+  border-radius: var(--cutout-radius);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  transition: border-color .12s ease, background .12s ease;
+}
+
+/* Hover and press come from real pointer events the host routes in. They are only
+   delivered while the cursor is over a rect this widget reported, so a widget that
+   forgets to call reportLayout is correctly inert rather than mysteriously dead. */
+.card.hot   { border-color: var(--cutout-accent); }
+.card.press { transform: scale(.985); }
+
+.label {
+  font-size: 10px;
+  color: var(--cutout-ink-dim);
+  letter-spacing: .4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.value {
+  font-family: var(--cutout-font-num);
+  font-size: 28px;
+  font-weight: 200;
+  line-height: 1.1;
+  margin-top: 2px;
+  /* Tabular figures: without them every changing digit reflows the number and an
+     always-visible panel visibly jitters. */
+  font-variant-numeric: tabular-nums;
+}
+
+.unit { font-size: 11px; color: var(--cutout-ink-dim); margin-left: 3px; }
+
+.value.warn     { color: var(--cutout-warn); }
+.value.critical { color: var(--cutout-critical); }
+
+.meter {
+  height: 3px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, .1);
+  overflow: hidden;
+}
+.meter > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--cutout-accent);
+  transition: width .22s ease, background .22s ease;
+}
+.meter > i.warn     { background: var(--cutout-warn); }
+.meter > i.critical { background: var(--cutout-critical); }
+
+.stale { opacity: .45; }

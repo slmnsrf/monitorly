@@ -1,0 +1,12 @@
+{
+  "id": "readout",
+  "name": "Readout",
+  "version": "1.0.0",
+  "description": "A plain value with no bar. Good for text and rates.",
+  "author": "Cutout",
+  "entry": "index.html",
+  "permissions": ["interactive"],
+  "variants": ["full", "compact"],
+  "inputs": { "value": { "type": "number", "required": true } },
+  "settings": { "label": { "type": "string" }, "unit": { "type": "string" } }
+}

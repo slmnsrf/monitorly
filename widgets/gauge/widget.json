@@ -1,0 +1,16 @@
+{
+  "id": "gauge",
+  "name": "Radial Gauge",
+  "version": "1.0.0",
+  "description": "A value as a radial arc.",
+  "author": "Cutout",
+  "entry": "index.html",
+  "permissions": ["interactive"],
+  "variants": ["full", "compact"],
+  "inputs": { "value": { "type": "number", "required": true } },
+  "settings": {
+    "label": { "type": "string" }, "unit": { "type": "string" },
+    "min": { "type": "number", "default": 0 }, "max": { "type": "number", "default": 100 },
+    "warnAbove": { "type": "number" }, "criticalAbove": { "type": "number" }
+  }
+}
