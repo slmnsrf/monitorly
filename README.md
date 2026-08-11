@@ -5,9 +5,16 @@ with monitoring widgets. The reserved region behaves as if that part of the scre
 not exist to other applications: maximized windows size around it, it cannot be focused,
 moved or resized, and it does not appear in Alt+Tab or the taskbar.
 
-Status: **Working end to end.** AppBar reservation, three sensor tiers, native and HTML
-widget renderers, settings, first run, installer, MSI, and a test suite. See
-[Milestones](#milestones), [docs/PLAN.md](docs/PLAN.md) and [docs/HANDOFF.md](docs/HANDOFF.md).
+Status: **Working end to end.** AppBar reservation, four data tiers, native and HTML widget
+renderers, clickable widgets with gesture-bound actions, approved shell commands, settings,
+first run, accessibility, installer, MSI, and 154 tests. See [Milestones](#milestones),
+[docs/WIDGETS.md](docs/WIDGETS.md), [docs/PLAN.md](docs/PLAN.md) and
+[docs/HANDOFF.md](docs/HANDOFF.md).
+
+Known limits, stated up front rather than buried: the AIDA64 reader has never been run
+against a live AIDA64 (not installed here), HWiNFO is deliberately unimplemented, the HTML
+renderer is not accessible and falls back to the native one when a screen reader is running,
+and the binaries ship unsigned unless you sign them.
 
 
 ## What works today
@@ -309,7 +316,8 @@ registration and none afterwards.
 | **M4** | Provider pipeline + first widget | Done for the native renderer — pipeline, per-source backoff, staleness, address metadata, and the `system`, `http` and driverless `sensor` providers |
 | **M5** | Elevation and driver install | Done — LocalSystem sensor service, demand-start, started unelevated with no UAC prompt after a one-time install |
 | **M6** | HTTP provider, hot reload, settings UI | Done — plus first run and startup registration |
-| **M7** | Widget packaging and layout | Partial — manifest, registry, sandbox and track layout done; no in-app widget install/browse yet |
+| **M7** | Widget packaging and layout | Done — manifest, registry, sandbox, track layout, and browse/install/rescan with rejection reasons in Settings |
+| **M8** | Accessibility | Done for the native renderer — tiles read as sentences, verified against the live UI Automation tree. The HTML renderer cannot be made accessible through the managed WebView2 SDK, so a running screen reader keeps the panel on the native one |
 
 ## Tests
 
@@ -317,12 +325,39 @@ registration and none afterwards.
 dotnet test tests\Cutout.Tests\Cutout.Tests.csproj
 ```
 
-149 tests over the logic that fails silently: secret resolution and redaction, gesture
-tokens and rect clamping, action-binding schemes, address availability, AIDA64 shared-memory parsing and reading, command-approval gating, spoken tile readings, config validation, layout variants, monitor resolution, unit formatting,
-JSONPath and widget path confinement.
+154 tests over the logic that fails silently: secret resolution and redaction, gesture
+tokens and rect clamping, action-binding schemes, the command-approval gate, address
+availability and staleness, AIDA64 shared-memory parsing and reading, spoken tile readings,
+config validation, layout variants, monitor resolution, unit formatting, JSONPath and widget
+path confinement.
+
 They are chosen for consequence rather than coverage — each asserts a property that was
 actually got wrong during development, or a boundary whose failure produces no error. The
 suite found a real config-loss bug on its first run.
+
+Three of them have been **mutation-checked**: the code was broken on purpose to confirm the
+test notices. The AIDA64 null-terminator handling fails 3 tests when removed, the hub's
+staleness path fails 4, and the command-approval gate fails 4 when replaced with `if (false)`.
+That habit exists because this codebase has repeatedly produced instruments that could not
+detect the bug they were written for — including, twice, a test asserting a property that
+nothing else in the app actually consulted.
+
+### Spikes
+
+Some questions cannot be answered by a unit test, and several here were answered wrongly at
+first by reasoning about them. Each spike carries a control case that is expected to fail,
+and refuses to report a result it cannot have earned.
+
+```powershell
+Cutout.exe --spike-visibility 0   # hide/show, geometry, click-through, popover anchoring
+Cutout.exe --spike-visibility 1   # the same on a scaled display, where DPI bugs show
+Cutout.exe --spike-pointer 1      # which coordinate space SendMouseInput wants
+Cutout.exe --spike-widgets        # the sandbox, attacked rather than asserted
+```
+
+`--spike-visibility` takes an index over the **non-primary** displays only, so it can never
+target the primary. `--spike-pointer` refuses to answer at 100%, where the two coordinate
+spaces are the same number and nothing can be distinguished.
 
 ### Verified on real hardware
 
