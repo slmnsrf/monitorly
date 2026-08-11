@@ -143,6 +143,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
                     <DockPanel Grid.Column="0">
@@ -156,12 +157,39 @@
                                  Foreground="{StaticResource Ink}"/>
                     </DockPanel>
 
-                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Bottom" Width="140">
+                    <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Bottom" Width="140">
+                        <Button Content="Add to panel →" Click="OnAddInstalledWidget" Margin="0,0,0,14"/>
                         <Button Content="Move up" Click="OnWidgetUp" Margin="0,0,0,6"/>
                         <Button Content="Move down" Click="OnWidgetDown" Margin="0,0,0,6"/>
                         <Button Content="Toggle meter/text" Click="OnWidgetToggleKind" Margin="0,0,0,6"/>
                         <Button Content="Remove" Click="OnWidgetRemove"/>
                     </StackPanel>
+
+                    <!--
+                        Installed widgets, including the ones that failed to load. A widget
+                        rejected silently is indistinguishable from one that was never
+                        copied in, and the folder is the install mechanism, so it needs to
+                        be one click away.
+                    -->
+                    <DockPanel Grid.Column="2">
+                        <TextBlock DockPanel.Dock="Top" Text="Installed widgets"
+                                   Style="{StaticResource SectionHeader}"/>
+                        <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}"
+                                   Margin="0,0,0,10" TextWrapping="Wrap"
+                                   Text="Everything in your widgets folder. Install one by copying its folder there, then rescan. Rejected widgets are listed with the reason."/>
+
+                        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
+                            <Button DockPanel.Dock="Left" Content="Open folder"
+                                    Click="OnOpenWidgetsFolder" Width="110"/>
+                            <Button DockPanel.Dock="Left" Content="Rescan" Margin="8,0,0,0"
+                                    Click="OnRescanWidgets" Width="90"/>
+                        </DockPanel>
+
+                        <ListBox x:Name="InstalledWidgetList" Background="{StaticResource Card}"
+                                 BorderBrush="{StaticResource Edge}" BorderThickness="1"
+                                 MouseDoubleClick="OnAddInstalledWidget"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                    </DockPanel>
                 </Grid>
             </TabItem>
 

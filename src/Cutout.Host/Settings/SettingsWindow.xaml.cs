@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Cutout.Config;
@@ -6,6 +7,7 @@ using Cutout.Diagnostics;
 using Cutout.Providers;
 using Cutout.Shell;
 using Cutout.Theming;
+using Cutout.Widgets;
 
 namespace Cutout.Settings;
 
@@ -38,6 +40,7 @@ public partial class SettingsWindow : Window
         BuildAddressListAsync();
         RefreshWidgetList();
         RefreshCommandList();
+        RefreshInstalledWidgets();
         BuildSystemTab();
 
         Status($"Config: {_host.Config.Path}");
@@ -198,12 +201,107 @@ public partial class SettingsWindow : Window
                 ? $"{address}  =  {live.AsText} {info?.Unit}".TrimEnd()
                 : address ?? "unbound";
 
-            WidgetList.Items.Add(new ListBoxItem
+            WidgetList.Items.Add(NewRow(text, detail, info is { Available: false }, widget));
+        }
+    }
+
+    /// <summary>
+    /// Lists what is installed, including what failed to load and why.
+    ///
+    /// A rejected widget was previously visible only in the log. From the user's side that
+    /// is indistinguishable from having copied the folder to the wrong place, and the
+    /// rejection reasons are specific and actionable — a manifest id that disagrees with
+    /// the folder, an entry file that resolves outside it, an unknown capability.
+    /// </summary>
+    private void RefreshInstalledWidgets()
+    {
+        InstalledWidgetList.Items.Clear();
+        var registry = _host.WidgetRegistry;
+
+        foreach (var widget in registry.Widgets.Values.OrderBy(w => w.Manifest.Id, StringComparer.OrdinalIgnoreCase))
+        {
+            var caps = widget.GrantedCapabilities.Count == 0
+                ? "no capabilities"
+                : string.Join(", ", widget.GrantedCapabilities.Select(WidgetCapabilities.Describe));
+
+            var detail = $"{widget.Manifest.Version}  ·  {caps}";
+            if (widget.Manifest.Actions.Count > 0)
+                detail += $"  ·  offers {widget.Manifest.Actions.Count} action(s)";
+
+            InstalledWidgetList.Items.Add(NewRow(
+                $"{widget.Manifest.Name}    ·    {widget.Manifest.Id}", detail, dimmed: false, widget));
+        }
+
+        foreach (var (folder, reason) in registry.Rejected)
+        {
+            var row = NewRow($"{folder}  —  not loaded", reason, dimmed: true);
+            row.IsEnabled = false;
+            InstalledWidgetList.Items.Add(row);
+        }
+
+        if (InstalledWidgetList.Items.Count == 0)
+        {
+            InstalledWidgetList.Items.Add(new ListBoxItem
             {
-                Content = BuildTwoLine(text, detail, info is { Available: false }),
-                Tag = widget
+                Content = new TextBlock
+                {
+                    Text = "No widgets installed. Use \"Open folder\" and copy one in.",
+                    Foreground = (Brush)FindResource("InkDim"),
+                    Margin = new Thickness(2, 6, 2, 6)
+                },
+                IsEnabled = false
             });
         }
+    }
+
+    private void OnRescanWidgets(object sender, RoutedEventArgs e)
+    {
+        _host.RescanWidgets();
+        RefreshInstalledWidgets();
+
+        var registry = _host.WidgetRegistry;
+        Status($"{registry.Widgets.Count} widget(s) installed" +
+               (registry.Rejected.Count > 0 ? $", {registry.Rejected.Count} rejected" : "") + ".");
+    }
+
+    private void OnOpenWidgetsFolder(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                _host.WidgetRegistry.WidgetsRoot) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not open the widgets folder.", ex);
+            Status("Could not open the widgets folder; see the log.");
+        }
+    }
+
+    private void OnAddInstalledWidget(object sender, RoutedEventArgs e)
+    {
+        if (InstalledWidgetList.SelectedItem is not ListBoxItem { Tag: InstalledWidget widget })
+        {
+            Status("Select an installed widget first.");
+            return;
+        }
+
+        var panel = ActivePanel;
+        if (panel is null) { Status("No panel selected."); return; }
+
+        // Carries the address selected on the Data tab if there is one, so the common flow
+        // — find a value, pick a widget, add it — lands bound rather than blank.
+        var address = (AddressList.SelectedItem as ListBoxItem)?.Tag is AddressInfo info
+            ? info.Address
+            : null;
+
+        var instanceId = _host.AddWidget(panel.Id, widget.Manifest.Id, address);
+        if (string.IsNullOrEmpty(instanceId)) { Status("Could not add the widget."); return; }
+
+        RefreshWidgetList();
+        Status(address is null
+            ? $"Added {instanceId}. Bind it to a value on the Data tab."
+            : $"Added {instanceId} bound to {address}.");
     }
 
     private void OnWidgetUp(object sender, RoutedEventArgs e) => MoveWidget(-1);
@@ -223,6 +321,7 @@ public partial class SettingsWindow : Window
         SaveAndApply($"Moved {widget.InstanceId}");
         RefreshWidgetList();
         RefreshCommandList();
+        RefreshInstalledWidgets();
         WidgetList.SelectedIndex = target;
     }
 
@@ -235,6 +334,7 @@ public partial class SettingsWindow : Window
         SaveAndApply($"{widget.InstanceId} → {widget.WidgetId}");
         RefreshWidgetList();
         RefreshCommandList();
+        RefreshInstalledWidgets();
     }
 
     private void OnWidgetRemove(object sender, RoutedEventArgs e)
@@ -246,6 +346,7 @@ public partial class SettingsWindow : Window
         SaveAndApply($"Removed {widget.InstanceId}");
         RefreshWidgetList();
         RefreshCommandList();
+        RefreshInstalledWidgets();
     }
 
     // ============================================================== Data tab
@@ -291,6 +392,7 @@ public partial class SettingsWindow : Window
             // entries showed instance ids instead of display names. Redraw it now.
             RefreshWidgetList();
             RefreshCommandList();
+            RefreshInstalledWidgets();
         }
 
         Populate(catalog);
@@ -334,13 +436,9 @@ public partial class SettingsWindow : Window
                 ? $"{row.Info.Address}   =   {value}"
                 : $"{row.Info.Address}   —   {row.Info.UnavailableReason}";
 
-            AddressList.Items.Add(new ListBoxItem
-            {
-                Content = BuildTwoLine($"{row.Info.DisplayName}    ·    {row.Info.Category}",
-                                       detail, !row.Info.Available),
-                Tag = row.Info,
-                IsEnabled = true
-            });
+            AddressList.Items.Add(NewRow(
+                $"{row.Info.DisplayName}    ·    {row.Info.Category}",
+                detail, !row.Info.Available, row.Info));
         }
 
         var total = _allRows.Count;
@@ -374,6 +472,7 @@ public partial class SettingsWindow : Window
         SaveAndApply($"Added {info.DisplayName}");
         RefreshWidgetList();
         RefreshCommandList();
+        RefreshInstalledWidgets();
     }
 
     private static string MakeInstanceId(PanelConfig panel, AddressInfo info)
@@ -526,7 +625,29 @@ public partial class SettingsWindow : Window
             Foreground = (Brush)FindResource("InkDim"),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
+
         return stack;
+    }
+
+    /// <summary>
+    /// A two-line list row that announces itself properly.
+    ///
+    /// A ListBoxItem whose Content is a panel rather than a string reports its own type
+    /// name — every row in this window read as "System.Windows.Controls.ListBoxItem".
+    /// Found by reading the window's own automation tree rather than by inspection, and
+    /// not fixed by naming the content: the item's peer takes its name from the item.
+    /// Both lines are included, because the detail carries the address and the live value.
+    /// </summary>
+    private ListBoxItem NewRow(string title, string detail, bool dimmed, object? tag = null)
+    {
+        var item = new ListBoxItem
+        {
+            Content = BuildTwoLine(title, detail, dimmed),
+            Tag = tag,
+        };
+
+        AutomationProperties.SetName(item, $"{title}. {detail}");
+        return item;
     }
 
     // ========================================================== Commands tab
@@ -616,6 +737,7 @@ public partial class SettingsWindow : Window
 
         _host.ApproveCommand(command);
         RefreshCommandList();
+        RefreshInstalledWidgets();
         Status($"Allowed: {command.ActionId}");
     }
 
@@ -625,12 +747,14 @@ public partial class SettingsWindow : Window
 
         _host.RevokeCommand(command);
         RefreshCommandList();
+        RefreshInstalledWidgets();
         Status($"Withdrawn: {command.ActionId}");
     }
 
     private void OnRefreshCommands(object sender, RoutedEventArgs e)
     {
         RefreshCommandList();
+        RefreshInstalledWidgets();
         Status("Command list refreshed.");
     }
 
@@ -642,6 +766,7 @@ public partial class SettingsWindow : Window
         BuildAddressListAsync();
         RefreshWidgetList();
         RefreshCommandList();
+        RefreshInstalledWidgets();
         Status("Reloaded from disk.");
     }
 

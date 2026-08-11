@@ -131,6 +131,78 @@ public sealed class AppHost : IAsyncDisposable
 
     // ---------------------------------------------------------------- providers
 
+    /// <summary>
+    /// The installed-widget registry, created on demand so the settings window can browse
+    /// widgets even on a panel that is running the native renderer and never needed one.
+    /// </summary>
+    public Widgets.WidgetRegistry WidgetRegistry
+    {
+        get
+        {
+            if (_widgetRegistry is not null) return _widgetRegistry;
+
+            _widgetRegistry = new Widgets.WidgetRegistry(_appDataDir);
+            _widgetRegistry.InstallBundledWidgets();
+            _widgetRegistry.Scan();
+            return _widgetRegistry;
+        }
+    }
+
+    /// <summary>Re-reads the widgets folder, so a widget copied in appears without a restart.</summary>
+    public void RescanWidgets()
+    {
+        WidgetRegistry.InstallBundledWidgets();
+        WidgetRegistry.Scan();
+    }
+
+    /// <summary>
+    /// Adds a widget to a panel and applies it live.
+    ///
+    /// Instance ids must be unique within a panel — they key the per-instance origin the
+    /// sandbox depends on, so a collision would put two widgets in one security context.
+    /// </summary>
+    public string AddWidget(string panelId, string widgetId, string? address)
+    {
+        var config = _configStore.Current;
+        var panelConfig = config.Panels.FirstOrDefault(p =>
+            string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+        if (panelConfig is null) return "";
+
+        var taken = panelConfig.Widgets.Select(w => w.InstanceId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var instanceId = widgetId;
+        for (var n = 2; taken.Contains(instanceId); n++) instanceId = $"{widgetId}{n}";
+
+        var instance = new WidgetInstance { WidgetId = widgetId, InstanceId = instanceId };
+        if (!string.IsNullOrWhiteSpace(address)) instance.Inputs["value"] = address;
+
+        panelConfig.Widgets.Add(instance);
+        _configStore.Save(config);
+
+        if (_panels.TryGetValue(panelId, out var panel))
+        {
+            panel.ViewModel.LoadWidgets(panelConfig.Widgets, _hub?.CatalogIfBuilt);
+            if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
+            SeedFromSnapshot(panel.ViewModel);
+            _panelFingerprints[panelId] = Fingerprint(panelConfig);
+
+            // The HTML shell lays every cell out when its document is built, so a new
+            // widget needs the renderer rebuilt, exactly as removing one does.
+            if (panel.UsesWidgetRenderer)
+            {
+                _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+                {
+                    try { await panel.RestartWidgetRendererAsync(WidgetRegistry, _appDataDir); }
+                    catch (Exception ex) { Log.Error($"[{panelId}] renderer rebuild failed.", ex); }
+                });
+            }
+        }
+
+        Log.Info($"[{panelId}] widget '{instanceId}' ({widgetId}) added.");
+        return instanceId;
+    }
+
     /// <summary>A shell binding found in config, and whether the user has allowed it.</summary>
     public sealed record PendingCommand(
         string Id, string PanelId, string InstanceId, string ActionId,

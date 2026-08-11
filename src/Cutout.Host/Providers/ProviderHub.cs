@@ -89,6 +89,25 @@ public sealed class ProviderHub : IAsyncDisposable
         {
             if (_catalog is not null) return _catalog;
 
+            // Serialised, and re-checked inside. Two callers arrive at startup — the host
+            // seeding panel metadata and the settings window filling its Data tab — and
+            // without this both saw a null catalog and both walked the hardware tree. The
+            // sensor provider's own gate kept that safe, but it meant a second caller sat
+            // blocked through a full enumeration only to compute an identical answer.
+            lock (_catalogGate)
+            {
+                if (_catalog is not null) return _catalog;
+                return BuildCatalogLocked();
+            }
+        }
+    }
+
+    private readonly object _catalogGate = new();
+    private Task<IReadOnlyDictionary<string, AddressInfo>>? _catalogBuild;
+
+    private IReadOnlyDictionary<string, AddressInfo> BuildCatalogLocked()
+    {
+        {
             var map = new Dictionary<string, AddressInfo>(StringComparer.OrdinalIgnoreCase);
             foreach (var provider in _providers)
             {
@@ -122,12 +141,38 @@ public sealed class ProviderHub : IAsyncDisposable
     /// </summary>
     public IReadOnlyDictionary<string, AddressInfo>? CatalogIfBuilt => _catalog;
 
-    /// <summary>Builds the catalog off the caller's thread.</summary>
-    public Task<IReadOnlyDictionary<string, AddressInfo>> BuildCatalogAsync() =>
-        Task.Run(() => Catalog);
+    /// <summary>
+    /// Builds the catalog off the caller's thread, once.
+    ///
+    /// Single-flight: concurrent callers share one build rather than queueing behind each
+    /// other for the same answer.
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, AddressInfo>> BuildCatalogAsync()
+    {
+        lock (_catalogGate)
+        {
+            if (_catalog is { } built) return Task.FromResult(built);
+
+            return _catalogBuild ??= Task.Run<IReadOnlyDictionary<string, AddressInfo>>(() =>
+            {
+                try { return Catalog; }
+                finally { lock (_catalogGate) _catalogBuild = null; }
+            });
+        }
+    }
 
     /// <summary>Discards the cached catalog, e.g. after hardware topology changes.</summary>
-    public void InvalidateCatalog() => _catalog = null;
+    public void InvalidateCatalog()
+    {
+        lock (_catalogGate)
+        {
+            _catalog = null;
+
+            // Also drop any in-flight build: it was started against the state being
+            // invalidated, so its result is exactly what the caller must not receive.
+            _catalogBuild = null;
+        }
+    }
 
     public AddressInfo? Describe(string address) =>
         Catalog.TryGetValue(address, out var info) ? info : null;
