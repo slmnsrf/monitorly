@@ -541,27 +541,56 @@ public sealed class AppHost : IAsyncDisposable
     ///
     /// Runs at startup after the panels are already on screen — hardware enumeration must
     /// never delay the band appearing — and again whenever a provider's address set
-    /// changes. Coalesced: a provider that flaps would otherwise queue a hardware walk per
-    /// poll, and the catalog build takes the sensor provider's lock.
+    /// changes. Coalesced, because a provider that flaps would otherwise queue a hardware
+    /// walk per poll and the build takes the sensor provider's lock.
+    ///
+    /// Coalescing is a <b>dirty flag re-checked on completion</b>, not a "build already in
+    /// flight, ignore this" guard. The hub drops the cached catalog and <i>then</i> raises
+    /// the event, so a request arriving mid-build refers to data the running build has
+    /// already passed: swallowing it would let that build write its pre-change snapshot
+    /// back into the cache with the drop signal consumed, and nothing would rebuild until
+    /// an unrelated topology change.
     /// </summary>
     private void RebuildCatalogAndReseed()
     {
         if (_hub is not { } hub || _disposed) return;
-        if (Interlocked.Exchange(ref _catalogBuildPending, 1) == 1) return;
+
+        Interlocked.Exchange(ref _catalogDirty, 1);
+        if (Interlocked.Exchange(ref _catalogBuilding, 1) == 1) return;
+
+        BuildOnce(hub);
+    }
+
+    private void BuildOnce(ProviderHub hub)
+    {
+        Interlocked.Exchange(ref _catalogDirty, 0);
 
         _ = hub.BuildCatalogAsync().ContinueWith(t =>
         {
-            Interlocked.Exchange(ref _catalogBuildPending, 0);
+            if (t.IsFaulted) Log.Error("Catalog build failed", t.Exception);
+            else _dispatcher.BeginInvoke(() => { if (!_disposed) ReseedPanelMetadata(t.Result); });
 
-            if (t.IsFaulted) { Log.Error("Catalog build failed", t.Exception); return; }
-            _dispatcher.BeginInvoke(() =>
+            // Anything that came in while this build was running referred to state it never
+            // saw, so run one more pass rather than dropping the edge.
+            //
+            // Release first, then re-check, then re-acquire. Checking before releasing
+            // leaves a window where a request sets the dirty flag, sees a build in flight,
+            // returns -- and then this clears `building`, stranding the flag with nobody to
+            // act on it. Losing a rebuild is the bug; an occasional redundant one is not.
+            Interlocked.Exchange(ref _catalogBuilding, 0);
+
+            if (_disposed) return;
+
+            if (Interlocked.Exchange(ref _catalogDirty, 0) == 1
+                && Interlocked.Exchange(ref _catalogBuilding, 1) == 0)
             {
-                if (!_disposed) ReseedPanelMetadata(t.Result);
-            });
+                BuildOnce(hub);
+            }
         }, TaskScheduler.Default);
     }
 
-    private int _catalogBuildPending;
+    private int _catalogBuilding;
+    private int _catalogDirty;
 
     private void SeedFromSnapshot(PanelViewModel vm)
     {

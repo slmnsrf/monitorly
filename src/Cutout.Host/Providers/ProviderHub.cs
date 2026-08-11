@@ -237,6 +237,29 @@ public sealed class ProviderHub : IAsyncDisposable
             changed.Add(next);
         }
 
+        // Stale paths the provider did NOT return a value for.
+        //
+        // The loop above only visits addresses present in this poll's results, so a
+        // provider that reports absence by returning an empty dictionary rather than
+        // throwing -- which the aida64 provider does deliberately, so a missing AIDA64
+        // raises no fault -- had its staleness ignored entirely. Its last readings stayed
+        // on screen indefinitely, presented as live.
+        //
+        // These addresses stay in `owned` as well: dropping them would empty this
+        // provider's published set, and MarkStale (the throw path) early-returns on an
+        // empty set, so a later hard failure could never mark anything either.
+        foreach (var path in stalePaths)
+        {
+            var address = $"{provider.Scheme}:{path}";
+            if (!owned.Add(address)) continue;   // already handled above
+
+            if (!_values.TryGetValue(address, out var prev) || prev.Stale) continue;
+
+            var staleValue = prev with { Stale = true };
+            _values[address] = staleValue;
+            changed.Add(staleValue);
+        }
+
         _publishedByProvider[provider] = owned;
 
         if (changed.Count > 0)
