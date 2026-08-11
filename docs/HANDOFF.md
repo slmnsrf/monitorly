@@ -139,9 +139,11 @@ sign, and every settings row announcing its own type name.
 
 ## MSI — verified at the table level, never installed
 
-`wix build installer\Cutout.wxs -arch x64 -o dist\Cutout-1.0.0-x64.msi` after publishing to
-`dist\Cutout`. Compiling is not the check that matters; the fix was about what lands in the
-tables, so the built package was opened with `WindowsInstaller.Installer` and queried:
+`wix build installer\Cutout.wxs -arch x64 -o dist\Cutout-1.0.0-x64.msi`, against an existing
+`dist\Cutout` from an earlier publish rather than a fresh one — that affects which binaries
+are harvested, not the authoring, which is what had changed and what was being checked.
+Compiling is not the check that matters either; the fix was about what lands in the tables,
+so the built package was opened with `WindowsInstaller.Installer` and queried:
 
 | | |
 |---|---|
