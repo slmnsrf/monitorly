@@ -85,6 +85,16 @@ public static class OverlayVisibilitySpike
         registry.Scan();
         if (registry.Widgets.Count == 0) { Say("No widgets installed."); return; }
 
+        // A private WebView2 user-data folder, so this can run while Cutout is running.
+        //
+        // Sharing one is unsupported, and it does not fail loudly: the second browser comes
+        // up, loads the shell, and then reports no layout at all. Six of the checks below
+        // failed that way once and the cause was the harness, not the code — an instrument
+        // that reports failures it invented is as bad as one that misses real ones.
+        var hostData = Path.Combine(Path.GetTempPath(), "cutout-visibility-spike",
+                                    Guid.NewGuid().ToString("n"));
+        Directory.CreateDirectory(hostData);
+
         // Never the primary: the primary is the user's main display and this spike shows
         // and hides a band on whatever it picks.
         var monitors = MonitorResolver.Enumerate();
@@ -132,7 +142,7 @@ public static class OverlayVisibilitySpike
             (uint)Win32.WS_POPUP,
             rect.Left, rect.Top, rect.Width, rect.Height, 0, 0, 0, 0);
 
-        var overlay = new WidgetOverlay(config, registry, appDataDir, dispatcher);
+        var overlay = new WidgetOverlay(config, registry, hostData, dispatcher);
 
         try
         {
@@ -365,6 +375,7 @@ public static class OverlayVisibilitySpike
         {
             await overlay.DisposeAsync();
             NativeMethods.DestroyWindow(owner);
+            try { Directory.Delete(hostData, recursive: true); } catch { /* temp */ }
         }
     }
 }

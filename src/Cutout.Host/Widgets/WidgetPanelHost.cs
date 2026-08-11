@@ -398,6 +398,9 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {payload})");
     }
 
+    /// <summary>False once the GPU has reset under us and nothing can reach the screen.</summary>
+    public bool IsDeviceValid() => _web.IsDeviceValid();
+
     public void Resize(int widthPx, int heightPx) => _web.Resize(widthPx, heightPx);
     public void NotifyMoved() => _web.NotifyParentMoved();
     public void SendMouse(int msg, nuint wParam, nint lParam) => _web.SendMouse(msg, wParam, lParam);

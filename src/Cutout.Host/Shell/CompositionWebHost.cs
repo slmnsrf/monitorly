@@ -165,6 +165,39 @@ public sealed class CompositionWebHost : IAsyncDisposable
     /// </summary>
     public double RasterizationScale => _controller?.RasterizationScale ?? 1.0;
 
+    /// <summary>
+    /// Whether the composition device is still usable.
+    ///
+    /// A DirectComposition device is lost when the GPU resets — a driver update, a TDR, a
+    /// mode change, some full-screen transitions. Nothing about that is loud: the visual
+    /// tree still exists, <c>Commit()</c> still returns S_OK, the WebView2 keeps running
+    /// and laying out, and not one pixel reaches the screen again. A panel in that state is
+    /// indistinguishable from an empty band, which is exactly how it was reported.
+    ///
+    /// <c>CheckDeviceState</c> is the only way to find out, and asking is cheap.
+    /// </summary>
+    public bool IsDeviceValid()
+    {
+        if (_device is null) return false;
+
+        try
+        {
+            var hr = _device.CheckDeviceState(out var valid);
+            if (hr != 0)
+            {
+                Log.Warn($"CheckDeviceState failed, hr=0x{hr:X8}; treating the device as lost.");
+                return false;
+            }
+
+            return valid != 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"CheckDeviceState threw; treating the device as lost: {ex.Message}");
+            return false;
+        }
+    }
+
     // ---------------------------------------------------------------- accessibility
     //
     // The widget renderer cannot be made accessible, and this is where that is decided.

@@ -62,6 +62,9 @@ public sealed class WidgetOverlay : IAsyncDisposable
     private bool _disposed;
     private int _tickCount;
 
+    /// <summary>Latched, so a lost device is reported once rather than every poll.</summary>
+    private bool _deviceLost;
+
     public bool IsReady => _host?.IsReady == true;
 
     /// <summary>The overlay's own window. Exposed so diagnostics can inspect its real state
@@ -248,6 +251,24 @@ public sealed class WidgetOverlay : IAsyncDisposable
         if (++_tickCount % 50 == 0)
             Log.Trace($"[{_config.Id}] tracker: cursor ({client.X},{client.Y}) " +
                       $"rects={_host.InteractiveRects.Count} geom={_geometryVersion}/{_rectsVersion}");
+
+        // Roughly every five seconds, ask whether the composition device is still alive.
+        //
+        // A GPU reset loses it silently: the widgets keep running and laying out, Commit()
+        // keeps succeeding, and nothing reaches the screen ever again. There is no event
+        // for it and no error to catch — the only symptom is a band that has gone empty,
+        // which is precisely how this surfaced. Reported as a lost renderer so the panel
+        // falls back to the native tiles, which do not depend on the GPU device and will
+        // show the same data.
+        if (_tickCount % 80 == 0 && !_deviceLost && !_host.IsDeviceValid())
+        {
+            _deviceLost = true;
+            Log.Error($"[{_config.Id}] the composition device was lost (GPU reset or driver " +
+                      "change). The widget renderer cannot present any more; falling back " +
+                      "to the native renderer.");
+            RendererLost?.Invoke(this, EventArgs.Empty);
+            return;
+        }
 
         var over = HitTest(_host.InteractiveRects, client.X, client.Y);
         SetClickThrough(over is null);
