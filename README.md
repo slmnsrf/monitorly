@@ -23,7 +23,7 @@ widget renderers, settings, first run, installer, MSI, and a test suite. See
   focus — the popover is a separate activatable window, which is also how keyboard input
   will work later without the panel ever activating.
 - **Settings window** (tray → Settings, or double-click the tray icon, or `--settings`).
-  Four tabs organised around tasks rather than around the implementation:
+  Five tabs organised around tasks rather than around the implementation:
   - **Panels** — display picker showing real topology and scale, edge, thickness slider
     (applied on release, because every change re-registers the AppBar and resizes every
     window on the desktop), template, reserve/click-through
@@ -31,7 +31,7 @@ widget renderers, settings, first run, installer, MSI, and a test suite. See
   - **Data** — every address this machine can produce with its **live value**, searchable,
     add-to-panel in one click. Unavailable addresses are listed greyed with the reason
     rather than hidden, so a missing sensor is never indistinguishable from a bug
-  - **System** — AppBar counters, log folder, and an honest explanation of what sensor
+  - **Commands** — every shell command a widget is bound to, shown in full, each allowed\r\n    or withdrawn individually. Nothing here runs until you allow it\r\n  - **System** — AppBar counters, log folder, and an honest explanation of what sensor
     access you have and why
 - **Adaptive track layout.** Widgets flow along the band's long axis and fill the short
   one. As the band gets thinner they step down through presentation variants — full
@@ -61,10 +61,18 @@ widget renderers, settings, first run, installer, MSI, and a test suite. See
   next template, hide this widget, edit config. Widgets can also offer their own actions,
   and **cannot decide what they do**: the manifest declares ids and labels only, and the
   binding lives in the user's config (`"actions": { "open-dashboard": "https://…" }`).
-  Bindings are http/https URLs or one of five built-in verbs, validated when the config
-  loads rather than when the click happens. Shell and script bindings are designed but
-  deliberately not shipped — they need the per-item review UI first, and a test asserts no
-  spelling of one starts parsing before then. See **[docs/WIDGETS.md](docs/WIDGETS.md)**.
+  Bindings are http/https URLs, one of five built-in verbs, or a shell command — validated
+  when the config loads rather than when the click happens. **Shell commands start switched
+  off**: being in config is not permission to run, because config is a file people copy from
+  templates. Each one is allowed individually in Settings → Commands, which shows it in full;
+  editing a command withdraws its approval, and an unapproved one is refused with a tray
+  notice rather than silently doing nothing. See **[docs/WIDGETS.md](docs/WIDGETS.md)**.
+- **Readable by a screen reader.** Each tile is a single automation element carrying its
+  whole reading as a sentence — "CPU Load, 42 percent", "GPU, 58.8 degrees", and "not
+  updating" rather than a frozen number presented as current. Units are spelled for speech.
+  The HTML renderer cannot be made accessible (composition hosting removes the browser's
+  HWND, and the automation provider is native-only in the WebView2 SDK), so Cutout detects a
+  running screen reader and stays on the native renderer, which shows the same data.
 - **Works alongside AIDA64, HWiNFO and CPU-Z — and reads AIDA64's sensors.** Coexistence is
   handled: LibreHardwareMonitorLib takes the same `Global\Access_ISABUS.HTP.Method` and
   `Global\Access_PCI` mutexes those tools use (verified in the shipped assembly), and the
@@ -309,9 +317,8 @@ registration and none afterwards.
 dotnet test tests\Cutout.Tests\Cutout.Tests.csproj
 ```
 
-120 tests over the logic that fails silently: secret resolution and redaction, gesture
-tokens and rect clamping, action-binding schemes, address availability, AIDA64 shared-memory
-parsing and reading, config validation, layout variants, monitor resolution, unit formatting,
+149 tests over the logic that fails silently: secret resolution and redaction, gesture
+tokens and rect clamping, action-binding schemes, address availability, AIDA64 shared-memory parsing and reading, command-approval gating, spoken tile readings, config validation, layout variants, monitor resolution, unit formatting,
 JSONPath and widget path confinement.
 They are chosen for consequence rather than coverage — each asserts a property that was
 actually got wrong during development, or a boundary whose failure produces no error. The

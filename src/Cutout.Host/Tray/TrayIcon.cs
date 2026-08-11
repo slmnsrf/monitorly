@@ -87,6 +87,14 @@ public sealed class TrayIcon : IDisposable
         Log.Debug($"Tray notified of fault in '{fault.Scheme}'.");
     }
 
+    /// <summary>
+    /// A one-off notice the user needs to see. Used when a command binding is refused for
+    /// want of approval: a click that silently does nothing is indistinguishable from a
+    /// broken widget, and the user cannot find the review UI without being told it exists.
+    /// </summary>
+    public void ShowMessage(string title, string body) =>
+        _icon.ShowBalloonTip(8000, $"Cutout: {title}", body, ToolTipIcon.Info);
+
     public void ClearError()
     {
         if (!_hasError) return;

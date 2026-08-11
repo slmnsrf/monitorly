@@ -37,6 +37,7 @@ public partial class SettingsWindow : Window
         BuildPanelsTab();
         BuildAddressListAsync();
         RefreshWidgetList();
+        RefreshCommandList();
         BuildSystemTab();
 
         Status($"Config: {_host.Config.Path}");
@@ -221,6 +222,7 @@ public partial class SettingsWindow : Window
         panel.Widgets.Insert(target, widget);
         SaveAndApply($"Moved {widget.InstanceId}");
         RefreshWidgetList();
+        RefreshCommandList();
         WidgetList.SelectedIndex = target;
     }
 
@@ -232,6 +234,7 @@ public partial class SettingsWindow : Window
         widget.WidgetId = widget.WidgetId == "meter" ? "readout" : "meter";
         SaveAndApply($"{widget.InstanceId} → {widget.WidgetId}");
         RefreshWidgetList();
+        RefreshCommandList();
     }
 
     private void OnWidgetRemove(object sender, RoutedEventArgs e)
@@ -242,6 +245,7 @@ public partial class SettingsWindow : Window
         panel.Widgets.Remove(widget);
         SaveAndApply($"Removed {widget.InstanceId}");
         RefreshWidgetList();
+        RefreshCommandList();
     }
 
     // ============================================================== Data tab
@@ -286,6 +290,7 @@ public partial class SettingsWindow : Window
             // The Widgets tab rendered without metadata while this was in flight, so its
             // entries showed instance ids instead of display names. Redraw it now.
             RefreshWidgetList();
+            RefreshCommandList();
         }
 
         Populate(catalog);
@@ -368,6 +373,7 @@ public partial class SettingsWindow : Window
 
         SaveAndApply($"Added {info.DisplayName}");
         RefreshWidgetList();
+        RefreshCommandList();
     }
 
     private static string MakeInstanceId(PanelConfig panel, AddressInfo info)
@@ -523,6 +529,111 @@ public partial class SettingsWindow : Window
         return stack;
     }
 
+    // ========================================================== Commands tab
+
+    /// <summary>
+    /// Lists every shell binding in config with its approval state.
+    ///
+    /// The command is shown <b>in full and never trimmed</b>, unlike every other list in
+    /// this window. A truncated command is not something a person can consent to, and the
+    /// whole purpose of this surface is informed consent — the ellipsis that makes the
+    /// Data tab tidy would here be a way to hide the second half of a command line.
+    /// </summary>
+    private void RefreshCommandList()
+    {
+        CommandList.Items.Clear();
+
+        var commands = _host.CommandBindings();
+        if (commands.Count == 0)
+        {
+            CommandList.Items.Add(new ListBoxItem
+            {
+                Content = new TextBlock
+                {
+                    Text = "No widget on any panel is bound to a command.",
+                    Foreground = (Brush)FindResource("InkDim"),
+                    Margin = new Thickness(2, 6, 2, 6)
+                },
+                IsEnabled = false
+            });
+            return;
+        }
+
+        foreach (var command in commands.OrderBy(c => c.Approved).ThenBy(c => c.PanelId))
+        {
+            var stack = new StackPanel { Margin = new Thickness(2, 6, 2, 6) };
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = command.Approved ? "Allowed" : "Not allowed — will be refused",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = command.Approved
+                    ? (Brush)FindResource("Ink")
+                    : (Brush)FindResource("Accent")
+            });
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"{command.PanelId} · {command.InstanceId} · action \"{command.ActionId}\"",
+                FontSize = 12,
+                Margin = new Thickness(0, 2, 0, 2)
+            });
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = command.Command,
+                FontFamily = new FontFamily("Consolas, Courier New"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,   // wrapped, never trimmed
+                Foreground = (Brush)FindResource("InkDim")
+            });
+
+            CommandList.Items.Add(new ListBoxItem { Content = stack, Tag = command });
+        }
+    }
+
+    private AppHost.PendingCommand? SelectedCommand =>
+        CommandList.SelectedItem is ListBoxItem { Tag: AppHost.PendingCommand c } ? c : null;
+
+    private void OnApproveCommand(object sender, RoutedEventArgs e)
+    {
+        if (SelectedCommand is not { } command) { Status("Select a command first."); return; }
+        if (command.Approved) { Status("That command is already allowed."); return; }
+
+        // A second, explicit confirmation showing the command again. Selecting a row and
+        // clicking a button is easy to do by accident; agreeing to run a specific command
+        // line should not be.
+        var answer = MessageBox.Show(
+            $"Allow this command to run when the \"{command.ActionId}\" action fires?\n\n" +
+            $"{command.Command}\n\n" +
+            "It runs as you, with access to your files and network. Cutout will not ask " +
+            "again for this exact command, and editing it withdraws this approval.",
+            "Cutout — allow a command", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            MessageBoxResult.No);
+
+        if (answer != MessageBoxResult.Yes) { Status("Not allowed."); return; }
+
+        _host.ApproveCommand(command);
+        RefreshCommandList();
+        Status($"Allowed: {command.ActionId}");
+    }
+
+    private void OnRevokeCommand(object sender, RoutedEventArgs e)
+    {
+        if (SelectedCommand is not { } command) { Status("Select a command first."); return; }
+
+        _host.RevokeCommand(command);
+        RefreshCommandList();
+        Status($"Withdrawn: {command.ActionId}");
+    }
+
+    private void OnRefreshCommands(object sender, RoutedEventArgs e)
+    {
+        RefreshCommandList();
+        Status("Command list refreshed.");
+    }
+
     private void OnReload(object sender, RoutedEventArgs e)
     {
         _host.ReloadNow();
@@ -530,6 +641,7 @@ public partial class SettingsWindow : Window
         BuildPanelsTab();
         BuildAddressListAsync();
         RefreshWidgetList();
+        RefreshCommandList();
         Status("Reloaded from disk.");
     }
 

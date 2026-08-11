@@ -183,6 +183,7 @@ Deliberately closed:
 | Binding | Effect |
 |---|---|
 | `https://…`, `http://…` | Opens in the default browser |
+| `shell:<command>` | Runs a command line — **only after the user allows it**, see below |
 | `cutout:settings` | Opens the settings window |
 | `cutout:next-template` | Cycles the panel's template |
 | `cutout:hide-widget` | Removes the invoking widget from the panel |
@@ -195,11 +196,31 @@ binding fails the file with a message rather than failing silently under the use
 `file:`, UNC paths and custom protocol handlers (`ms-msdt:`, `search-ms:`, `javascript:`)
 are rejected: an "open a link" feature that accepts arbitrary schemes is an
 arbitrary-protocol-handler primitive, which is how several real Windows exploits worked.
+So are `cmd:`, `script:`, `powershell:`, `exec:` and friends — `shell:` is the single door,
+because it is the only one behind the approval gate.
 
-**Shell commands and script bodies are not shippable yet.** They are designed
-([PLAN §2](PLAN.md)) and arrive disabled behind a per-item review UI where the user enables
-each one individually. Until that UI exists there is no spelling of a binding that reaches a
-process launch, and a test asserts it stays that way.
+### Commands, and why they start switched off
+
+```jsonc
+"actions": { "sync": "shell:git -C C:\\work\\repo pull" }
+```
+
+**Being in config is not permission to run.** Config is a file people copy from templates
+and forum posts, and a widget can ask for any action its manifest declares — so a
+helpful-looking binding in a shared config would otherwise be arbitrary code execution one
+click after installing a widget.
+
+A `shell:` binding is therefore inert until the user allows it in **Settings → Commands**,
+which shows the command in full, wrapped rather than truncated, and asks again before
+allowing it. Invoking an unapproved binding is refused and says so in the tray, because a
+click that silently does nothing is indistinguishable from a broken widget.
+
+Approval is bound to the exact command in the exact place. Editing the command withdraws it;
+so does moving it to another widget or renaming the action. Approvals for bindings that no
+longer exist in config are dropped rather than lingering.
+
+Commands run as you, unelevated, via `cmd /c` — pipes and redirection work. The UI host
+never elevates and never will ([ADR 0002](decisions/0002-elevation-split.md)).
 
 ---
 

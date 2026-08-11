@@ -10,6 +10,12 @@ public enum ActionBindingKind
 
     /// <summary>Run one of the host's own built-in verbs.</summary>
     Builtin,
+
+    /// <summary>
+    /// Run a command line. Never runs without a per-item approval recorded in
+    /// <see cref="ApprovalStore"/>; parsing one is not permission to execute it.
+    /// </summary>
+    Shell,
 }
 
 /// <summary>
@@ -19,12 +25,13 @@ public enum ActionBindingKind
 /// spelled here, so reading this type is enough to know the full blast radius of a widget
 /// invoking an action — which is the only way that blast radius stays reviewable.
 ///
-/// <para><b>Not supported, on purpose:</b> shell commands and script bodies. Both are in
-/// PLAN §2, and both arrive <i>disabled</i> behind a review UI where the user enables each
-/// one individually. Until that UI exists, shipping them would mean a widget's JavaScript
-/// could reach arbitrary code execution through a binding the user pasted from a template
-/// and never consciously approved. A binding the user never consented to is not
-/// customisability, it is a foothold.</para>
+/// <para><b>Shell commands (PLAN §2).</b> Supported, and inert until approved. Parsing a
+/// <c>shell:</c> binding is not permission to run it: dispatch requires a matching entry in
+/// <see cref="ApprovalStore"/>, recorded by the user against that exact command in that
+/// exact place. Config is a file people copy from the internet, so a binding nobody
+/// consciously agreed to must never execute — and editing an approved command revokes its
+/// approval rather than inheriting it. Approval is granted in Settings → Commands, which
+/// shows the command in full.</para>
 ///
 /// <para><b>URL constraint (PLAN D3).</b> http and https only. <c>file:</c> and UNC paths
 /// open Explorer or run executables; custom protocol handlers — <c>ms-msdt:</c>,
@@ -62,6 +69,21 @@ public sealed record ActionBinding(ActionBindingKind Kind, string Target)
         }
 
         var trimmed = value.Trim();
+
+        // Checked before the generic URI parse, because "shell:" is a real Windows shell
+        // protocol ("shell:Startup") and Uri would happily accept it as an absolute URI.
+        if (trimmed.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+        {
+            var command = trimmed[6..].Trim();
+            if (command.Length == 0)
+            {
+                error = "the shell binding has no command";
+                return false;
+            }
+
+            binding = new ActionBinding(ActionBindingKind.Shell, command);
+            return true;
+        }
 
         if (trimmed.StartsWith("cutout:", StringComparison.OrdinalIgnoreCase))
         {

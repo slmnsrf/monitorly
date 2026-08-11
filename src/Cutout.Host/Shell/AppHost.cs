@@ -27,6 +27,9 @@ public sealed class AppHost : IAsyncDisposable
     private TrayIcon? _tray;
     private FullscreenWatcher? _fullscreen;
     private bool _paused;
+
+    /// <summary>Which command bindings the user has agreed to run. Never null after Start.</summary>
+    private Widgets.ApprovalStore? _approvals;
     private bool _disposed;
 
     /// <summary>
@@ -58,6 +61,7 @@ public sealed class AppHost : IAsyncDisposable
         _dispatcher = dispatcher;
         _appDataDir = appDataDir;
         _configStore = new ConfigStore(Path.Combine(appDataDir, "config.json"), dispatcher);
+        _approvals = new Widgets.ApprovalStore(appDataDir);
     }
 
     public void Start()
@@ -126,6 +130,11 @@ public sealed class AppHost : IAsyncDisposable
     }
 
     // ---------------------------------------------------------------- providers
+
+    /// <summary>A shell binding found in config, and whether the user has allowed it.</summary>
+    public sealed record PendingCommand(
+        string Id, string PanelId, string InstanceId, string ActionId,
+        string Command, bool Approved);
 
     private void StartProviders(CutoutConfig config)
     {
@@ -436,8 +445,93 @@ public sealed class AppHost : IAsyncDisposable
             case Widgets.ActionBindingKind.Builtin:
                 RunBuiltin(binding.Target, panelConfig, request.InstanceId);
                 break;
+
+            case Widgets.ActionBindingKind.Shell:
+                RunShellBinding(panelConfig, request, binding.Target);
+                break;
         }
     }
+
+    /// <summary>
+    /// Runs a shell binding, but only one the user has approved for this exact command in
+    /// this exact place.
+    ///
+    /// Being present in config is not consent. Config is a file people copy from templates
+    /// and forums, and a widget's JavaScript can ask for any action its manifest declares —
+    /// so without this gate a helpful-looking binding in a shared config would be arbitrary
+    /// code execution one click after installing a widget. Refusal is loud rather than
+    /// silent: the tray says an approval is waiting, because a command that does nothing
+    /// with no explanation is its own kind of bug.
+    /// </summary>
+    private void RunShellBinding(PanelConfig panelConfig, Widgets.WidgetActionRequest request, string command)
+    {
+        var id = Widgets.ApprovalStore.IdFor(
+            panelConfig.Id, request.InstanceId, request.ActionId, command);
+
+        if (_approvals?.IsApproved(id) != true)
+        {
+            Log.Warn($"[{panelConfig.Id}] widget '{request.InstanceId}' action " +
+                     $"'{request.ActionId}' is bound to a command that has not been approved. " +
+                     $"Refused. Approve it in Settings > Commands: " +
+                     $"{Widgets.ApprovalStore.Summarise(command)}");
+
+            _tray?.ShowMessage("Command needs approval",
+                $"'{request.ActionId}' is bound to a command Cutout has not been allowed to " +
+                "run. Open Settings > Commands to review it.");
+            return;
+        }
+
+        try
+        {
+            // cmd /c, because a binding is a command line -- pipes, redirection and
+            // built-ins are the point of choosing shell over a URL. Never elevated: the UI
+            // host runs asInvoker and must stay there (ADR 0002).
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c {command}")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            };
+
+            System.Diagnostics.Process.Start(psi);
+            Log.Info($"[{panelConfig.Id}] ran approved command for '{request.ActionId}'.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Command for '{request.ActionId}' failed to start.", ex);
+        }
+    }
+
+    /// <summary>Every shell binding in config, whether approved or not, for the review UI.</summary>
+    public IReadOnlyList<PendingCommand> CommandBindings()
+    {
+        var list = new List<PendingCommand>();
+
+        foreach (var panel in _configStore.Current.Panels)
+        foreach (var widget in panel.Widgets)
+        foreach (var (actionId, text) in widget.Actions)
+        {
+            if (Widgets.ActionBinding.Parse(text) is not { Kind: Widgets.ActionBindingKind.Shell } b)
+                continue;
+
+            var id = Widgets.ApprovalStore.IdFor(panel.Id, widget.InstanceId, actionId, b.Target);
+            list.Add(new PendingCommand(
+                id, panel.Id, widget.InstanceId, actionId, b.Target,
+                _approvals?.IsApproved(id) == true));
+        }
+
+        // Approvals for bindings that no longer exist are dropped here rather than
+        // lingering as permissions for something the user deleted.
+        _approvals?.PruneTo(list.Select(c => c.Id).ToHashSet(StringComparer.Ordinal));
+
+        return list;
+    }
+
+    public void ApproveCommand(PendingCommand command) =>
+        _approvals?.Approve(command.Id, $"{command.PanelId}/{command.InstanceId}/{command.ActionId}",
+                            command.Command);
+
+    public void RevokeCommand(PendingCommand command) => _approvals?.Revoke(command.Id);
 
     private void RunBuiltin(string verb, PanelConfig panelConfig, string instanceId)
     {

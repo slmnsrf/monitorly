@@ -86,23 +86,28 @@ public class ActionBindingTests
         Assert.False(ActionBinding.TryParse(value, out _, out _));
 
     [Fact]
-    public void Shell_commands_have_no_spelling_that_binds()
+    public void Only_shell_reaches_a_process_launch()
     {
-        // Shell and script bindings are designed (PLAN section 2) but deliberately not
-        // shipped: they arrive disabled behind a per-item review UI that does not exist
-        // yet. Until it does, there must be no accidental path to one -- this test fails
-        // the moment someone adds a scheme that reaches a process launch.
+        // shell: now binds, because the per-item review UI it was waiting on exists
+        // (PLAN section 2) -- and binding is still not permission to run: see
+        // ApprovalStoreTests. What must stay closed is every *other* spelling. Each of
+        // these looks like it ought to work and would be an easy thing to add without
+        // noticing it bypasses the approval gate, so this fails the moment one does.
         foreach (var attempt in new[]
                  {
-                     "shell:cmd.exe /c calc",
                      "cmd:/c calc",
                      "script:return 1",
                      "powershell:Get-Process",
+                     "pwsh:Get-Process",
+                     "python:import os",
+                     "exec:calc.exe",
+                     "run:calc.exe",
                      "cutout:shell",
                  })
         {
             Assert.False(ActionBinding.TryParse(attempt, out _, out _),
-                $"'{attempt}' must not bind while the review UI is unbuilt.");
+                $"'{attempt}' must not bind: it would reach code execution without going " +
+                "through the approval gate that only ActionBindingKind.Shell is subject to.");
         }
     }
 

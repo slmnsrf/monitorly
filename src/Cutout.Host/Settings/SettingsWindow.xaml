@@ -187,6 +187,36 @@
                 </DockPanel>
             </TabItem>
 
+            <!-- ==========================================================  COMMANDS -->
+            <!--
+                The consent surface for shell bindings. Everything here is refused until the
+                user allows it, one command at a time, and the command is shown in full
+                rather than summarised: a truncated command is not something anyone can
+                meaningfully consent to.
+            -->
+            <TabItem Header="Commands">
+                <DockPanel Margin="16">
+                    <TextBlock DockPanel.Dock="Top" Text="Commands widgets may run"
+                               Style="{StaticResource SectionHeader}"/>
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Muted}"
+                               TextWrapping="Wrap" Margin="0,0,0,10"
+                               Text="A widget can ask Cutout to run a command you bound to it in config. Nothing here runs until you allow it, and editing a command withdraws its approval. Read the whole command before allowing it — it runs as you, with your files and your network."/>
+
+                    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
+                        <Button DockPanel.Dock="Left" Content="Allow this command"
+                                Click="OnApproveCommand" Width="150"/>
+                        <Button DockPanel.Dock="Left" Content="Withdraw" Margin="8,0,0,0"
+                                Click="OnRevokeCommand" Width="110"/>
+                        <Button DockPanel.Dock="Right" Content="Refresh"
+                                Click="OnRefreshCommands" Width="90"/>
+                    </DockPanel>
+
+                    <ListBox x:Name="CommandList" Background="{StaticResource Card}"
+                             BorderBrush="{StaticResource Edge}" BorderThickness="1"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                </DockPanel>
+            </TabItem>
+
             <!-- ============================================================ SYSTEM -->
             <TabItem Header="System">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16">
