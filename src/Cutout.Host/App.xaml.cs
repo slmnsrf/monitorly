@@ -30,6 +30,7 @@ public partial class App : Application
             || args.Contains("--spike-widgets", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--spike-panel", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--spike-visibility", StringComparer.OrdinalIgnoreCase)
+            || args.Contains("--spike-pointer", StringComparer.OrdinalIgnoreCase)
             || args.Contains("--console", StringComparer.OrdinalIgnoreCase))
         {
             ConsoleHelper.Attach();
@@ -94,7 +95,34 @@ public partial class App : Application
         {
             Dispatcher.BeginInvoke(async () =>
             {
-                try { await OverlayVisibilitySpike.RunAsync(AppDataDirectory, Dispatcher); }
+                // Optional index selects among the *non-primary* displays, so this can
+                // never be pointed at the primary. Used to run the same checks on a
+                // scaled monitor, where the coordinate-scale check actually has teeth.
+                var index = 0;
+                var at = Array.FindIndex(args, a =>
+                    a.Equals("--spike-visibility", StringComparison.OrdinalIgnoreCase));
+                if (at >= 0 && at + 1 < args.Length) int.TryParse(args[at + 1], out index);
+
+                try { await OverlayVisibilitySpike.RunAsync(AppDataDirectory, Dispatcher, index); }
+                catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
+                Console.Out.Flush();
+                Shutdown(0);
+            });
+            return;
+        }
+
+        // Settles which coordinate space SendMouseInput wants. Only meaningful on a scaled
+        // display, and says so rather than reporting a false pass at 100%.
+        if (args.Contains("--spike-pointer", StringComparer.OrdinalIgnoreCase))
+        {
+            var index = 0;
+            var at = Array.FindIndex(args, a =>
+                a.Equals("--spike-pointer", StringComparison.OrdinalIgnoreCase));
+            if (at >= 0 && at + 1 < args.Length) int.TryParse(args[at + 1], out index);
+
+            Dispatcher.BeginInvoke(async () =>
+            {
+                try { await PointerSpaceSpike.RunAsync(Dispatcher, index); }
                 catch (Exception ex) { Console.Out.WriteLine($"Spike failed: {ex}"); }
                 Console.Out.Flush();
                 Shutdown(0);

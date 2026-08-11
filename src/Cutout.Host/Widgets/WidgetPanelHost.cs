@@ -44,9 +44,38 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     /// <summary>Interactive rects, already clamped to their widgets' cells.</summary>
     public IReadOnlyList<WidgetRect> InteractiveRects { get; private set; } = [];
 
+    /// <summary>
+    /// Publishes the interactive rects in the host's own units.
+    ///
+    /// Everything the page reports — cell layout and widget rects alike — is in CSS pixels,
+    /// and clamping happens entirely in that space, so it stays internally consistent. But
+    /// the overlay hit-tests against client coordinates from <c>ScreenToClient</c>, which
+    /// are physical. This is the one boundary where the two meet, so the conversion belongs
+    /// here and nowhere else.
+    ///
+    /// At 100% the units coincide and the bug is invisible — measured on a 125% display, a
+    /// widget filling a 600px band reported 464px, so every widget was clickable across
+    /// only the left 80% of itself, with the remainder passing clicks to the desktop.
+    ///
+    /// The scale is read live rather than cached: WebView2 updates it when the window moves
+    /// to a display with different DPI, and that move goes through Follow, which triggers a
+    /// fresh report and lands back here.
+    /// </summary>
     private void RebuildInteractiveRects()
     {
-        InteractiveRects = [.. _rectsByInstance.Values.SelectMany(r => r)];
+        var scale = _web.RasterizationScale;
+        var flat = _rectsByInstance.Values.SelectMany(r => r);
+
+        InteractiveRects = scale is > 0.999 and < 1.001
+            ? [.. flat]
+            : [.. flat.Select(r => r with
+              {
+                  X = r.X * scale,
+                  Y = r.Y * scale,
+                  Width = r.Width * scale,
+                  Height = r.Height * scale,
+              })];
+
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -277,6 +306,43 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     }
 
     /// <summary>Diagnostic: what the shell actually built, from the shell's own view.</summary>
+    /// <summary>
+    /// Records where the page believes the pointer is, so a synthetic mouse move can be
+    /// compared against it.
+    ///
+    /// This settles a question the documentation leaves ambiguous and that a 100% display
+    /// cannot answer: <c>SendMouseInput</c> takes a point in "the WebView's client
+    /// coordinate space", and whether that is physical pixels (matching Bounds) or CSS
+    /// pixels (matching what the page measures) only becomes visible when the two differ.
+    /// Guessing wrong makes every click land somewhere other than where the user aimed on
+    /// any scaled display.
+    /// </summary>
+    public async Task<(double X, double Y)?> ProbePointerAsync()
+    {
+        try
+        {
+            var json = await _web.WebView!.ExecuteScriptAsync(
+                "JSON.stringify(window.__cutoutLastPointer ?? null)");
+
+            if (string.IsNullOrEmpty(json) || json == "null") return null;
+
+            using var doc = JsonDocument.Parse(JsonSerializer.Deserialize<string>(json) ?? "null");
+            if (doc.RootElement.ValueKind is JsonValueKind.Null) return null;
+
+            return (doc.RootElement.GetProperty("x").GetDouble(),
+                    doc.RootElement.GetProperty("y").GetDouble());
+        }
+        catch (Exception ex) { Log.Debug($"Pointer probe failed: {ex.Message}"); return null; }
+    }
+
+    /// <summary>Installs the listener <see cref="ProbePointerAsync"/> reads.</summary>
+    public Task StartPointerProbeAsync() => Execute("""
+        window.__cutoutLastPointer = null;
+        window.addEventListener('mousemove', (e) => {
+          window.__cutoutLastPointer = JSON.stringify({ x: e.clientX, y: e.clientY });
+        }, true);
+        """);
+
     public async Task<string> ProbeShellAsync()
     {
         try

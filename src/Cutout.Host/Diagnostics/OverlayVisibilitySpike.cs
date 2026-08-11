@@ -23,7 +23,7 @@ namespace Cutout.Diagnostics;
 /// </summary>
 public static class OverlayVisibilitySpike
 {
-    public static async Task RunAsync(string appDataDir, Dispatcher dispatcher)
+    public static async Task RunAsync(string appDataDir, Dispatcher dispatcher, int monitorIndex = 0)
     {
         void Say(string s) { Console.Out.WriteLine(s); Console.Out.Flush(); }
 
@@ -48,10 +48,16 @@ public static class OverlayVisibilitySpike
         // Never the primary: the primary is the user's main display and this spike shows
         // and hides a band on whatever it picks.
         var monitors = MonitorResolver.Enumerate();
-        var target = monitors.FirstOrDefault(m => !m.IsPrimary);
-        if (target is null) { Say("No secondary monitor; refusing to run on the primary."); return; }
+        var secondaries = monitors.Where(m => !m.IsPrimary).ToList();
+        if (secondaries.Count == 0) { Say("No secondary monitor; refusing to run on the primary."); return; }
 
-        Say($"Monitor  : {target.FriendlyName} {target.Bounds.Width}x{target.Bounds.Height}");
+        // Index selects among the non-primary displays only, so no argument can ever put
+        // this on the primary.
+        var target = secondaries[Math.Clamp(monitorIndex, 0, secondaries.Count - 1)];
+
+        Say($"Monitor  : {target.FriendlyName} {target.Bounds.Width}x{target.Bounds.Height} " +
+            $"at {target.Scale:P0} ({(monitorIndex < secondaries.Count ? monitorIndex : 0)} of " +
+            $"{secondaries.Count} secondaries)");
 
         var config = new PanelConfig
         {
@@ -234,6 +240,46 @@ public static class OverlayVisibilitySpike
                 Check("11. the anchor is on the panel's own monitor", false, "(no anchor)");
                 Check("12. the anchor is NOT on the primary display", false, "(no anchor)");
             }
+
+            // 13. Coordinate scale. The page measures with getBoundingClientRect, which
+            //     returns CSS pixels; the overlay hit-tests against client coordinates from
+            //     ScreenToClient, which are physical pixels. WebView2 sets RasterizationScale
+            //     from the monitor's DPI by default, so on a 125% display one CSS pixel is
+            //     1.25 physical and every reported rect is 80% of its true size. At 100%
+            //     the two units coincide and nothing shows — which is exactly why this has
+            //     to run on a scaled display to mean anything.
+            Say("");
+            Say($"  Coordinate scale at {target.Scale:P0}:");
+
+            // Back to a known width first; earlier steps left the band at 380.
+            overlay.Follow(new RECT
+            {
+                Left = rect.Left, Top = rect.Top,
+                Right = rect.Left + 600, Bottom = rect.Top + 120,
+            });
+            for (var i = 0; i < 40 && !overlay.GeometryFresh; i++) await Task.Delay(100);
+
+            var measured = overlay.InteractiveRects.FirstOrDefault();
+            if (measured is null)
+            {
+                Check("13. a rect was reported to measure", false);
+            }
+            else
+            {
+                // The bundled gauge fills its cell bar a small margin, so anything within
+                // 15% of the band width is right and a DPI mismatch (20% short at 125%,
+                // 33% at 150%) is not.
+                var ratio = measured.Width / 600.0;
+                Check("13. reported rect width matches the physical band width",
+                      ratio is > 0.85 and <= 1.02,
+                      $"{measured.Width:0}px of 600px = {ratio:P0} " +
+                      $"(a CSS/physical mismatch would read ~{1 / target.Scale:P0})");
+            }
+
+            // The other half of the coordinate question -- which space SendMouseInput
+            // expects -- needs a widget that can report what it saw, because the frames are
+            // cross-origin and cannot be read from the top document. It lives in
+            // --spike-pointer, which builds exactly that.
 
             Say("");
             Say(fail == 0

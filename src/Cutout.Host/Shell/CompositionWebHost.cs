@@ -153,6 +153,18 @@ public sealed class CompositionWebHost : IAsyncDisposable
         return true;
     }
 
+    /// <summary>
+    /// Physical pixels per CSS pixel in the hosted page.
+    ///
+    /// WebView2 derives this from the monitor's DPI and keeps it current as the window
+    /// moves between displays (<c>ShouldDetectMonitorScaleChanges</c> defaults on). It
+    /// matters because <see cref="CoreWebView2CompositionController.Bounds"/> is set in
+    /// physical pixels while the page measures itself in CSS pixels — so on a 125% display
+    /// everything the page reports about its own geometry is 80% of its true size, and
+    /// anything the host compares against screen coordinates has to be scaled back up.
+    /// </summary>
+    public double RasterizationScale => _controller?.RasterizationScale ?? 1.0;
+
     public void Resize(int widthPx, int heightPx)
     {
         if (_controller is null) return;

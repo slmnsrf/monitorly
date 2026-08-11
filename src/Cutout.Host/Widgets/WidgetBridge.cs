@@ -48,6 +48,16 @@ public sealed class WidgetBridge
     public event EventHandler<WidgetLayoutReport>? LayoutReported;
 
     /// <summary>
+    /// Raised for every <c>cutout.log</c> call, already attributed and length-capped.
+    ///
+    /// This is the only channel by which anything inside a widget frame can reach the host:
+    /// the frames are cross-origin, so <c>ExecuteScriptAsync</c> on the top document cannot
+    /// read their state. Diagnostics that need to observe what a widget saw have to come
+    /// through here.
+    /// </summary>
+    public event EventHandler<(string InstanceId, string Text)>? WidgetLogged;
+
+    /// <summary>
     /// Mints a token for a click the host injected at a known point over a known widget.
     /// Cryptographically random rather than sequential: a guessable token would let a
     /// widget forge a gesture it never received.
@@ -100,7 +110,9 @@ public sealed class WidgetBridge
                 // Widgets get a console that reaches somewhere useful, but it is theirs,
                 // clearly attributed, and length-capped.
                 var text = message.Text ?? "";
-                Log.Debug($"[widget {instanceId}] {(text.Length > 500 ? text[..500] + "..." : text)}");
+                if (text.Length > 500) text = text[..500] + "...";
+                Log.Debug($"[widget {instanceId}] {text}");
+                WidgetLogged?.Invoke(this, (instanceId, text));
                 break;
 
             default:

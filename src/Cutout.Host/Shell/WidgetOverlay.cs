@@ -160,6 +160,8 @@ public sealed class WidgetOverlay : IAsyncDisposable
             _host.Bridge.ActionRequested += (_, request) =>
                 ActionRequested?.Invoke(this, request);
 
+            _host.Bridge.WidgetLogged += (_, entry) => WidgetLogged?.Invoke(this, entry);
+
             var horizontal = PanelWindow.ParseEdge(_config.Edge) is PanelEdge.Top or PanelEdge.Bottom;
             var ok = await _host.InitialiseAsync(
                 _config.Widgets, horizontal, panelRect.Width, panelRect.Height, themeJson);
@@ -399,6 +401,26 @@ public sealed class WidgetOverlay : IAsyncDisposable
 
     /// <summary>Forgets an instance that is no longer configured on this panel.</summary>
     public void ForgetInstance(string instanceId) => _host?.ForgetInstance(instanceId);
+
+    /// <summary>
+    /// Diagnostics: injects a mouse move at a client point and reports where the page
+    /// thinks the pointer went, without touching the real cursor. Used to pin down which
+    /// coordinate space WebView2 expects.
+    /// </summary>
+    public async Task SendSyntheticMoveAsync(int clientX, int clientY)
+    {
+        if (_host is null) return;
+        await _host.StartPointerProbeAsync();
+
+        var lParam = (nint)((clientY << 16) | (clientX & 0xFFFF));
+        _host.SendMouse(0x0200 /* WM_MOUSEMOVE */, 0, lParam);
+    }
+
+    /// <summary>
+    /// Every <c>cutout.log</c> from a widget on this panel. Cross-origin frames cannot be
+    /// read with ExecuteScriptAsync, so this is the only way to observe what one saw.
+    /// </summary>
+    public event EventHandler<(string InstanceId, string Text)>? WidgetLogged;
 
     /// <summary>
     /// Where an instance actually is on screen, in physical pixels, or null if it has
