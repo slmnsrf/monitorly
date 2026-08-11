@@ -1,87 +1,42 @@
 # Resumption notes
 
-Written at the end of the build session on 2026-08-11. Read this, then `PLAN.md` §14.
+Updated 2026-08-12. Read this, then `PLAN.md` §14 for anything still open.
 
 ## State
 
-Build green. `dotnet build src\Cutout.Host\Cutout.Host.csproj`. 31 source files.
-Config lives at `%AppData%\Cutout\config.json`; delete it to regenerate a default.
-Nothing committed — `git init` was run, no commits exist.
+Build green, 0 warnings. 120 tests pass. 22 commits on `build/cutout-foundation`.
+Config at `%AppData%\Cutout\config.json` — **do not delete it**, see the testing
+constraints below.
 
-Working: AppBar reservation and lifecycle, `system` / `http` / driverless `sensor`
-providers, staleness and per-source backoff, the address catalog, four templates,
-threshold colouring, clickable widgets with sparkline popovers, and the settings window.
+Running end to end on the Philips: AppBar reservation with the four flicker guards, four
+providers (`system`, driverless `sensor`, sensor-service `sensor`, `aida64`), 191 addresses,
+six bundled HTML widgets in a composition-hosted WebView2 with real transparency, click-
+through state machine, gesture-bound actions, four templates, settings and first-run
+windows, MSI and folder distribution, signing script.
 
-## Start here
-
-**The narrow blocker is gone.** `--spike-transparency` proved on hardware that
-`WS_EX_TRANSPARENT` composes with `WS_EX_NOREDIRECTIONBITMAP` (see ADR 0003), so the
-click-through state machine is viable on a composition-hosted window and the renderer
-plan does not change shape. What remains of A1 is the rest of the host — alpha-0 through
-a real visual tree, 125%/150% DPI, `WM_DPICHANGED`, resize during
-`AppBarManager.ApplyPosition`, and choosing DispatcherQueue vs raw DComp — which is now
-ordinary work rather than a gamble on an unknown.
-
-Reuse `Diagnostics/TransparencySpike.cs` as the harness: it already creates raw HWNDs on
-a secondary display, pumps messages, and reports per-configuration results. Extend it
-rather than starting over, and **keep a control case in every configuration matrix** —
-see the methodology note in ADR 0003 for why that is not optional.
-
-
-**Sequence position: PLAN.md §14 step 3 (A2b, window abstraction).** Steps 1 and 2 are
-partly done — the lifecycle handlers listed under A0 are now verified except the 30-minute
-idle run, 150%/200% DPI, and physical monitor replug.
-
-The reason A2b comes before any WebView2 work: `WS_EX_NOREDIRECTIONBITMAP` is only
-settable at `CreateWindowEx` and removes the redirection surface WPF renders into. So a
-WPF window cannot have it, and a composition-hosted window cannot host the WPF fallback
-renderer. "Fall back to native" is therefore a **window swap** — destroy one HWND, create
-another, re-run `ABM_REMOVE`/`ABM_NEW` on a different handle mid-session. Every verified
-M1/M2 behaviour currently lives on `PanelWindow`, so the shell contract (styles, WndProc
-dispatch, AppBar lifecycle, geometry refresh) must be extracted to own *either* window
-implementation before the spike code hardens into the real panel. Skipping this is the
-rewrite scenario.
-
-## Things that will bite you, learned the hard way here
-
-- **`WM_NCHITTEST` must return `HTCLIENT`, not `HTNOWHERE`.** `HTNOWHERE` tells Windows
-  the point is in no part of the window, so no client mouse message is generated and every
-  interactive widget is silently dead. Immovability comes from having no `WS_CAPTION` /
-  `WS_THICKFRAME` and from swallowing `SC_MOVE`/`SC_SIZE`, not from the hit test.
-- **`HTTRANSPARENT` cannot pass clicks to another process.** It only forwards to windows
-  *in the same thread*. Cross-process click-through is `WS_EX_LAYERED | WS_EX_TRANSPARENT`,
-  which is all-or-nothing per window — hence the cursor-tracked state machine in A4.
-- **A popover cannot dismiss on focus loss.** The panel is `WS_EX_NOACTIVATE`, so clicking
-  a different widget moves focus nowhere and no `WM_KILLFOCUS` arrives. Worse, WPF raises
-  `Deactivated` *during* `Show()` for a window owned by a non-activating owner, so an
-  unguarded handler closes the popover before it paints. `PopoverWindow.Dismiss()` guards
-  on both activation-happened and a settle delay, and is idempotent because `Deactivated`
-  fires again during teardown and a second `Close()` throws.
-- **Do not set `Owner` on the popover to the panel.** A `WS_EX_NOACTIVATE` owner prevents
-  the owned window from activating properly.
-- **LibreHardwareMonitor returns 0, not null, for ring0 sensors it cannot read.** PawnIO
-  installed + unelevated process = `ACCESS_DENIED` = a confident 0 °C CPU. `SensorProvider`
-  gates on `PawnIo.IsInstalled && IsElevated` and suppresses those sensors, surfacing them
-  in the catalog as unavailable with a reason.
-- **Rank GPUs by VRAM.** Naive enumeration order puts an integrated Radeon ahead of a
-  discrete card, so `sensor:gpu` aliased the wrong device.
-- **`System.Drawing` and `System.Windows.Forms` are removed from implicit usings** in the
-  csproj because they collide with WPF on `Color`, `FontFamily`, `Point`, `Size`,
-  `Application` and `MessageBox`. `Tray/TrayIcon.cs` imports them explicitly.
-- WPF has no `FontWeights.SemiLight`; use `FontWeight.FromOpenTypeWeight(350)`.
-- A `ScaleTransform` inside `RenderTransform` cannot be a `DataTrigger` target; set the
-  whole `RenderTransform` in the setter instead.
+```powershell
+dotnet build src\Cutout.Host\Cutout.Host.csproj
+dotnet test  tests\Cutout.Tests\Cutout.Tests.csproj
+.\src\Cutout.Host\bin\Debug\net8.0-windows\Cutout.exe
+```
 
 ## Verification commands
 
 ```powershell
-# Topology, DPI, work areas, reserved edges, config resolution. Runs alongside a live instance.
-.\src\Cutout.Host\bin\Debug\net8.0-windows\Cutout.exe --diagnostics
+# Topology, DPI, work areas, reserved edges, config resolution. Safe alongside a live instance.
+Cutout.exe --diagnostics
 
-# Every hardware sensor readable as the current user, with the ring0 story explained.
-.\src\Cutout.Host\bin\Debug\net8.0-windows\Cutout.exe --sensors
+# Every hardware sensor readable as the current user, plus the AIDA64 shared-memory tier.
+Cutout.exe --sensors
 
-# No-flicker check: expect one ABM_SETPOS per registration and zero repositions at idle.
+# Does hiding the panel hide the widget band, and does it stay hidden and usable?
+# Carries its own control case. Runs on a secondary display only.
+Cutout.exe --spike-visibility
+
+# Widget sandbox, attacked rather than asserted.
+Cutout.exe --spike-widgets
+
+# No-flicker check: one ABM_SETPOS per registration, zero repositions at idle.
 Get-Content "$env:APPDATA\Cutout\logs\cutout-*.log" | Select-String "APPBAR|ABN_POSCHANGED"
 ```
 
@@ -89,82 +44,118 @@ Get-Content "$env:APPDATA\Cutout\logs\cutout-*.log" | Select-String "APPBAR|ABN_
 
 **Never place anything on the primary display (ASUS XG27ACDNG, `\\.\DISPLAY1`, 2560×1440
 at 100%).** The user games on it. All panel testing goes on the Philips
-(`\\?\DISPLAY#PHLC280#...`, 1080×1920 portrait at 100%, positioned at 2560,-247).
+(`\\?\DISPLAY#PHLC280#...`, 1080×1920 portrait at 100%, at 2560,-247).
 
 **This includes deleting or renaming `%AppData%\Cutout\config.json`.** `DefaultConfig`
-targets the *primary* display, so any test that triggers a fresh first run puts a band on
-the ASUS — which happened once, after the constraint was already known. To exercise first
-run, seed a config with the Philips device path and `"reserveWorkArea": false` rather than
-letting the default generate, or run the first-run path with the panel already pointed at
-the Philips. Always restore the saved config immediately afterwards and verify the ASUS
-work area is back to full width with `--diagnostics`.
+targets the *primary* display, so any test triggering a fresh first run puts a band on the
+ASUS — which happened once, after the constraint was already known. To exercise first run,
+seed a config with the Philips device path and `"reserveWorkArea": false`. Always restore
+the saved config afterwards and verify the ASUS work area with `--diagnostics`.
+
+Spikes that create windows must pick a non-primary monitor and **refuse to run if there
+isn't one** — `OverlayVisibilitySpike` does exactly that; copy the pattern.
 
 This is why `AppHost.PlaceOnPanelMonitor` exists: WPF's `CenterScreen` centres on the
-primary, so the settings and first-run windows would open over whatever is fullscreen on
-the user's main screen. Both windows are `WindowStartupLocation="Manual"` and positioned
-onto the panel's own monitor. Do not revert that — it is a product behaviour as much as a
-courtesy: a settings window for a panel on a secondary display belongs on that display.
+primary, so settings and first-run would open over whatever is fullscreen on the user's main
+screen. Do not revert it — it is product behaviour as much as courtesy.
 
-Also avoid, or ask first: `taskkill /f /im explorer.exe` (drops the taskbar),
-`SetForegroundWindow`, and synthetic clicks — all steal focus from a live session. The
-Explorer restart path is already verified and does not need repeating.
+Also avoid, or ask first: `taskkill /f /im explorer.exe`, `SetForegroundWindow`, and
+synthetic clicks — all steal focus from a live session. Stop the running `Cutout.exe` before
+building; it locks the exe.
+
+## The lesson this project keeps re-learning
+
+**An instrument built from a plausible understanding passes and proves nothing.** It has
+happened five times:
+
+1. A spike used the `STATIC` window class, which returns `HTTRANSPARENT` for every message —
+   so every configuration passed, *including the control*.
+2. A CSP of `script-src 'self'` blocked the inline attack script, so the hostile widget never
+   ran and the sandbox looked airtight.
+3. The sandbox spike stopped injecting its payload after a refactor and kept reporting success.
+4. `SetVisible` short-circuited on a cached flag, so a hide silently did nothing — caught only
+   because the spike had a control case that forced the window visible behind its back.
+5. A parser fixture written from prose would have tested the parser against that reading.
+
+**Therefore:** every configuration matrix carries a control case that is expected to fail;
+every fixture comes from the vendor's own artifact, not from recall; and after writing a test
+for a real bug, break the code on purpose and confirm the test fails. The AIDA64 terminator
+test was mutation-checked this way (3 failures on mutation, 0 after restore).
+
+## Things that will bite you, learned the hard way here
+
+- **`WM_NCHITTEST` must return `HTCLIENT`, not `HTNOWHERE`.** `HTNOWHERE` means "no part of
+  the window", so no client mouse message is generated and every interactive widget is
+  silently dead. Immovability comes from having no `WS_CAPTION`/`WS_THICKFRAME` and from
+  swallowing `SC_MOVE`/`SC_SIZE`.
+- **`HTTRANSPARENT` cannot pass clicks to another process.** Cross-process click-through is
+  `WS_EX_LAYERED | WS_EX_TRANSPARENT`, all-or-nothing per window — hence the cursor-polled
+  state machine in `WidgetOverlay`.
+- **Hiding a window does not hide the windows it owns.** Only *minimising* does. The widget
+  overlay is a separate top-level window; `SetPanelVisible` must drive it explicitly.
+- **`SWP_SHOWWINDOW` un-hides.** `Follow()` carries it, so any geometry change while hidden
+  resurrected the band over a fullscreen game. It is now conditional on intended visibility.
+- **`WM_CAPTURECHANGED` (0x0215) is outside `WM_MOUSEFIRST..WM_MOUSEHWHEEL`.** Capture can be
+  lost without a button-up; untracked, the held-button flag sticks and click-through freezes
+  forever.
+- **Never gate a "make sure it is hidden" call on cached state.** The cache records intent;
+  it must not authorise the call. A desync turns the hide into a silent no-op.
+- **Poll shared memory by re-opening it.** AIDA64 recreates its section on restart, and a
+  cached mapping stays valid onto the dead one — never faulting, never updating.
+- **A popover cannot dismiss on focus loss.** The panel is `WS_EX_NOACTIVATE`, so no
+  `WM_KILLFOCUS` arrives. WPF also raises `Deactivated` *during* `Show()` for a window owned
+  by a non-activating owner. `PopoverWindow.Dismiss()` guards on activation-happened plus a
+  settle delay, and is idempotent because `Deactivated` fires again during teardown.
+- **Do not set `Owner` on the popover.** A `WS_EX_NOACTIVATE` owner stops the owned window
+  activating properly.
+- **LibreHardwareMonitor returns 0, not null, for ring0 sensors it cannot read.** PawnIO
+  installed + unelevated = `ACCESS_DENIED` = a confident 0 °C CPU. Gated on
+  `PawnIo.IsInstalled && IsElevated`.
+- **Rank GPUs by VRAM.** Naive enumeration puts an integrated Radeon ahead of a discrete card.
+- **Parse vendor numbers with `InvariantCulture`.** Under de-DE, `1.22` volts becomes 122.
+- **`RemoveRegistryValue` in WiX removes on *install*.** It compiles to the RemoveRegistry
+  table. Uninstall-time cleanup needs a custom action conditioned on
+  `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, and impersonated if the value is in HKCU.
+- **`REMOVE="ALL"` is also true during a major upgrade's uninstall half.** Guard anything
+  destructive with `NOT UPGRADINGPRODUCTCODE`.
+- **`System.Drawing` and `System.Windows.Forms` are removed from implicit usings** — they
+  collide with WPF on `Color`, `FontFamily`, `Point`, `Size`, `Application`, `MessageBox`.
+- WPF has no `FontWeights.SemiLight`; use `FontWeight.FromOpenTypeWeight(350)`.
+- A `ScaleTransform` inside `RenderTransform` cannot be a `DataTrigger` target.
 
 ## Sensor service — built and protocol-verified, not yet installed
 
-`src\Cutout.SensorService` is a Worker Service that hosts LibreHardwareMonitorLib as
-LocalSystem and serves a named pipe. Verified by running it as a console app and driving
-the pipe directly: `hello` → ok with `ring0Usable: true`, `enumerate` → 136 sensors,
-`readAll` → 120 live values, unknown verb `readMsr` → refused, malformed JSON → clean
-error rather than a crash.
+`src\Cutout.SensorService` hosts LibreHardwareMonitorLib as LocalSystem behind a named pipe.
+Verified by driving the pipe directly: `hello` → `ring0Usable: true`, `enumerate` → 136
+sensors, `readAll` → 120 live values, unknown verb refused, malformed JSON → clean error.
+The client's server-identity check is verified by execution: run unelevated, the pipe is
+user-owned, and `VerifyServerIsSystem` refuses it — an unelevated impostor cannot produce a
+SYSTEM-owned pipe.
 
-The client's server-identity check is also verified by execution: run unelevated, the
-pipe is owned by the interactive user rather than LocalSystem, and
-`SensorServiceClient.VerifyServerIsSystem` refuses it. That is the anti-squatting
-property — an unelevated impostor cannot produce a SYSTEM-owned pipe.
+`tools\Install-SensorService.ps1` is **written and validated but never executed** — running
+it needs elevation and would have prompted UAC during the user's game. Validated: parses
+clean, the elevation guard fires, and the SDDL round-trips with the Interactive Users mask at
+`0x2009D` (START granted, STOP and WRITE_DAC denied).
 
-Two bugs this testing caught:
-- `PipeSecurity.SetOwner(SYSTEM)` needs `SeRestorePrivilege` and fails at
-  `CreateNamedPipe`, not at `SetOwner`, so it cannot be caught locally. The owner is now
-  left to default to the creator, which is SYSTEM for a real service and the user for a
-  console run — which is precisely the signal the client wants.
-- `SensorVerb` needs `JsonStringEnumConverter`. Without it every request deserialised as
-  malformed. Ordinals would also be a poor choice for a privilege boundary, since adding
-  an enum member would silently change the meaning of existing values.
-
-`SensorServiceProvider` (host side) is **done**. It shares the `sensor:` scheme with the
-in-process provider on purpose — the in-process one drops ring0 sensors it cannot read and
-this one contributes exactly those, so an address like
-`sensor:cpu.core-tctl-tdie.temperature` is identical whether or not the service exists.
-Both failure paths are verified by running them: with no service the absence is logged
-once and every other tier is unaffected; with an untrusted (user-owned) pipe the client
-refuses and says so.
-
-`tools\Install-SensorService.ps1` is **written and validated but never executed**, because
-running it needs elevation and would have prompted UAC during the user's game. Validated:
-parses clean, the elevation guard fires correctly when unelevated, and the service SDDL
-round-trips through `CommonSecurityDescriptor` with the Interactive Users mask at
-`0x2009D` — `SERVICE_START` granted, `SERVICE_STOP` and `WRITE_DAC` denied. That is the
-property that lets the unelevated panel start the service on demand without a UAC prompt
-while not letting a user stop it or rewrite its permissions.
-
-**To finish the sensor tier:** publish, then run the installer elevated once, then confirm
-`sensor:cpu.*.temperature` appears in `--sensors` and resolves in the app. Everything
-before that step is built and verified.
+**To finish the tier:** publish, run the installer elevated once, confirm
+`sensor:cpu.*.temperature` appears in `--sensors`.
 
 ## Still open
 
-In dependency order, per PLAN §14: A2b window abstraction → A1/A2 composition spike with
-the widened exit criteria → A3 input pump + minimal bridge → A4 click-through state machine
-→ B1–B5 widget runtime (per-widget origins, host-served CSP, capability manifest) →
-§4 gesture-bound action dispatch → D layout engine (track flow with `full`/`compact`
-variants) → A5–A7 → F bundled widgets → C3/C4 shell and file providers → E first-run and
-on-canvas edit mode → G1+C1 MSI and sensor service together → G2/G3.
-
-Known gaps in existing code, from the architecture review, still unfixed:
+- **AIDA64 provider is unverified end to end.** AIDA64 is not installed here. The format is
+  FinalWire's own and the reader is tested against their published example through the real
+  mapping APIs, but no live producer has been read. See ADR 0004.
+- **HWiNFO deliberately not implemented** — SDK unreachable behind Cloudflare, and its layout
+  is a packed struct that fails silently at wrong offsets. ADR 0004 records the decision and
+  what would change it.
+- **No accessibility work.** A composition-hosted WebView2 has no HWND, so `WM_GETOBJECT`
+  must be wired to the controller's automation provider or the panel is invisible to Narrator.
+  This is the largest remaining functional gap.
+- **Shell and script action bindings** are designed (PLAN §2) and not shipped: they need the
+  per-item review UI where the user enables each one. A test asserts no spelling of one
+  parses until then.
+- **No in-app widget install/browse.** Widgets are a folder drop.
+- `ApplyReloadedConfig` rebuilds a panel on any fingerprint change; `AppBarManager.UpdateGeometry`
+  exists and is unused by the reload path, which is the real fix for thickness changes.
 - Secrets are loaded once in `HttpProvider`'s constructor; no hot reload.
-- `ApplyReloadedConfig` rebuilds a panel on any fingerprint change. The settings thickness
-  slider works around this by applying on release, but an in-place geometry path
-  (`AppBarManager.UpdateGeometry` exists and is unused by reload) is the real fix.
-- No accessibility work at all. A composition-hosted WebView2 has no HWND, so `WM_GETOBJECT`
-  must be wired to the controller's automation provider or the panel is invisible to
-  Narrator.
+- Idle run >30 min, 150%/200% DPI, and physical monitor replug are still unexercised.
