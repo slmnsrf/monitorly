@@ -81,7 +81,14 @@ public sealed class WidgetRegistry
     /// cannot silently overwrite changes they made. A widget folder that already exists
     /// is never touched, for the same reason.
     /// </summary>
-    private void SeedBundledWidgets()
+    /// <summary>
+    /// Called by the application before scanning. Deliberately not part of
+    /// <see cref="Scan"/>: installing content is an app concern, discovery is not, and
+    /// folding them together meant every test that scanned a temp folder silently
+    /// received the six bundled widgets too — which turned "this bad widget is rejected,
+    /// so nothing loaded" assertions into failures.
+    /// </summary>
+    public void InstallBundledWidgets()
     {
         var bundled = Path.Combine(AppContext.BaseDirectory, "widgets");
         if (!Directory.Exists(bundled)) return;
@@ -146,8 +153,6 @@ public sealed class WidgetRegistry
 
     public void Scan()
     {
-        SeedBundledWidgets();
-
         _widgets.Clear();
         _rejected.Clear();
 

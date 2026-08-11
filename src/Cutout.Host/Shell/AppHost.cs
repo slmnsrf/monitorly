@@ -247,9 +247,12 @@ public sealed class AppHost : IAsyncDisposable
         // an empty band.
         if (string.Equals(panelConfig.Renderer, "widgets", StringComparison.OrdinalIgnoreCase))
         {
-            _widgetRegistry ??= new Widgets.WidgetRegistry(_appDataDir);
-            if (_widgetRegistry.Widgets.Count == 0 && _widgetRegistry.Rejected.Count == 0)
+            if (_widgetRegistry is null)
+            {
+                _widgetRegistry = new Widgets.WidgetRegistry(_appDataDir);
+                _widgetRegistry.InstallBundledWidgets();
                 _widgetRegistry.Scan();
+            }
 
             _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
             {
