@@ -47,6 +47,21 @@ public sealed class PanelConfig
     /// <summary>fluent | instrument | terminal | ambient. Fluent follows the OS theme.</summary>
     public string Template { get; set; } = "fluent";
 
+    /// <summary>
+    /// native | widgets.
+    ///
+    /// <c>native</c> renders the built-in WPF tiles: no WebView2, no browser process,
+    /// lowest cost, and it always works. <c>widgets</c> renders HTML widgets from
+    /// %AppData%\Cutout\widgets in a composition-hosted WebView2 with a transparent
+    /// background.
+    ///
+    /// Native is the default deliberately. It is the fallback whenever the WebView2
+    /// runtime is missing, the renderer fails to initialise, or the browser process
+    /// dies — so making it the default means the panel's baseline behaviour is the
+    /// behaviour that cannot fail.
+    /// </summary>
+    public string Renderer { get; set; } = "native";
+
     /// <summary>hide | reassertTopmost | ignore (spec 3.2).</summary>
     public FullscreenPolicy FullscreenPolicy { get; set; } = FullscreenPolicy.ReassertTopmost;
 

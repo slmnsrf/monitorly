@@ -309,7 +309,8 @@ public partial class PanelWindow : Window
 
         // The AppBar re-places the window in physical pixels after registration, so the
         // realised size is the only reliable input to the layout.
-        SizeChanged += (_, _) => ApplyLayout();
+        SizeChanged += (_, _) => { ApplyLayout(); SyncOverlay(); };
+        LocationChanged += (_, _) => SyncOverlay();
 
         ApplyWindowStyles();
         ApplyCornerPreference();
@@ -333,6 +334,63 @@ public partial class PanelWindow : Window
         }
 
         Log.Info($"[{_config.Id}] panel initialised on {_monitor}");
+    }
+
+    // --------------------------------------------------------- widget renderer
+
+    private WidgetOverlay? _overlay;
+
+    /// <summary>
+    /// Switches this panel to the HTML widget renderer if configured and possible.
+    ///
+    /// Failure is never fatal: the native renderer is already showing live data by the
+    /// time this runs, so a missing WebView2 runtime, an uninstalled widget or a browser
+    /// that will not start leaves the user with a working panel rather than a blank band.
+    /// </summary>
+    public async Task TryStartWidgetRendererAsync(Widgets.WidgetRegistry registry, string appDataDir)
+    {
+        if (!string.Equals(_config.Renderer, "widgets", StringComparison.OrdinalIgnoreCase)) return;
+        if (_overlay is not null) return;
+
+        var rect = _appBar?.CurrentRect ?? default;
+        if (rect.Width <= 0 || rect.Height <= 0)
+        {
+            // No reservation (floating mode); use the window's own placement instead.
+            NativeMethods.GetWindowRect(_hwnd, out rect);
+        }
+
+        var overlay = new WidgetOverlay(_config, registry, appDataDir);
+        var themeJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            accent = _activeTheme?.Accent.ToString(),
+            ink = _activeTheme?.Ink.ToString(),
+            surface = _activeTheme?.Surface.ToString(),
+            uppercaseLabels = _activeTheme?.UppercaseLabels ?? true
+        });
+
+        if (await overlay.TryStartAsync(_hwnd, rect, _monitor, themeJson))
+        {
+            _overlay = overlay;
+            // Hide the native tiles only once the widget renderer is genuinely up, so
+            // there is never a frame where the panel shows nothing.
+            NativeHost.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            await overlay.DisposeAsync();
+        }
+    }
+
+    public Task PushToWidgetsAsync(IReadOnlyList<Providers.ProviderValue> changed) =>
+        _overlay?.PushValuesAsync(changed) ?? Task.CompletedTask;
+
+    /// <summary>Keeps the widget overlay aligned after any geometry change.</summary>
+    private void SyncOverlay()
+    {
+        if (_overlay is null) return;
+        var rect = _appBar?.CurrentRect ?? default;
+        if (rect.Width <= 0 || rect.Height <= 0) NativeMethods.GetWindowRect(_hwnd, out rect);
+        _overlay.Follow(rect);
     }
 
     // ------------------------------------------------------------ window styles
@@ -561,6 +619,17 @@ public partial class PanelWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        ClosePopover();
+
+        if (_overlay is not null)
+        {
+            // Fire and forget on close: the overlay owns a browser process whose teardown
+            // must not block the panel's own shutdown, which has to reach ABM_REMOVE.
+            var overlay = _overlay;
+            _overlay = null;
+            _ = overlay.DisposeAsync().AsTask();
+        }
+
         _appBar?.Dispose();
         _appBar = null;
         _source?.RemoveHook(WndProc);

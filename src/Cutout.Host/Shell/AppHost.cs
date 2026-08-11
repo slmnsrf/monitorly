@@ -42,6 +42,7 @@ public sealed class AppHost : IAsyncDisposable
 
     private DispatcherTimer? _topologyDebounce;
     private SystemMessageWindow? _messageWindow;
+    private Widgets.WidgetRegistry? _widgetRegistry;
     private bool _displayOff;
     private bool _sessionLocked;
 
@@ -177,7 +178,13 @@ public sealed class AppHost : IAsyncDisposable
         _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             foreach (var panel in _panels.Values)
+            {
                 panel.ViewModel.ApplyValues(changed);
+
+                // Widgets get the same batch. Fire and forget: pushing into the browser
+                // is async and must not stall the UI-thread update for the native tiles.
+                _ = panel.PushToWidgetsAsync(changed);
+            }
         });
     }
 
@@ -217,6 +224,22 @@ public sealed class AppHost : IAsyncDisposable
         var panel = new PanelWindow(panelConfig, monitor, vm);
         panel.WidgetActivated += (_, tile) => OnWidgetActivated(panel, panelConfig, tile);
         panel.Show();
+
+        // Attempted after Show so the native renderer is already on screen with live data.
+        // If the widget renderer cannot start, the user keeps a working panel rather than
+        // an empty band.
+        if (string.Equals(panelConfig.Renderer, "widgets", StringComparison.OrdinalIgnoreCase))
+        {
+            _widgetRegistry ??= new Widgets.WidgetRegistry(_appDataDir);
+            if (_widgetRegistry.Widgets.Count == 0 && _widgetRegistry.Rejected.Count == 0)
+                _widgetRegistry.Scan();
+
+            _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
+            {
+                try { await panel.TryStartWidgetRendererAsync(_widgetRegistry, _appDataDir); }
+                catch (Exception ex) { Log.Error($"[{panelConfig.Id}] widget renderer start failed", ex); }
+            });
+        }
 
         _panels[panelConfig.Id] = panel;
 
