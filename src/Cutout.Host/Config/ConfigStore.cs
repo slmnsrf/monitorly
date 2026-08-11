@@ -88,6 +88,13 @@ public sealed class ConfigStore : IDisposable
                 return new ConfigLoadResult(null, errors);
 
             Current = cfg;
+
+            // Also set here, not only on the seed path. Without this a config that loaded
+            // normally and was then deleted still looked like first run, and the user's
+            // configuration was silently replaced with defaults — which is the exact
+            // failure the flag was added to prevent.
+            _hasLoadedOnce = true;
+
             return new ConfigLoadResult(cfg, []);
         }
         catch (JsonException jx)
