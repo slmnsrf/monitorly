@@ -442,6 +442,30 @@ public sealed class WidgetOverlay : IAsyncDisposable
     private static (double X, double Y) PointFrom(nint lParam) =>
         (unchecked((short)(lParam & 0xFFFF)), unchecked((short)((lParam >> 16) & 0xFFFF)));
 
+    /// <summary>
+    /// Puts the overlay back above the panel it belongs to.
+    ///
+    /// Being an owned window is not enough. Windows keeps an owned window above its owner
+    /// as windows are created and activated, but an explicit
+    /// <c>SetWindowPos(owner, HWND_TOPMOST, …)</c> raises the owner to the top of the
+    /// topmost band and leaves the overlay below it. <c>SWP_NOOWNERZORDER</c> does not
+    /// help: it protects the owner <i>of</i> the window being moved, and the panel has
+    /// none — the overlay is the owned side.
+    ///
+    /// That is not a theoretical ordering: the panel is opaque, so it covers the overlay
+    /// completely, and the band goes blank while everything behind it keeps working
+    /// perfectly. The fullscreen watcher re-asserts topmost on every state change, so on a
+    /// machine that games this happens within minutes and never recovers.
+    /// </summary>
+    public void ReassertAbovePanel()
+    {
+        if (_hwnd == 0 || !_visible) return;
+
+        NativeMethods.SetWindowPos(
+            _hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+            Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+    }
+
     /// <summary>Forgets an instance that is no longer configured on this panel.</summary>
     public void ForgetInstance(string instanceId) => _host?.ForgetInstance(instanceId);
 

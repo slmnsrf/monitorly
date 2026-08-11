@@ -555,11 +555,22 @@ public partial class PanelWindow : Window
             Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
     }
 
-    /// <summary>Re-assert topmost without activating. Used by the fullscreen policy.</summary>
+    /// <summary>
+    /// Re-assert topmost without activating. Used by the fullscreen policy.
+    ///
+    /// The overlay has to be raised afterwards or this hides it. Raising this window puts
+    /// it at the top of the topmost band — above the overlay it owns — and the panel is
+    /// opaque, so the widgets disappear behind their own background. The fullscreen watcher
+    /// calls this on every state change, so on a machine where anything goes fullscreen the
+    /// band goes blank within minutes and stays that way, with nothing wrong in the log and
+    /// every widget still running.
+    /// </summary>
     public void ReassertTopmost()
     {
         NativeMethods.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0,
             Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER);
+
+        _overlay?.ReassertAbovePanel();
     }
 
     /// <summary>

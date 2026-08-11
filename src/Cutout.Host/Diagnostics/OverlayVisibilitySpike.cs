@@ -136,11 +136,17 @@ public static class OverlayVisibilitySpike
 
         // A stand-in owner, so the spike exercises WidgetOverlay itself rather than the
         // whole PanelWindow -- the question is about the overlay's own window handling.
+        // Visible and opaque, like the real panel. An invisible owner would make step 1b
+        // meaningless: the whole failure is that the panel's own background covers the
+        // overlay when the owner is raised, and an owner that paints nothing cannot cover
+        // anything. A stand-in that cannot reproduce the failure is not a stand-in.
         var owner = NativeMethods.CreateWindowEx(
-            (uint)(Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE),
+            (uint)(Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOPMOST),
             "Button", "CutoutVisibilitySpikeOwner",
-            (uint)Win32.WS_POPUP,
+            (uint)(Win32.WS_POPUP | Win32.WS_VISIBLE),
             rect.Left, rect.Top, rect.Width, rect.Height, 0, 0, 0, 0);
+
+        NativeMethods.ShowWindow(owner, Win32.SW_SHOWNOACTIVATE);
 
         var overlay = new WidgetOverlay(config, registry, hostData, dispatcher);
 
@@ -179,6 +185,26 @@ public static class OverlayVisibilitySpike
 
             // 1. Baseline. If this fails the rest measures nothing.
             Check("1. visible after start", NativeMethods.IsWindowVisible(hwnd));
+
+            // 1b. Does the overlay survive the owner being re-raised?
+            //
+            //     This is the bug that reached the user. Being an owned window is not
+            //     enough: an explicit SetWindowPos(owner, HWND_TOPMOST) lifts the owner to
+            //     the top of the topmost band and leaves the overlay beneath it, where the
+            //     opaque panel covers it completely. The fullscreen watcher does exactly
+            //     that on every state change, so the band went blank within minutes on a
+            //     machine that games — with every widget still running, no error logged,
+            //     and every other check here passing.
+            NativeMethods.SetWindowPos(owner, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER);
+            overlay.ReassertAbovePanel();
+            await Task.Delay(400);
+
+            var afterRaise = SampleRegion(rect);
+            Check("1b. still painting after the owner re-asserts topmost",
+                  FractionDifferent(shown, afterRaise) < 0.35,
+                  $"{FractionDifferent(shown, afterRaise):P0} of pixels changed " +
+                  "<- a large change means the owner covered the overlay");
 
             // 2. The fix itself.
             overlay.SetVisible(false);
