@@ -130,6 +130,100 @@ public class ApprovalStoreTests : IDisposable
     }
 }
 
+/// <summary>
+/// The gate, observed gating.
+///
+/// Everything else about approvals is a property of a dictionary. These are the only tests
+/// that watch the decision that matters — whether <c>cmd.exe</c> starts — and they assert on
+/// a file the command itself creates, which cannot be faked by the code under test. The
+/// unapproved case is not an extra: it is the control that gives the approved case meaning.
+/// Without it, a Run() that always returned "refused" would look identical to a working gate.
+/// </summary>
+public class CommandRunnerTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(
+        Path.GetTempPath(), "cutout-runner-tests", Guid.NewGuid().ToString("n"));
+
+    private string ProbePath => Path.Combine(_dir, "ran.txt");
+    private string Command => $"echo ok> \"{ProbePath}\"";
+
+    public CommandRunnerTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, recursive: true); } catch { /* temp */ }
+    }
+
+    [Fact]
+    public void An_unapproved_command_does_not_run()
+    {
+        var outcome = CommandRunner.Run(new ApprovalStore(_dir), "p", "w", "go", Command);
+
+        Assert.False(outcome.Ran);
+        Assert.Contains("not been approved", outcome.Reason);
+        Assert.False(File.Exists(ProbePath), "an unapproved command started a process");
+    }
+
+    [Fact]
+    public void An_approved_command_runs()
+    {
+        var approvals = new ApprovalStore(_dir);
+        approvals.Approve(ApprovalStore.IdFor("p", "w", "go", Command), "p/w/go", Command);
+
+        var outcome = CommandRunner.Run(approvals, "p", "w", "go", Command);
+
+        Assert.True(outcome.Ran, outcome.Reason);
+        outcome.Process!.WaitForExit(15_000);
+
+        Assert.True(File.Exists(ProbePath),
+            "the approved command reported as started but produced nothing");
+    }
+
+    [Fact]
+    public void Approving_one_command_does_not_run_a_different_one()
+    {
+        // The failure this rules out: an approval keyed on something coarser than the
+        // command text -- the action id, say -- would let an edited binding inherit it.
+        var approvals = new ApprovalStore(_dir);
+        approvals.Approve(ApprovalStore.IdFor("p", "w", "go", "echo something-else"),
+                          "p/w/go", "echo something-else");
+
+        var outcome = CommandRunner.Run(approvals, "p", "w", "go", Command);
+
+        Assert.False(outcome.Ran);
+        Assert.False(File.Exists(ProbePath));
+    }
+
+    [Fact]
+    public void Approving_for_one_widget_does_not_run_it_for_another()
+    {
+        var approvals = new ApprovalStore(_dir);
+        approvals.Approve(ApprovalStore.IdFor("p", "w1", "go", Command), "p/w1/go", Command);
+
+        var outcome = CommandRunner.Run(approvals, "p", "w2", "go", Command);
+
+        Assert.False(outcome.Ran);
+        Assert.False(File.Exists(ProbePath));
+    }
+
+    [Fact]
+    public void Withdrawing_stops_a_previously_running_command()
+    {
+        var approvals = new ApprovalStore(_dir);
+        var id = ApprovalStore.IdFor("p", "w", "go", Command);
+        approvals.Approve(id, "p/w/go", Command);
+
+        CommandRunner.Run(approvals, "p", "w", "go", Command).Process?.WaitForExit(15_000);
+        Assert.True(File.Exists(ProbePath));
+
+        File.Delete(ProbePath);
+        approvals.Revoke(id);
+
+        Assert.False(CommandRunner.Run(approvals, "p", "w", "go", Command).Ran);
+        Assert.False(File.Exists(ProbePath), "a withdrawn command still ran");
+    }
+}
+
 /// <summary>Shell bindings parse, and parsing is deliberately not permission.</summary>
 public class ShellBindingTests
 {

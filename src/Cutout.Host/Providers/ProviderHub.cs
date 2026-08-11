@@ -105,9 +105,16 @@ public sealed class ProviderHub : IAsyncDisposable
     private readonly object _catalogGate = new();
     private Task<IReadOnlyDictionary<string, AddressInfo>>? _catalogBuild;
 
+    /// <summary>
+    /// Bumped by every invalidation, so a build that started before one can tell that its
+    /// result is already out of date rather than caching it over the top.
+    /// </summary>
+    private int _catalogGeneration;
+
     private IReadOnlyDictionary<string, AddressInfo> BuildCatalogLocked()
     {
         {
+            var generation = _catalogGeneration;
             var map = new Dictionary<string, AddressInfo>(StringComparer.OrdinalIgnoreCase);
             foreach (var provider in _providers)
             {
@@ -131,7 +138,14 @@ public sealed class ProviderHub : IAsyncDisposable
 
             Log.Info($"Address catalog built: {map.Count} address(es), " +
                      $"{map.Values.Count(v => !v.Available)} unavailable.");
-            return _catalog = map;
+
+            // Only cache it if nothing invalidated the catalog while this build was
+            // running. The build is not instantaneous -- it walks the hardware tree -- and
+            // a provider that discovers addresses can invalidate at any moment, so without
+            // this the pre-invalidation map is written back afterwards and every later
+            // caller reads it until something unrelated triggers another rebuild.
+            if (generation == _catalogGeneration) _catalog = map;
+            return map;
         }
     }
 
@@ -171,6 +185,9 @@ public sealed class ProviderHub : IAsyncDisposable
             // Also drop any in-flight build: it was started against the state being
             // invalidated, so its result is exactly what the caller must not receive.
             _catalogBuild = null;
+
+            // And tell that build not to cache what it is about to finish computing.
+            _catalogGeneration++;
         }
     }
 

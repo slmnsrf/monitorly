@@ -450,11 +450,10 @@ internal static class Win32
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
 
-    /// <summary>
-    /// Sent when an accessibility client asks a window for its automation provider. A
-    /// window that does not answer it is invisible to Narrator, however much it renders.
-    /// </summary>
-    public const int WM_GETOBJECT = 0x003D;
+    // WM_GETOBJECT (0x003D) is deliberately absent. A handler for it was written, then
+    // removed once reflection over the shipped WebView2 assembly showed the page's
+    // automation provider is not reachable from managed code — see CompositionWebHost.
+    // Leaving the constant behind would invite someone to write that handler again.
 
     // WM_MOUSEACTIVATE results
     public const int MA_ACTIVATE = 1;

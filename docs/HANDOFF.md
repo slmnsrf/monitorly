@@ -4,7 +4,7 @@ Updated 2026-08-12. Read this, then `PLAN.md` §14 for anything still open.
 
 ## State
 
-Build green, 0 warnings. 120 tests pass. 22 commits on `build/cutout-foundation`.
+Build green, 0 warnings. 154 tests pass. 30 commits on `build/cutout-foundation`.
 Config at `%AppData%\Cutout\config.json` — **do not delete it**, see the testing
 constraints below.
 
@@ -30,8 +30,14 @@ Cutout.exe --diagnostics
 Cutout.exe --sensors
 
 # Does hiding the panel hide the widget band, and does it stay hidden and usable?
-# Carries its own control case. Runs on a secondary display only.
-Cutout.exe --spike-visibility
+# Carries its own control case. The optional index picks among NON-PRIMARY displays,
+# so it can never target the primary. Run it at 125% too -- the coordinate-scale
+# check only has teeth on a scaled display.
+Cutout.exe --spike-visibility 0
+Cutout.exe --spike-visibility 1
+
+# Which coordinate space does SendMouseInput want? Refuses to answer at 100%.
+Cutout.exe --spike-pointer 1
 
 # Widget sandbox, attacked rather than asserted.
 Cutout.exe --spike-widgets
@@ -66,7 +72,7 @@ building; it locks the exe.
 ## The lesson this project keeps re-learning
 
 **An instrument built from a plausible understanding passes and proves nothing.** It has
-happened five times:
+happened six times:
 
 1. A spike used the `STATIC` window class, which returns `HTTRANSPARENT` for every message —
    so every configuration passed, *including the control*.
@@ -76,11 +82,19 @@ happened five times:
 4. `SetVisible` short-circuited on a cached flag, so a hide silently did nothing — caught only
    because the spike had a control case that forced the window visible behind its back.
 5. A parser fixture written from prose would have tested the parser against that reading.
+6. `Aida64Provider` reported the right stale paths and its tests passed, while the hub
+   ignored them entirely — a test asserting a property nothing consumed.
 
 **Therefore:** every configuration matrix carries a control case that is expected to fail;
-every fixture comes from the vendor's own artifact, not from recall; and after writing a test
-for a real bug, break the code on purpose and confirm the test fails. The AIDA64 terminator
-test was mutation-checked this way (3 failures on mutation, 0 after restore).
+every fixture comes from the vendor's own artifact, not from recall; a test asserts the
+behaviour a user would notice, not a property some other component is supposed to read; and
+after writing a test for a real bug, break the code on purpose and confirm the test fails.
+
+Mutation-checked so far: the AIDA64 null-terminator handling (3 failures on mutation), the
+hub's staleness path (4), and the command approval gate (4). Each time, restoring the code
+returned the suite to green. A live UI Automation read is the same idea applied to the UI,
+and it found two real bugs the markup looked fine for — a bare "°" announced as a degree
+sign, and every settings row announcing its own type name.
 
 ## Things that will bite you, learned the hard way here
 
@@ -142,20 +156,29 @@ clean, the elevation guard fires, and the SDDL round-trips with the Interactive 
 
 ## Still open
 
+Genuinely blocked, not deferred:
+
 - **AIDA64 provider is unverified end to end.** AIDA64 is not installed here. The format is
   FinalWire's own and the reader is tested against their published example through the real
-  mapping APIs, but no live producer has been read. See ADR 0004.
+  mapping APIs, but no live producer has been read. See ADR 0004. **This is the one thing a
+  user can close in five minutes that nobody here can**: install AIDA64, enable Shared Memory
+  under Preferences → Hardware Monitoring → External Applications, run `--sensors`.
 - **HWiNFO deliberately not implemented** — SDK unreachable behind Cloudflare, and its layout
-  is a packed struct that fails silently at wrong offsets. ADR 0004 records the decision and
-  what would change it.
-- **No accessibility work.** A composition-hosted WebView2 has no HWND, so `WM_GETOBJECT`
-  must be wired to the controller's automation provider or the panel is invisible to Narrator.
-  This is the largest remaining functional gap.
-- **Shell and script action bindings** are designed (PLAN §2) and not shipped: they need the
-  per-item review UI where the user enables each one. A test asserts no spelling of one
-  parses until then.
-- **No in-app widget install/browse.** Widgets are a folder drop.
+  is a packed struct that fails silently at wrong offsets. ADR 0004 records what would change it.
+- **The HTML renderer cannot be made accessible.** The page's automation provider is native-only
+  in the managed WebView2 SDK (verified by reflection). Worked around rather than fixed: a
+  running screen reader keeps the panel on the fully-accessible native renderer. If a future
+  SDK exposes `AutomationProvider`, answering `WM_GETOBJECT` in `WidgetOverlay` is the whole job.
+- **Physical monitor replug** is unexercised. The logic is covered — `MonitorResolverTests`
+  includes the gone-and-returned case and UID matching — but no cable has been pulled.
+- **200% DPI** is unexercised; 100% and 125% are both verified by `--spike-visibility`.
+
+Smaller, and nobody is blocked on them:
+
 - `ApplyReloadedConfig` rebuilds a panel on any fingerprint change; `AppBarManager.UpdateGeometry`
   exists and is unused by the reload path, which is the real fix for thickness changes.
 - Secrets are loaded once in `HttpProvider`'s constructor; no hot reload.
-- Idle run >30 min, 150%/200% DPI, and physical monitor replug are still unexercised.
+- Widget install is a folder drop plus Rescan. There is no gallery or download flow, and
+  there should not be one without a signing story.
+- Script bindings in a language other than the shell (`script:`) are still unimplemented.
+  Shell bindings cover the use case; a second execution surface would need its own gate.

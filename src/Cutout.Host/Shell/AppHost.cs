@@ -537,41 +537,18 @@ public sealed class AppHost : IAsyncDisposable
     /// </summary>
     private void RunShellBinding(PanelConfig panelConfig, Widgets.WidgetActionRequest request, string command)
     {
-        var id = Widgets.ApprovalStore.IdFor(
-            panelConfig.Id, request.InstanceId, request.ActionId, command);
+        if (_approvals is not { } approvals) return;
 
-        if (_approvals?.IsApproved(id) != true)
-        {
-            Log.Warn($"[{panelConfig.Id}] widget '{request.InstanceId}' action " +
-                     $"'{request.ActionId}' is bound to a command that has not been approved. " +
-                     $"Refused. Approve it in Settings > Commands: " +
-                     $"{Widgets.ApprovalStore.Summarise(command)}");
+        var outcome = Widgets.CommandRunner.Run(
+            approvals, panelConfig.Id, request.InstanceId, request.ActionId, command);
 
-            _tray?.ShowMessage("Command needs approval",
-                $"'{request.ActionId}' is bound to a command Cutout has not been allowed to " +
-                "run. Open Settings > Commands to review it.");
-            return;
-        }
+        if (outcome.Ran) return;
 
-        try
-        {
-            // cmd /c, because a binding is a command line -- pipes, redirection and
-            // built-ins are the point of choosing shell over a URL. Never elevated: the UI
-            // host runs asInvoker and must stay there (ADR 0002).
-            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c {command}")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            };
-
-            System.Diagnostics.Process.Start(psi);
-            Log.Info($"[{panelConfig.Id}] ran approved command for '{request.ActionId}'.");
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"Command for '{request.ActionId}' failed to start.", ex);
-        }
+        // Loud, not silent. A click that does nothing is indistinguishable from a broken
+        // widget, and the user cannot find the review UI without being told it exists.
+        _tray?.ShowMessage("Command needs approval",
+            $"'{request.ActionId}' is bound to a command Cutout has not been allowed to " +
+            "run. Open Settings > Commands to review it.");
     }
 
     /// <summary>Every shell binding in config, whether approved or not, for the review UI.</summary>
