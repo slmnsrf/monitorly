@@ -536,23 +536,73 @@ public partial class SettingsWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        name.Children.Add(new TextBlock
+        // What this cell shows, chosen here rather than on another screen. Assigning
+        // content used to mean selecting a cell, walking to Widgets, walking to Data,
+        // and coming back — four screens to answer one question about one cell.
+        var (face, subtitle) = Describe(widget, info, address);
+
+        var picker = new ValuePicker(
+            _host.Hub?.CatalogIfBuilt?.Values.ToList() ?? [],
+            a => _host.Hub?.Get(a),
+            AnimationPresets,
+            face, subtitle, Resources)
         {
-            Text = info?.DisplayName ?? widget.InstanceId,
-            FontSize = 12.5,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        name.Children.Add(new TextBlock
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var cellId = widget.InstanceId;
+        picker.Chosen += (_, content) => ApplyCellContent(cellId, content);
+
+        Grid.SetColumn(picker, 0);
+        grid.Children.Add(picker);
+
+        // How it draws it — only for cells showing a reading. Weather, media and
+        // animation are their own presentation, so the choice would be a menu of one.
+        var presentations = _host.WidgetRegistry.Widgets.Values
+            .Where(w => w.Manifest.Presentation)
+            .OrderBy(w => w.Manifest.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (presentations.Any(w =>
+                string.Equals(w.Manifest.Id, widget.WidgetId, StringComparison.OrdinalIgnoreCase)))
         {
-            Text = address is null ? $"{widget.WidgetId} · unbound" : $"{widget.WidgetId} · {address}",
-            Style = (Style)FindResource("Mono"),
-            FontSize = 10.5,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        Grid.SetColumn(name, 0);
-        grid.Children.Add(name);
+            var method = new ComboBox
+            {
+                Width = 118,
+                Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "How this value is drawn."
+            };
+
+            foreach (var w in presentations)
+                method.Items.Add(new ComboBoxItem { Content = w.Manifest.Name, Tag = w.Manifest.Id });
+
+            method.SelectedIndex = Math.Max(0, presentations.FindIndex(w =>
+                string.Equals(w.Manifest.Id, widget.WidgetId, StringComparison.OrdinalIgnoreCase)));
+
+            method.SelectionChanged += (_, _) =>
+            {
+                if (_building || method.SelectedItem is not ComboBoxItem { Tag: string widgetId }) return;
+
+                EditPanel($"{cellId} draws as a {widgetId}.", panel =>
+                {
+                    var live = Find(panel, cellId);
+                    if (live is null ||
+                        string.Equals(live.WidgetId, widgetId, StringComparison.OrdinalIgnoreCase)) return false;
+
+                    live.WidgetId = widgetId;
+                    return true;
+                });
+
+                BuildPanelsTab();
+                RefreshWidgetList();
+            };
+
+            Grid.SetColumn(method, 1);
+            grid.Children.Add(method);
+        }
 
         // Applied on Enter or when focus leaves, never per keystroke: every apply
         // re-registers the AppBar, and typing "40" through "4" would resize the desktop
@@ -605,7 +655,7 @@ public partial class SettingsWindow : Window
             Commit();
         };
 
-        Grid.SetColumn(share, 1);
+        Grid.SetColumn(share, 2);
         grid.Children.Add(share);
 
         var border = new CheckBox
@@ -619,10 +669,122 @@ public partial class SettingsWindow : Window
         border.Checked += (_, _) => SetBorder(id, true);
         border.Unchecked += (_, _) => SetBorder(id, false);
 
-        Grid.SetColumn(border, 2);
+        Grid.SetColumn(border, 3);
         grid.Children.Add(border);
 
         return grid;
+    }
+
+    private static readonly string[] AnimationPresets =
+        ["aurora", "starfield", "waves", "ember", "grid", "pulse"];
+
+    private static WidgetInstance? Find(PanelConfig panel, string instanceId) =>
+        panel.Widgets.FirstOrDefault(w =>
+            string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>How a cell describes itself on its picker button.</summary>
+    private static (string Face, string Subtitle) Describe(
+        WidgetInstance widget, AddressInfo? info, string? address) => widget.WidgetId.ToLowerInvariant() switch
+    {
+        "media" => (widget.GetString("mode") switch
+        {
+            "gif" => "GIF",
+            "video" => "Video",
+            _ => "Image/s"
+        }, MediaSubtitle(widget)),
+
+        "animation" => ("Animation", widget.GetString("preset") ?? "aurora"),
+
+        _ => address is null
+            ? ("Nothing yet", "click to choose")
+            : (info?.DisplayName ?? address, address)
+    };
+
+    private static string MediaSubtitle(WidgetInstance widget)
+    {
+        if (!widget.Settings.TryGetValue("sources", out var raw) ||
+            raw.ValueKind != System.Text.Json.JsonValueKind.Array) return "no file chosen";
+
+        var count = raw.GetArrayLength();
+        return count switch
+        {
+            0 => "no file chosen",
+            1 => raw[0].GetString() ?? "1 file",
+            _ => $"{count} files, rotating"
+        };
+    }
+
+    /// <summary>
+    /// Applies what the user picked for a cell.
+    ///
+    /// Changing kind rewrites the cell wholesale — inputs and settings both — because the
+    /// leftovers of the previous kind are never harmless: a media cell that kept a `label`
+    /// from the sensor it used to be captions someone's photograph with "GPU CORE TEMP".
+    /// </summary>
+    private void ApplyCellContent(string instanceId, CellContent content)
+    {
+        if (content.Kind is CellKind.Images or CellKind.Gif or CellKind.Video)
+        {
+            ChooseMedia(instanceId, content.Kind);
+            return;
+        }
+
+        if (content.Kind == CellKind.Animation)
+        {
+            EditPanel($"{instanceId} plays {content.Preset}.", panel =>
+            {
+                var live = Find(panel, instanceId);
+                if (live is null) return false;
+
+                live.WidgetId = "animation";
+                live.Inputs.Clear();
+                live.Settings.Clear();
+                live.Settings["preset"] = System.Text.Json.JsonSerializer.SerializeToElement(content.Preset ?? "aurora");
+                return true;
+            });
+
+            BuildPanelsTab();
+            RefreshWidgetList();
+            return;
+        }
+
+        if (content.Address is not { } address) return;
+
+        var info = _host.Hub?.DescribeIfBuilt(address);
+
+        EditPanel($"{instanceId} shows {info?.DisplayName ?? address}.", panel =>
+        {
+            var live = Find(panel, instanceId);
+            if (live is null) return false;
+
+            // Coming back from a media or animation cell there is no presentation to keep,
+            // so one is chosen from what the value is: a percentage or a temperature has a
+            // range worth drawing, anything else does not.
+            var wasReading = _host.WidgetRegistry.Widgets.Values.Any(w =>
+                w.Manifest.Presentation &&
+                string.Equals(w.Manifest.Id, live.WidgetId, StringComparison.OrdinalIgnoreCase));
+
+            if (!wasReading)
+            {
+                live.Settings.Clear();
+                live.WidgetId = info?.Kind is ValueKind.Percentage or ValueKind.Temperature
+                    ? "meter" : "readout";
+            }
+
+            live.Inputs.Clear();
+            live.Inputs["value"] = address;
+
+            // The label and unit described the address it used to read.
+            live.Settings.Remove("label");
+            live.Settings.Remove("unit");
+            live.Settings.Remove("sources");
+            live.Settings.Remove("preset");
+            live.Settings.Remove("mode");
+            return true;
+        });
+
+        BuildPanelsTab();
+        RefreshWidgetList();
     }
 
     private void SetBorder(string instanceId, bool framed)
@@ -992,127 +1154,6 @@ public partial class SettingsWindow : Window
             : $"Added {widget.Manifest.Name}, bound to {address}.");
     }
 
-    private void OnWidgetSelected(object sender, SelectionChangedEventArgs e) => BuildCellEditor();
-
-    /// <summary>
-    /// What the selected cell shows, and how it draws it.
-    ///
-    /// Two separate choices, because they are separate: the value is what you want to
-    /// know, and the presentation is how much room you are willing to give it. The old
-    /// "Toggle meter/text" button conflated them into one button that flipped between
-    /// exactly two of the six installed ways of drawing a number.
-    /// </summary>
-    private void BuildCellEditor()
-    {
-        var stack = new StackPanel();
-        CellEditor.Child = stack;
-
-        if (SelectedWidget is not { } widget)
-        {
-            CellEditor.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        CellEditor.Visibility = Visibility.Visible;
-        _building = true;
-
-        try
-        {
-            widget.Inputs.TryGetValue("value", out var address);
-            var info = address is not null ? _host.Hub?.DescribeIfBuilt(address) : null;
-
-            stack.Children.Add(new TextBlock
-            {
-                Text = widget.InstanceId.ToUpperInvariant(),
-                Style = (Style)FindResource("Eyebrow")
-            });
-
-            // ---- what it shows
-            var shows = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 12) };
-
-            var pick = new Button { Content = "Pick a value…", Margin = new Thickness(10, 0, 0, 0) };
-            pick.Click += (_, _) =>
-            {
-                NavData.IsChecked = true;
-                Status($"Choose a value, then Add to panel replaces {widget.InstanceId}.");
-                _pendingRebindId = widget.InstanceId;
-            };
-            DockPanel.SetDock(pick, Dock.Right);
-            shows.Children.Add(pick);
-
-            shows.Children.Add(new TextBlock
-            {
-                Text = info?.DisplayName ?? address ?? "Nothing yet",
-                FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = address is null
-                    ? (Brush)FindResource("InkDim")
-                    : (Brush)FindResource("Ink")
-            });
-
-            stack.Children.Add(Labelled("Shows", shows));
-
-            // ---- how it draws it
-            var installed = _host.WidgetRegistry.Widgets.Values
-                .Where(w => w.Manifest.Presentation)
-                .OrderBy(w => w.Manifest.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            var isDedicated = !installed.Any(w =>
-                string.Equals(w.Manifest.Id, widget.WidgetId, StringComparison.OrdinalIgnoreCase));
-
-            if (isDedicated)
-            {
-                // Weather draws a sky; an animation draws itself. There is no other way to
-                // render them, so offering a menu of one would be a lie about the choice.
-                stack.Children.Add(Labelled("Draws as", new TextBlock
-                {
-                    Text = $"{widget.WidgetId} — this one has its own presentation.",
-                    Style = (Style)FindResource("Muted"),
-                    Margin = new Thickness(0, 2, 0, 0)
-                }));
-
-                if (string.Equals(widget.WidgetId, "media", StringComparison.OrdinalIgnoreCase))
-                    stack.Children.Add(BuildMediaPicker(widget));
-
-                if (string.Equals(widget.WidgetId, "animation", StringComparison.OrdinalIgnoreCase))
-                    stack.Children.Add(BuildAnimationPicker(widget));
-
-                return;
-            }
-
-            var method = new ComboBox();
-            foreach (var w in installed)
-                method.Items.Add(new ComboBoxItem { Content = w.Manifest.Name, Tag = w.Manifest.Id });
-
-            method.SelectedIndex = Math.Max(0, installed.FindIndex(w =>
-                string.Equals(w.Manifest.Id, widget.WidgetId, StringComparison.OrdinalIgnoreCase)));
-
-            var id = widget.InstanceId;
-            method.SelectionChanged += (_, _) =>
-            {
-                if (_building || method.SelectedItem is not ComboBoxItem { Tag: string widgetId }) return;
-
-                EditPanel($"{id} draws as a {widgetId}.", panel =>
-                {
-                    var live = panel.Widgets.FirstOrDefault(w =>
-                        string.Equals(w.InstanceId, id, StringComparison.OrdinalIgnoreCase));
-                    if (live is null || string.Equals(live.WidgetId, widgetId, StringComparison.OrdinalIgnoreCase))
-                        return false;
-
-                    live.WidgetId = widgetId;
-                    return true;
-                });
-
-                RefreshWidgetList();
-            };
-
-            stack.Children.Add(Labelled("Draws as", method));
-        }
-        finally { _building = false; }
-    }
-
     /// <summary>
     /// Set while the user is off picking a value for a cell that already exists, so the
     /// next Add on the Data screen rebinds that cell instead of appending a new one.
@@ -1128,65 +1169,24 @@ public partial class SettingsWindow : Window
     /// into the user's disk — for every widget, including ones they did not write. Copying
     /// costs a few megabytes and leaves the isolation exactly as it was.
     /// </summary>
-    private UIElement BuildMediaPicker(WidgetInstance widget)
+    private void ChooseMedia(string instanceId, CellKind kind)
     {
-        var stack = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-
-        var current = widget.Settings.TryGetValue("sources", out var raw) &&
-                      raw.ValueKind == System.Text.Json.JsonValueKind.Array
-            ? raw.EnumerateArray().Where(e => e.ValueKind == System.Text.Json.JsonValueKind.String)
-                 .Select(e => e.GetString()!).ToList()
-            : [];
-
-        stack.Children.Add(new TextBlock
+        // The filter follows the kind the user picked. Offering every media type behind
+        // one "Media" button and letting the file extension decide what happens is how you
+        // get someone quietly ending up with a rotating slideshow they asked to be a video.
+        var (title, filter, many) = kind switch
         {
-            Text = current.Count switch
-            {
-                0 => "Nothing chosen yet.",
-                1 => current[0],
-                _ => $"{current.Count} files, rotating."
-            },
-            Style = (Style)FindResource("Muted"),
-            Margin = new Thickness(0, 0, 0, 8)
-        });
+            CellKind.Gif => ("Pick a GIF", "Animated GIF|*.gif|All files|*.*", false),
+            CellKind.Video => ("Pick a video", "Video|*.mp4;*.webm;*.m4v;*.mov|All files|*.*", false),
+            _ => ("Pick one or more pictures",
+                  "Pictures|*.png;*.jpg;*.jpeg;*.webp;*.avif;*.bmp;*.gif|All files|*.*", true)
+        };
 
-        var row = new WrapPanel();
-
-        var choose = new Button { Content = "Choose files…", Margin = new Thickness(0, 0, 6, 0) };
-        choose.Click += (_, _) => ChooseMedia(widget.InstanceId);
-        row.Children.Add(choose);
-
-        if (current.Count > 0)
-        {
-            var clear = new Button { Content = "Clear", Style = (Style)FindResource("Danger") };
-            clear.Click += (_, _) =>
-            {
-                EditPanel($"{widget.InstanceId} shows nothing.", panel =>
-                {
-                    var live = panel.Widgets.FirstOrDefault(w =>
-                        string.Equals(w.InstanceId, widget.InstanceId, StringComparison.OrdinalIgnoreCase));
-                    if (live is null || !live.Settings.Remove("sources")) return false;
-                    return true;
-                });
-
-                BuildCellEditor();
-            };
-            row.Children.Add(clear);
-        }
-
-        stack.Children.Add(row);
-        return stack;
-    }
-
-    private void ChooseMedia(string instanceId)
-    {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Pick images or a video",
-            Multiselect = true,
-            Filter = "Pictures and video|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.avif;*.bmp;*.mp4;*.webm;*.m4v;*.mov|" +
-                     "Pictures|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.avif;*.bmp|" +
-                     "Video|*.mp4;*.webm;*.m4v;*.mov|All files|*.*"
+            Title = title,
+            Multiselect = many,
+            Filter = filter
         };
 
         if (dialog.ShowDialog(this) != true) return;
@@ -1226,58 +1226,30 @@ public partial class SettingsWindow : Window
 
         EditPanel($"{instanceId} shows {names.Count} file(s).", panel =>
         {
-            var live = panel.Widgets.FirstOrDefault(w =>
-                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+            var live = Find(panel, instanceId);
             if (live is null) return false;
 
+            live.WidgetId = "media";
+            live.Inputs.Clear();
+            live.Settings.Clear();
+            live.Settings["mode"] = System.Text.Json.JsonSerializer.SerializeToElement(
+                kind switch { CellKind.Gif => "gif", CellKind.Video => "video", _ => "images" });
             live.Settings["sources"] = System.Text.Json.JsonSerializer.SerializeToElement(names);
+
+            // A picture with a frame round it is a picture cut out of the band. Someone can
+            // turn the frame back on in the same row if they want one.
+            live.Border = false;
             return true;
         });
 
-        BuildCellEditor();
+        BuildPanelsTab();
+        RefreshWidgetList();
     }
 
     private static bool SameFile(string a, string b)
     {
         try { return new FileInfo(a).Length == new FileInfo(b).Length; }
         catch (IOException) { return false; }
-    }
-
-    private UIElement BuildAnimationPicker(WidgetInstance widget)
-    {
-        string[] presets = ["aurora", "starfield", "waves", "ember", "grid", "pulse"];
-        var current = widget.GetString("preset") ?? "aurora";
-
-        var box = new ComboBox { Margin = new Thickness(0, 6, 0, 0) };
-        foreach (var preset in presets)
-            box.Items.Add(new ComboBoxItem
-            {
-                Content = char.ToUpperInvariant(preset[0]) + preset[1..],
-                Tag = preset
-            });
-
-        box.SelectedIndex = Math.Max(0, Array.FindIndex(presets, p =>
-            string.Equals(p, current, StringComparison.OrdinalIgnoreCase)));
-
-        var id = widget.InstanceId;
-        box.SelectionChanged += (_, _) =>
-        {
-            if (_building || box.SelectedItem is not ComboBoxItem { Tag: string preset }) return;
-
-            EditPanel($"{id} plays {preset}.", panel =>
-            {
-                var live = panel.Widgets.FirstOrDefault(w =>
-                    string.Equals(w.InstanceId, id, StringComparison.OrdinalIgnoreCase));
-                if (live is null) return false;
-
-                live.Settings["preset"] = System.Text.Json.JsonSerializer.SerializeToElement(preset);
-                return true;
-            });
-        };
-
-        var stack = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-        stack.Children.Add(Labelled("Animation", box));
-        return stack;
     }
 
     private void OnWidgetUp(object sender, RoutedEventArgs e) => MoveWidget(-1);
