@@ -79,10 +79,13 @@ covers it, and nothing ever has to be moved out of the way.
 ## Install
 
 Grab the MSI from [Releases](../../releases) and run it. That's it — no runtime to
-install first, nothing to configure before it works.
+install first, nothing to configure before it works. You get a desktop icon and a Start
+menu entry.
 
-On first launch Monitorly reserves a strip on your primary display and explains what it
-just did. Move it to another monitor, or another edge, from **tray → Settings → Panel**.
+On first launch Monitorly reserves a strip on your primary display, explains what it just
+did, and registers itself to start when you sign in — which the same window tells you, and
+**Settings → System** turns off. Move the band to another monitor, or another edge, from
+**tray → Settings → Panel**.
 
 > **Uninstalling leaves nothing behind.** Config, logs and widgets live in
 > `%AppData%\Cutout` and the uninstaller removes them; nothing is written to

@@ -64,9 +64,12 @@
         <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Edge}" BorderThickness="0,1,0,0"
                 Padding="0,14,0,0" Margin="0,14,0,0">
             <DockPanel LastChildFill="False">
+                <!-- Startup is on from the first run. Saying so here is the point: an app
+                     that adds itself to startup and lets you find out later is one people
+                     are right to resent, and the switch that turns it off is named. -->
                 <TextBlock DockPanel.Dock="Left" FontSize="11" Foreground="{StaticResource InkDim}"
-                           VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="260"
-                           Text="Monitorly lives in your system tray. Click any widget for more."/>
+                           VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="270"
+                           Text="Monitorly lives in your system tray and starts when you sign in — turn that off under Settings → System."/>
                 <Button DockPanel.Dock="Right" Content="Keep it" Click="OnKeep" MinWidth="110"/>
                 <Button DockPanel.Dock="Right" Content="Remove the band" Click="OnRemove"
                         Margin="0,0,8,0"/>

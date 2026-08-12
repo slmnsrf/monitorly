@@ -19,6 +19,10 @@ public static class StartupRegistration
     private const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "Cutout";
 
+    /// <summary>Where the "we have already applied the default once" mark lives.</summary>
+    private const string SettingsKey = @"Software\Cutout";
+    private const string DefaultedValue = "startupDefaulted";
+
     private static string ExecutablePath =>
         Environment.ProcessPath
         ?? System.Reflection.Assembly.GetEntryAssembly()?.Location
@@ -39,6 +43,44 @@ public static class StartupRegistration
                 return false;
             }
         }
+    }
+
+    /// <summary>
+    /// Turns startup on the first time Monitorly runs, and never again.
+    ///
+    /// On by default because of what this app is: a band that Windows treats as part of the
+    /// desktop furniture is not much use if it is only there on the days you remember to
+    /// launch it, and every comparable panel — the taskbar it borrows its mechanism from
+    /// included — is simply present after you sign in.
+    ///
+    /// <para>
+    /// The mark is a separate value rather than the presence of the Run entry itself,
+    /// because those two states are not the same: a user who turned startup <b>off</b> has
+    /// no Run entry, and so does a user who has never been asked. Without somewhere to
+    /// record that the default has been applied, deleting config.json — which is what makes
+    /// a run count as first — would put the app back into startup against a decision the
+    /// user had already made.
+    /// </para>
+    /// </summary>
+    public static void ApplyDefault()
+    {
+        try
+        {
+            using var settings = Registry.CurrentUser.CreateSubKey(SettingsKey);
+            if (settings is null || settings.GetValue(DefaultedValue) is not null) return;
+
+            settings.SetValue(DefaultedValue, 1, RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            // A machine whose HKCU cannot be written is a machine where startup was never
+            // going to work. Say so once and carry on; the switch on System still works.
+            Log.Debug($"Could not record the startup default: {ex.Message}");
+            return;
+        }
+
+        if (IsEnabled) return;
+        SetEnabled(true);
     }
 
     public static bool SetEnabled(bool enabled)
