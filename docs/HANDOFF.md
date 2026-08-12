@@ -72,7 +72,7 @@ building; it locks the exe.
 ## The lesson this project keeps re-learning
 
 **An instrument built from a plausible understanding passes and proves nothing.** It has
-happened six times:
+happened seven times:
 
 1. A spike used the `STATIC` window class, which returns `HTTRANSPARENT` for every message —
    so every configuration passed, *including the control*.
@@ -84,6 +84,22 @@ happened six times:
 5. A parser fixture written from prose would have tested the parser against that reading.
 6. `Aida64Provider` reported the right stale paths and its tests passed, while the hub
    ignored them entirely — a test asserting a property nothing consumed.
+7. **The worst one.** `--spike-visibility` passed 13/13 against a widget band that was
+   completely invisible to the user. Every check tested a style bit (`IsWindowVisible`) or a
+   layout number (reported rects), and an obscured window satisfies all of them perfectly.
+   It took a screenshot from the user to find it. The spike now samples actual pixels and
+   compares states; nothing else could have caught it.
+
+And the corollary, learned the same evening: **a stand-in that cannot reproduce the failure
+is not a stand-in.** The spike's owner window was invisible, so when the check for "does
+raising the owner cover the overlay" was finally written, it passed against the bug — an
+owner that paints nothing cannot cover anything. The owner is now visible and opaque like
+the real panel, and the check fails when the fix is removed.
+
+**Diagnosing a blank or wrong-looking window: walk the z-order first.** Two of the three
+theories tried on the blank band were wrong, and both cost a build-and-measure cycle.
+`GetTopWindow` + `GetWindow(GW_HWNDNEXT)` filtered to the process, printing rect and
+ex-style, answered it immediately and unambiguously.
 
 **Therefore:** every configuration matrix carries a control case that is expected to fail;
 every fixture comes from the vendor's own artifact, not from recall; a test asserts the
@@ -107,6 +123,24 @@ sign, and every settings row announcing its own type name.
   state machine in `WidgetOverlay`.
 - **Hiding a window does not hide the windows it owns.** Only *minimising* does. The widget
   overlay is a separate top-level window; `SetPanelVisible` must drive it explicitly.
+- **Raising an owner puts it ABOVE the window it owns.** Ownership keeps an owned window on
+  top through creation and activation, not through an explicit
+  `SetWindowPos(owner, HWND_TOPMOST, …)`. `SWP_NOOWNERZORDER` does not help — it protects
+  the owner *of* the window being moved, and the panel has none. This is what made the band
+  go blank: the opaque panel covered its own overlay, with every widget still running and
+  nothing in the log. `PanelWindow.ReassertTopmost` must re-raise the overlay afterwards,
+  and the fullscreen watcher calls it constantly, so this reproduces within minutes on a
+  machine where anything goes fullscreen.
+- **In composition hosting the host owns `CoreWebView2Controller.IsVisible`.** The browser
+  has no window to notice with. Leave it true and a hidden panel still renders and
+  composites frames nobody can see.
+- **A DirectComposition device is lost silently.** After a GPU reset the visual tree still
+  exists, `Commit()` still returns S_OK, and nothing reaches the screen again.
+  `CheckDeviceState` is the only way to find out.
+- **A layered window is never displayed** until `SetLayeredWindowAttributes` or
+  `UpdateLayeredWindow` supplies its content. `WS_EX_LAYERED | WS_EX_TRANSPARENT` is the
+  usual click-through recipe, but only `WS_EX_TRANSPARENT` does that work, and
+  DirectComposition supplies the alpha the other flag was for.
 - **`SWP_SHOWWINDOW` un-hides.** `Follow()` carries it, so any geometry change while hidden
   resurrected the band over a fullscreen game. It is now conditional on intended visibility.
 - **`WM_CAPTURECHANGED` (0x0215) is outside `WM_MOUSEFIRST..WM_MOUSEHWHEEL`.** Capture can be
