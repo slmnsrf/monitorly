@@ -74,7 +74,10 @@ cutout.onData(d => {
   const colour = gradeColour(n, warn, critical);
   tempValue.style.color = colour;
   tempUnit.style.color = colour;
-  card.classList.toggle('hot', n >= critical);
+  // Never 'hot': the kit owns that class for "the pointer is over this card", and
+  // reusing it here meant every temperature push below the threshold stripped the
+  // hover state off the tile a second after the pointer arrived.
+  card.classList.toggle('temp-critical', n >= critical);
 });
 
 /**

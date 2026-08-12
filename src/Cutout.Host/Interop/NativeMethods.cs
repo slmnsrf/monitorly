@@ -225,6 +225,25 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool CloseServiceHandle(nint handle);
 
+    // ------------------------------------------------------------------ smbios
+
+    /// <summary>
+    /// The raw SMBIOS table, which is where memory speed lives.
+    ///
+    /// Nothing else exposes it. LibreHardwareMonitor reports a GPU's memory clock but not
+    /// the system's, and the performance counters have no equivalent — the figure is
+    /// firmware data about the installed DIMMs, not a sensor reading, so it is read once
+    /// and never polled.
+    ///
+    /// Called with a null buffer to learn the size, then again to fill it.
+    /// </summary>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetSystemFirmwareTable", SetLastError = true)]
+    internal static partial uint GetSystemFirmwareTable(
+        uint provider, uint tableId, [Out] byte[]? buffer, uint bufferSize);
+
+    /// <summary>'RSMB' — the raw SMBIOS firmware table provider.</summary>
+    internal const uint RawSmbiosProvider = 0x52534D42;
+
     // -------------------------------------------------------------- cpu clock
 
     /// <summary>

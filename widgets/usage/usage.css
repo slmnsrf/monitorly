@@ -74,7 +74,7 @@
 
 /* Past critical the temperature stops being secondary. Still the smaller of the two
    numbers, but no longer quiet. */
-.usage.hot .temp { font-weight: 500; }
+.usage.temp-critical .temp { font-weight: 500; }
 
 .ladder {
   position: relative;

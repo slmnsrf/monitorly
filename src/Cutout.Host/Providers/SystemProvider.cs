@@ -53,6 +53,7 @@ public sealed class SystemProvider : IProvider
             new("memory.availableGb", "Memory Available", "Memory", ValueKind.Gigabytes),
             new("memory.totalGb", "Memory Total", "Memory", ValueKind.Gigabytes),
             new("memory.installedGb", "Memory Installed", "Memory", ValueKind.Gigabytes),
+            new("memory.speedMts", "Memory Speed", "Memory", ValueKind.Number) { UnitOverride = "MT/s" },
 
             new("net.downMbps", "Download", "Network", ValueKind.BitsPerSecond),
             new("net.upMbps", "Upload", "Network", ValueKind.BitsPerSecond),
@@ -290,6 +291,93 @@ public sealed class SystemProvider : IProvider
         v["memory.installedGb"] = NativeMethods.GetPhysicallyInstalledSystemMemory(out var kb)
             ? Math.Round(kb / (1024d * 1024d))
             : Math.Round(total);
+
+        if (MemorySpeed is { } speed) v["memory.speedMts"] = speed;
+    }
+
+    // --------------------------------------------------------- memory speed
+
+    private static double? _memorySpeed;
+    private static bool _memorySpeedRead;
+
+    /// <summary>
+    /// Installed memory speed in MT/s, from SMBIOS.
+    ///
+    /// Read once and cached: this is firmware data describing the DIMMs, not a sensor, and
+    /// it cannot change without the machine being powered down.
+    ///
+    /// MT/s rather than MHz, which is what Task Manager shows and what the spec means.
+    /// DDR runs two transfers per clock, so DDR5-6000 is 6000 MT/s off a 3000 MHz clock;
+    /// the industry quotes the first number and frequently calls it MHz anyway. Reporting
+    /// the number everyone recognises under the unit that is actually true.
+    /// </summary>
+    private static double? MemorySpeed
+    {
+        get
+        {
+            if (_memorySpeedRead) return _memorySpeed;
+            _memorySpeedRead = true;
+
+            try { _memorySpeed = ReadMemorySpeed(); }
+            catch (Exception ex) { Log.Debug($"SMBIOS memory speed unavailable: {ex.Message}"); }
+
+            return _memorySpeed;
+        }
+    }
+
+    /// <summary>
+    /// Walks the SMBIOS table for Memory Device (type 17) structures and returns the
+    /// fastest populated module's configured speed.
+    ///
+    /// The fastest rather than the first, because an unpopulated slot is still a type 17
+    /// structure — it simply reports a size of zero — and a machine with DIMMs in channels
+    /// B and D would otherwise report nothing at all.
+    /// </summary>
+    private static double? ReadMemorySpeed()
+    {
+        var size = NativeMethods.GetSystemFirmwareTable(NativeMethods.RawSmbiosProvider, 0, null, 0);
+        if (size == 0) return null;
+
+        var raw = new byte[size];
+        if (NativeMethods.GetSystemFirmwareTable(NativeMethods.RawSmbiosProvider, 0, raw, size) != size)
+            return null;
+
+        // RawSMBIOSData: 4 header bytes, a 4-byte length, then the table itself.
+        var i = 8;
+        double best = 0;
+
+        while (i + 4 <= raw.Length)
+        {
+            int type = raw[i];
+            int length = raw[i + 1];
+            if (length < 4) break;
+
+            // Type 127 is the end-of-table marker.
+            if (type == 127) break;
+
+            if (type == 17 && i + 0x22 <= raw.Length)
+            {
+                // Size at 0x0C: zero means the slot is empty.
+                var populated = BitConverter.ToUInt16(raw, i + 0x0C) != 0;
+
+                // Configured Memory Speed at 0x20 is what the module is actually running
+                // at. Speed at 0x15 is what it is rated for, and the two differ on any
+                // machine where XMP was never switched on. Falls back when the table
+                // predates SMBIOS 2.7 and has no configured field.
+                var configured = BitConverter.ToUInt16(raw, i + 0x20);
+                var rated = BitConverter.ToUInt16(raw, i + 0x15);
+                var speed = configured > 0 ? configured : rated;
+
+                if (populated && speed > best) best = speed;
+            }
+
+            // Step over the formatted area, then the string set, which ends at a double NUL.
+            i += length;
+            while (i + 1 < raw.Length && !(raw[i] == 0 && raw[i + 1] == 0)) i++;
+            i += 2;
+        }
+
+        return best > 0 ? best : null;
     }
 
     // ------------------------------------------------------------------- disks
