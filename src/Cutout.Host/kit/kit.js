@@ -34,6 +34,7 @@
     const hold = () => {
       clearTimeout(dropTimer);
       dropTimer = null;
+      if (!card.classList.contains('hot')) cutout.log('hover: enter');
       card.classList.add('hot');
     };
 
@@ -43,8 +44,26 @@
     card.addEventListener('mouseleave', () => {
       card.classList.remove('press');
       clearTimeout(dropTimer);
-      dropTimer = setTimeout(() => card.classList.remove('hot'), DWELL_MS);
+      cutout.log('hover: leave received, dropping in ' + DWELL_MS + 'ms');
+      dropTimer = setTimeout(() => {
+        cutout.log('hover: dwell expired, dropping');
+        card.classList.remove('hot');
+      }, DWELL_MS);
     });
+
+    // Instrumentation for a hover that ends with the pointer still on the tile.
+    //
+    // The dwell above absorbs a spurious leave, and the symptom survives it — so the
+    // state is being lost by some route other than a leave message. This says, once per
+    // transition, which route: a leave that was honoured, a dwell that expired, or `hot`
+    // vanishing with neither, which would mean the frame itself was rebuilt.
+    let wasHot = false;
+    setInterval(() => {
+      const isHot = card.classList.contains('hot');
+      if (isHot === wasHot) return;
+      wasHot = isHot;
+      if (!isHot && dropTimer === null) cutout.log('hover: hot lost with no leave and no dwell');
+    }, 250);
 
     card.addEventListener('mousedown', () => card.classList.add('press'));
     card.addEventListener('mouseup', () => card.classList.remove('press'));
