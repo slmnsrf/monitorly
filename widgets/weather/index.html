@@ -88,19 +88,28 @@
             <stop offset="100%" stop-color="var(--wx-sun)" stop-opacity="0"/>
           </radialGradient>
         </defs>
-        <circle class="glow" cx="24" cy="24" r="24" fill="url(#sunGlow)"/>
-        <!-- Eight copies of one ray, rotated. The original spelled all eight out and four
-             of them carried their own rotate(), which is what made animating the rects
-             instead of the group scatter them. One shape means that cannot happen again. -->
-        <g class="rays">
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9"/>
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(45 24 24)"/>
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(90 24 24)"/>
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(135 24 24)"/>
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(180 24 24)"/>
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(225 24 24)"/>
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(270 24 24)"/>
-          <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(315 24 24)"/>
+        <!--
+          The corona and the rays together, because they are one claim: the sun's light
+          spreading in the air between it and the viewer. How much air there is left to
+          spread in is what cloud takes away, so the group carries that factor and each
+          child keeps its own opacity — the rays their warmth curve, the glow its breath.
+          See the note on --cover in the stylesheet.
+        -->
+        <g class="glare">
+          <circle class="glow" cx="24" cy="24" r="24" fill="url(#sunGlow)"/>
+          <!-- Eight copies of one ray, rotated. The original spelled all eight out and four
+               of them carried their own rotate(), which is what made animating the rects
+               instead of the group scatter them. One shape means that cannot happen again. -->
+          <g class="rays">
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9"/>
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(45 24 24)"/>
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(90 24 24)"/>
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(135 24 24)"/>
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(180 24 24)"/>
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(225 24 24)"/>
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(270 24 24)"/>
+            <rect x="23.1" y="5" width="1.8" height="5" rx=".9" transform="rotate(315 24 24)"/>
+          </g>
         </g>
         <circle class="disc" cx="24" cy="24" r="10"/>
       </svg>
@@ -227,19 +236,37 @@
 
         Radial rather than the flat top-to-bottom ramp this used to be, and carrying alpha
         as well as colour, which is the whole reason a body can now be *behind* a cloud
-        rather than merely dimmed by one. The centre is dense enough to bury a moon; the
-        edges are thin enough that a bright limb glows through them. A cloud at one flat
-        opacity is a grey sheet, and a body behind a grey sheet still reads as a body with
-        something wrong with it.
+        rather than merely dimmed by one. A cloud at one flat opacity is a grey sheet, and a
+        body behind a grey sheet still reads as a body with something wrong with it.
+
+        The core is opaque, and that is not a detail. It used to top out at .97, which meant
+        the thickest part of the thickest cloud on the card still let three percent of
+        whatever was behind it through — and three percent of a bright limb against a night
+        sky is a visible outline. There is no "behind" to be seen through the middle of a
+        cloud, so there must be none here either. Everything soft about a cloud crossing a
+        body then belongs to the one place it belongs in life: the cloud's own edge.
+
+        And that edge now reaches zero *where the path is*, which the last stop alone does
+        not achieve. In objectBoundingBox units the gradient is a circle on the unit square
+        stretched to the shape's box, so r decides which part of the shape the last stop
+        lands on. At .80 it landed a fifth of the way outside the box: the bottom of every
+        cloud was still at .47 when the path simply stopped, and since both tiles of a bank
+        share a base, that was one straight hard line drawn clean across the card. It is the
+        radius the bank's underside depends on, not the stop.
+
+        At .68 the last stop falls exactly on the base. The cloud is opaque from its top
+        down through the middle and feathers away over the last few units to nothing at the
+        rim — so it has a dense core that can bury a moon and no boundary anywhere, which
+        are the two things a cloud in front of a body has to be at once.
 
         Centred above the middle so the ramp is a light top and a soft, darker underside —
         the shading the linear version was there for, and free.
       -->
-      <radialGradient id="cloudFill" cx="46%" cy="32%" r="80%">
-        <stop offset="0%"   stop-color="var(--wx-cloud-hi)" stop-opacity=".97"/>
-        <stop offset="44%"  stop-color="var(--wx-cloud-hi)" stop-opacity=".88"/>
-        <stop offset="76%"  stop-color="var(--wx-cloud-lo)" stop-opacity=".56"/>
-        <stop offset="100%" stop-color="var(--wx-cloud-lo)" stop-opacity=".18"/>
+      <radialGradient id="cloudFill" cx="46%" cy="32%" r="68%">
+        <stop offset="0%"   stop-color="var(--wx-cloud-hi)" stop-opacity="1"/>
+        <stop offset="60%"  stop-color="var(--wx-cloud-hi)" stop-opacity=".99"/>
+        <stop offset="86%"  stop-color="var(--wx-cloud-lo)" stop-opacity=".66"/>
+        <stop offset="100%" stop-color="var(--wx-cloud-lo)" stop-opacity="0"/>
       </radialGradient>
     </defs>
 
@@ -255,14 +282,28 @@
       they cross the sun and the moon: a cloud that popped at the edge would pop over the
       one thing on the card the eye is already on.
     -->
+    <!--
+      The valleys between the puffs are shallow on purpose.
+
+      Where two puffs meet, the outline has a corner — a cloud does, and at rest it reads as
+      exactly that. But a body passing behind one is a different matter: the valley used to
+      drop eleven units against a disc seventeen across, so for a few seconds of every drift
+      the corner sat on the moon's centre and took a wedge out of it. A disc with a straight
+      notch through the middle stops being a moon behind cloud and becomes a pie chart, and
+      that is a shape nothing in the sky makes.
+
+      Halved, the same corner crosses as a bite out of the top of the disc, which is what a
+      cloud crossing a moon looks like. The endpoints are untouched, so both banks still
+      tile at exactly 52 and 64 and the drift still loops without a seam.
+    -->
     <g class="layer clouds">
       <g class="bank back">
-        <path d="M52 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
-        <path d="M104 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
+        <path d="M52 36 q6-8 14-5 q4-10 15-7 q7 1 9 4 q9-2 11 11 z"/>
+        <path d="M104 36 q6-8 14-5 q4-10 15-7 q7 1 9 4 q9-2 11 11 z"/>
       </g>
       <g class="bank front">
-        <path d="M46 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
-        <path d="M110 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
+        <path d="M46 48 q8-11 19-7 q5-13 20-9 q10 2 12 6 q12-3 15 15 z"/>
+        <path d="M110 48 q8-11 19-7 q5-13 20-9 q10 2 12 6 q12-3 15 15 z"/>
       </g>
     </g>
 

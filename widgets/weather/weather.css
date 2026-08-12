@@ -68,6 +68,55 @@
   --wx-scrim: rgba(6, 10, 18, .55);
 }
 
+/* ------------------------------------------------------------------- cloud cover */
+
+/*
+  How much sky is shut, on one scale, and the three things that follow from it.
+
+  The conditions are six discrete scenes; cover is the one quantity underneath them that
+  varies continuously, and everything about seeing a body *through* cloud depends on it. It
+  is a variable rather than six sets of hand-tuned numbers because the three effects below
+  have to stay in a particular order relative to one another at every value between the
+  scenes, and that order is the entire fix: a body loses its edge before it loses its
+  brightness. Get that backwards and what you draw at every intermediate value is a dimmed
+  circle, which is a ghost — an outline surviving through cloud that ought to have swallowed
+  it. A soft patch with no edge is light in the sky. A faint circle is a decal on the glass.
+
+  The three ramps are therefore almost disjoint, and they run in this order:
+
+    glare     0.35 → 0.62   the halo, the sun's corona and its rays go out
+    diffuse   0.55 → 0.92   the limb blurs away, until the body has no edge at all
+    body      0.72 → 1.00   what is left fades, reaching nothing at a closed sky
+
+  Below 0.35 nothing is touched, which is what keeps a clear or a scattered sky exactly as
+  it was; at 1.0 there is no body, because an overcast sky is one you cannot see the moon
+  through and drawing a faint one is worse than drawing none.
+*/
+.weather {
+  --cover: 0;
+
+  --glare:   clamp(0, calc((0.62 - var(--cover)) / 0.27), 1);
+  --diffuse: clamp(0, calc((var(--cover) - 0.55) / 0.37), 1);
+  --body:    clamp(0, calc((1 - var(--cover)) / 0.28), 1);
+}
+
+/* Scattered cloud sits below every ramp on purpose: between the banks the moon is exactly
+   itself, and where a bank crosses it the bank hides it outright — see .clouds below. All
+   of the softness there belongs to the cloud's own edge, not to the body. */
+.weather[data-cond="partly"] { --cover: .30; }
+
+/* A closed sky. Overcast is also where an unrecognised WMO code lands, which is the right
+   place for one: a scene with nothing claimed about the sun or the moon in it. */
+.weather[data-cond="cloudy"],
+.weather[data-cond="rain"],
+.weather[data-cond="snow"],
+.weather[data-cond="storm"] { --cover: 1; }
+
+/* Fog is not a deck overhead but a medium all the way down, and the card draws it as one —
+   the haze in front of the whole scene. Held just short of closed so what survives is the
+   pale, edgeless disc the haze note below describes, rather than nothing at all. */
+.weather[data-cond="fog"] { --cover: .78; }
+
 /* ---------------------------------------------------------------- daylight skies */
 
 .weather[data-day="1"] {
@@ -292,6 +341,43 @@
   overflow: visible;
 }
 
+/*
+  The limb, diffused, and then what is left of it taken away.
+
+  This is the half of the fix that could not be done with cloud. A translucent cloud drawn
+  over a crisp disc gives a *dimmed* disc, and the edge survives at every alpha short of
+  one — which is the ring the whole scene was being spoiled by. What cloud actually does to
+  a body is scatter it: it arrives as a patch of light with no boundary, and the boundary is
+  the first thing to go, long before the last of the brightness.
+
+  A blur is the honest form of that and it does the dimming for free — spreading a disc of
+  radius R with a deviation of about R takes its peak to under half without any opacity
+  being touched anywhere. The radius is a fraction of the orb rather than a count of pixels
+  because the orb is sized in container units and is three times larger on a tall cell than
+  on a rail; at 0.21 of the orb it lands within a few percent of the disc's own radius,
+  which is where a circle stops being one.
+
+  The opacity is the last of the three ramps and the only one that touches brightness. It
+  is here rather than beside it because by the time it moves at all the disc has already
+  stopped being a disc, which is the difference between a body going out behind weather and
+  the dimmed circle this widget used to draw.
+
+  Both are declared only on the conditions that can reach a ramp at all. Neither does
+  anything at a cover a clear or a scattered sky can produce — but `blur(0px)` and
+  `opacity: 1` are not free for being inert: each promotes the element and holds a render
+  surface open for as long as it is on screen, and on a clear night that is all night,
+  every night, for nothing. Clear and partly emit neither declaration.
+*/
+.weather[data-cond="cloudy"] .orb,
+.weather[data-cond="rain"] .orb,
+.weather[data-cond="snow"] .orb,
+.weather[data-cond="storm"] .orb,
+.weather[data-cond="fog"] .orb {
+  filter: blur(calc(var(--orb-d) * 0.21 * var(--diffuse, 0)));
+  opacity: var(--body, 1);
+  transition: opacity .8s ease;
+}
+
 .orb .glow { transition: opacity .8s ease; }
 .orb .disc { fill: var(--wx-sun); }
 .orb .rays rect { fill: var(--wx-sun); }
@@ -316,6 +402,24 @@
   animation: wx-spin 28s linear infinite;
   opacity: calc(1 - var(--warm, 0) * .82);
   transition: opacity var(--glide, 20s) linear;
+}
+
+/*
+  Glare, as one group rather than as a number multiplied into two places.
+
+  The corona and the rays are the same claim — light from the body scattering in clear air
+  between it and the viewer — so they go out together as the air stops being clear, and the
+  moon's halo is the third of them. Wrapping the sun's two in a group and putting the factor
+  on that leaves each child's own opacity alone: the rays keep their warmth curve, the glow
+  keeps breathing, and both are simply multiplied by how much air is left to glare in.
+
+  Nested under the fog and storm rule below, which is the same claim taken to its end and
+  wins on specificity.
+*/
+.sun-art .glare,
+.moon-art .halo {
+  opacity: var(--glare, 1);
+  transition: opacity .8s ease;
 }
 
 /*
@@ -349,18 +453,35 @@
   transition between the two is the cloud moving. The compositor does what the curve was
   imitating, and the curve is gone — leaving both would have applied it twice.
 
-  What survives is a rule about *glare*, which is a different claim. A disc seen through
-  thick cloud is still a disc; what thick cloud takes away is the corona around it and the
-  rays off it, because those are the body's light scattering in clear air and in fog or a
-  storm the air is not clear. That is an optical fact about the medium rather than a dimmer
-  on the object, and it is the only reason left for the weather to touch how a body is drawn.
+  What survives is about *glare* and about *scattering*, which are claims about the air
+  rather than about the object. The corona around a body and the rays off it are its light
+  spreading in clear air, and under cloud the air is not clear; the body itself does not
+  stay a disc either, because what reaches the viewer through a deck has been scattered by
+  it. Both are handled by --cover above, continuously, so that no value between the scenes
+  draws the one thing that must never appear: a circle that is merely faint.
+
+  This rule is where those ramps have already finished. Every condition here has a cover of
+  0.78 or more, so --glare is zero and these three are invisible whatever this rule says —
+  what it adds is stopping them animating. A corona breathing at zero opacity and a ray
+  group turning behind an overcast sky still cost a compositor something on a card that is
+  never off screen, and they must not be turning inside the blur above either, which would
+  re-rasterise the whole body every frame instead of once.
 */
 .weather[data-cond="fog"] .sun-art .rays,
 .weather[data-cond="storm"] .sun-art .rays,
+.weather[data-cond="cloudy"] .sun-art .rays,
+.weather[data-cond="rain"] .sun-art .rays,
+.weather[data-cond="snow"] .sun-art .rays,
 .weather[data-cond="fog"] .sun-art .glow,
 .weather[data-cond="storm"] .sun-art .glow,
+.weather[data-cond="cloudy"] .sun-art .glow,
+.weather[data-cond="rain"] .sun-art .glow,
+.weather[data-cond="snow"] .sun-art .glow,
 .weather[data-cond="fog"] .moon-art .halo,
-.weather[data-cond="storm"] .moon-art .halo {
+.weather[data-cond="storm"] .moon-art .halo,
+.weather[data-cond="cloudy"] .moon-art .halo,
+.weather[data-cond="rain"] .moon-art .halo,
+.weather[data-cond="snow"] .moon-art .halo {
   opacity: 0;
   animation: none;
 
@@ -467,26 +588,28 @@
 /* ---------------------------------------------------------------------- clouds */
 
 /*
-  How much sky a bank hides, now that a bank can hide the sun.
+  How solid each bank is, now that a bank can hide the sun.
 
-  The gradient already thins each cloud towards its own edges; this is the second half of it
-  — how solid the deck is as a whole — and it is the only knob the conditions turn. Partly
-  cloudy is a thin deck with plenty of gaps for a body to come through; a storm is nearly
-  closed, which is why the sun is a faint warm patch in one rather than an orb with rays.
+  The near bank is a cloud, and a cloud is not see-through. It reaches full opacity as soon
+  as there is any real cover at all and stays there — a body crossing behind it disappears
+  behind it, entirely, and comes back out the other side. That is the whole of what "the
+  clouds are in front" was supposed to buy, and it was never collected: at .72 for scattered
+  cloud and .92 for overcast, a quarter and then a twelfth of the moon came through the
+  thickest part of every bank, and a twelfth of a lit limb is an outline.
 
-  Held under one throughout, deliberately. A fully opaque bank would put a hard edge across
-  the sun as it drifted, and the whole point of the reordering is that a cloud crossing a
-  body is a soft event.
+  Nothing is lost by it. The fear was that an opaque bank would drag a hard edge across the
+  sun, and the answer is in the fill above rather than here: the gradient runs to zero at
+  the path's rim, so the shape has no hard edge to drag at any opacity. All of the softness
+  is in the crossing, which is where it is in life.
+
+  The far bank stays a veil, and stays one at every cover. It is the thin high cloud a moon
+  genuinely does show through, it is what makes two banks read as two distances rather than
+  as one bank drawn twice, and it is above the moon's arc for most of the night — so the
+  case the near bank has to be honest about is not the case this one is drawing.
 */
 .clouds path { fill: url(#cloudFill); }
-.clouds .back  { opacity: .62; }
-.clouds .front { opacity: .92; }
-
-.weather[data-cond="partly"] .clouds .back  { opacity: .42; }
-.weather[data-cond="partly"] .clouds .front { opacity: .72; }
-
-.weather[data-cond="storm"] .clouds .back  { opacity: .88; }
-.weather[data-cond="storm"] .clouds .front { opacity: 1; }
+.clouds .front { opacity: clamp(0, calc(var(--cover) * 3.4), 1); }
+.clouds .back  { opacity: clamp(0, calc(.12 + var(--cover) * .68), .8); }
 
 .weather[data-cond="partly"] .clouds,
 .weather[data-cond="cloudy"] .clouds,
