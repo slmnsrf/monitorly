@@ -23,6 +23,9 @@ public sealed class SensorReader : IDisposable
     private readonly UpdateVisitor _visitor = new();
     private readonly object _gate = new();
 
+    /// <summary>The in-flight hardware read, or null when there is none. See ReadAll.</summary>
+    private Task? _update;
+
     private readonly Dictionary<string, ISensor> _byId = new(StringComparer.Ordinal);
     private List<SensorDescriptor> _descriptors = [];
     private bool _opened;
@@ -121,21 +124,39 @@ public sealed class SensorReader : IDisposable
         {
             if (_disposed) return new Dictionary<string, double>();
 
+            // A read from a previous call is still going. Enumerating the sensors now would
+            // read fields that the abandoned Accept is still writing, in a library that is
+            // not thread safe — and starting a second Accept on top of it, which is what
+            // happened on every call for as long as the wedge lasted, is worse. Report
+            // nothing until it finishes; the host reads that as stale, which it is.
+            if (_update is { IsCompleted: false })
+            {
+                _log.LogWarning("A sensor read is still wedged; reporting no values.");
+                return new Dictionary<string, double>();
+            }
+
             try
             {
                 EnsureOpen();
 
-                // Watchdog: a SuperIO or SMBus read can wedge indefinitely. Bound it, and
-                // report what we have rather than holding the connection open forever.
-                var update = Task.Run(() => _computer.Accept(_visitor));
-                if (!update.Wait(TimeSpan.FromSeconds(4)))
+                // Watchdog: a SuperIO or SMBus read can wedge indefinitely. Bound it rather
+                // than holding the pipe open forever.
+                _update = Task.Run(() => _computer.Accept(_visitor));
+
+                if (!_update.Wait(TimeSpan.FromSeconds(4)))
                 {
-                    _log.LogWarning("Sensor update exceeded 4s; returning the previous values. " +
-                                    "This usually means a SuperIO or SMBus read is wedged.");
+                    _log.LogWarning("Sensor update exceeded 4s; reporting no values until it " +
+                                    "finishes. This usually means a SuperIO or SMBus read is wedged.");
+
+                    // Left set on purpose — it is how the next call knows to stay out.
+                    return new Dictionary<string, double>();
                 }
+
+                _update = null;
             }
             catch (Exception ex)
             {
+                _update = null;
                 _log.LogError(ex, "Sensor update failed.");
             }
 

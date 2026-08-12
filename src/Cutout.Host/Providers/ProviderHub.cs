@@ -33,6 +33,41 @@ public sealed class ProviderHub : IAsyncDisposable
 
     public event EventHandler<ProviderFault>? ProviderFaulted;
 
+    /// <summary>
+    /// Raised with a scheme once every provider using it is answering again.
+    ///
+    /// Faults were announced and recoveries were not, so the tray tooltip said
+    /// "sensor provider degraded" until the app was restarted — long after the provider
+    /// came back, and while the panel beside it showed live readings. A status that only
+    /// ever gets worse is not a status.
+    /// </summary>
+    public event EventHandler<string>? ProviderRecovered;
+
+    /// <summary>
+    /// Providers currently failing. Keyed by instance rather than scheme because two
+    /// providers share <c>sensor:</c> — the in-process driverless tier and the ring0
+    /// service — and one of them being down does not make the scheme degraded.
+    /// </summary>
+    private readonly HashSet<IProvider> _degraded = [];
+
+    private void MarkDegraded(IProvider provider)
+    {
+        lock (_degraded) _degraded.Add(provider);
+    }
+
+    private void MarkHealthy(IProvider provider)
+    {
+        bool recovered;
+        lock (_degraded)
+        {
+            if (!_degraded.Remove(provider)) return;
+            recovered = !_degraded.Any(p =>
+                string.Equals(p.Scheme, provider.Scheme, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (recovered) ProviderRecovered?.Invoke(this, provider.Scheme);
+    }
+
     public IReadOnlyCollection<IProvider> Providers => _providers;
 
     /// <summary>
@@ -44,7 +79,11 @@ public sealed class ProviderHub : IAsyncDisposable
     public void Register(IProvider provider)
     {
         _providers.Add(provider);
-        provider.Faulted += (_, fault) => ProviderFaulted?.Invoke(this, fault);
+        provider.Faulted += (_, fault) =>
+        {
+            MarkDegraded(provider);
+            ProviderFaulted?.Invoke(this, fault);
+        };
 
         // A provider that discovers its addresses rather than knowing them up front can
         // change the catalog after it was built and cached. Without this an AIDA64 started
@@ -227,6 +266,10 @@ public sealed class ProviderHub : IAsyncDisposable
                     consecutiveFailures = 0;
                 }
 
+                // A poll that returned is a working provider, whether it had thrown before
+                // or reported its own fault through the Faulted event.
+                MarkHealthy(provider);
+
                 // A provider can succeed overall while some of its sources are dead;
                 // it names those paths rather than throwing away the healthy ones.
                 Publish(provider, results, provider.StalePaths);
@@ -254,6 +297,7 @@ public sealed class ProviderHub : IAsyncDisposable
                 Log.Warn($"Provider '{provider.Scheme}' failed ({consecutiveFailures}x): {ex.Message}. " +
                          $"Retrying in {interval.TotalSeconds:0.#}s.");
 
+                MarkDegraded(provider);
                 ProviderFaulted?.Invoke(this, new ProviderFault(
                     provider.Scheme, ex.Message, ex, consecutiveFailures, interval));
             }

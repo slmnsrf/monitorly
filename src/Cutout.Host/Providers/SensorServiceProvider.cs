@@ -38,6 +38,29 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
     public string? ServiceVersion => _client.ServiceVersion;
     public string? LastError => _client.LastError;
 
+    /// <summary>
+    /// Everything this provider supplies, once the service stops answering.
+    ///
+    /// Returning an empty dictionary from a failed poll is not enough. The hub only visits
+    /// addresses that appear in a poll's results, so a provider that signals absence by
+    /// returning nothing has its silence read as "no change" — and the CPU package
+    /// temperature from the moment the service died stays on the band, at full brightness,
+    /// indistinguishable from a live reading. A frozen number presented as current is worse
+    /// than a dash, because a dash is a fact and a stale number is a lie about the hardware.
+    /// </summary>
+    public IReadOnlySet<string> StalePaths => _stale;
+    private IReadOnlySet<string> _stale = ProviderDefaults.NoStalePaths;
+
+    /// <summary>
+    /// Marks everything stale, or nothing. Built from the last enumeration rather than from
+    /// the last poll's results, because a poll that failed has no results to build it from —
+    /// which is exactly the case this exists for.
+    /// </summary>
+    private void SetStale(bool stale) =>
+        _stale = stale && _addressById.Count > 0
+            ? new HashSet<string>(_addressById.Values, StringComparer.OrdinalIgnoreCase)
+            : ProviderDefaults.NoStalePaths;
+
     public SensorServiceProvider(int intervalMs) => IntervalMs = Math.Max(1000, intervalMs);
 
     public async Task<IReadOnlyDictionary<string, object?>> PollAsync(CancellationToken ct)
@@ -59,6 +82,7 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
                 _consecutiveFailures++;
                 ServiceAvailable = false;
                 _enumerated = false;
+                SetStale(true);
                 return empty;
             }
 
@@ -75,6 +99,7 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
         {
             ServiceAvailable = false;
             _enumerated = false;
+            SetStale(true);
             Faulted?.Invoke(this, new ProviderFault(
                 Scheme, response?.Error ?? "No response from the sensor service.",
                 null, ++_consecutiveFailures, TimeSpan.FromMilliseconds(IntervalMs)));
@@ -86,6 +111,7 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
             if (_addressById.TryGetValue(id, out var address))
                 values[address] = value;
 
+        SetStale(false);
         return values;
     }
 

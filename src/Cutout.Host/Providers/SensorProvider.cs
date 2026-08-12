@@ -32,6 +32,34 @@ public sealed class SensorProvider : IProvider
     private readonly Computer _computer;
     private readonly UpdateVisitor _visitor = new();
     private readonly object _gate = new();
+
+    /// <summary>
+    /// The in-flight hardware read, or null when there is none.
+    ///
+    /// Kept across polls because the previous version abandoned a read that ran past its
+    /// four-second bound and carried straight on to enumerate the same objects the
+    /// abandoned read was still writing to — then started another one on the next tick, and
+    /// another, for as long as the wedge lasted. The whole point of taking <c>_gate</c> is
+    /// that this library is not thread safe, and the watchdog was stepping around it.
+    /// </summary>
+    private Task? _update;
+
+    /// <summary>
+    /// Every address this provider last produced, while it cannot read the hardware.
+    ///
+    /// A poll that returns nothing is read by the hub as "no change", so without this a
+    /// wedged SuperIO left the last temperatures on the band looking current.
+    /// </summary>
+    public IReadOnlySet<string> StalePaths => _stale;
+    private IReadOnlySet<string> _stale = ProviderDefaults.NoStalePaths;
+
+    /// <summary>Built from the last successful poll, since a failed one has no results.</summary>
+    private HashSet<string> _lastEmitted = new(StringComparer.OrdinalIgnoreCase);
+
+    private void MarkEverythingStale() =>
+        _stale = _lastEmitted.Count > 0
+            ? new HashSet<string>(_lastEmitted, StringComparer.OrdinalIgnoreCase)
+            : ProviderDefaults.NoStalePaths;
     private bool _opened;
     private bool _disposed;
     private Task? _openTask;
@@ -155,16 +183,38 @@ public sealed class SensorProvider : IProvider
             if (!EnsureOpen())
                 return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
 
+            // A previous update is still going. Reading the library now would race a live
+            // Accept inside code that is explicitly not thread safe — and starting a second
+            // Accept on top of the first, which is what used to happen every poll for as
+            // long as the wedge lasted, is worse still. Back off entirely and say the values
+            // are stale, which is the truth: nothing has been read since it wedged.
+            if (_update is { IsCompleted: false })
+            {
+                MarkEverythingStale();
+                return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
+            }
+
             // Bounded, for the same reason the sensor service bounds its own read: this
             // library can wedge inside SuperIO and SMBus reads, and it contends a global
             // ISA-bus mutex with other monitoring tools. The lock taken here is also held
             // by Describe(), which the catalog builds from — on the UI thread — so an
             // unbounded hang here would freeze the whole app rather than just stale a
-            // provider. Report the previous values instead.
-            var update = Task.Run(() => _computer.Accept(_visitor), ct);
-            if (!update.Wait(TimeSpan.FromSeconds(4), ct))
-                Log.Warn("Sensor update exceeded 4s; reporting the previous values. " +
-                         "A SuperIO or SMBus read is probably wedged.");
+            // provider.
+            _update = Task.Run(() => _computer.Accept(_visitor), ct);
+
+            if (!_update.Wait(TimeSpan.FromSeconds(4), ct))
+            {
+                Log.Warn("Sensor update exceeded 4s; the readings are marked stale until it " +
+                         "finishes. A SuperIO or SMBus read is probably wedged.");
+
+                // Deliberately not cleared: the task is still running and the field is how
+                // the next poll knows not to touch the library.
+                MarkEverythingStale();
+                return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);
+            }
+
+            _update = null;
+            _stale = ProviderDefaults.NoStalePaths;
 
             // Flatten first so devices of the same kind can be ranked against each
             // other before addresses are assigned.
@@ -197,6 +247,9 @@ public sealed class SensorProvider : IProvider
                     Emit(ranked[i], prefixes, values, _ring0);
                 }
             }
+
+            // What to mark stale if the next poll cannot read anything.
+            _lastEmitted = new HashSet<string>(values.Keys, StringComparer.OrdinalIgnoreCase);
         }
 
         return Task.FromResult<IReadOnlyDictionary<string, object?>>(values);

@@ -78,13 +78,50 @@ public sealed class TrayIcon : IDisposable
         _icon.ShowBalloonTip(6000, "Monitorly: config not applied", summary, ToolTipIcon.Warning);
     }
 
+    /// <summary>
+    /// Schemes currently failing, so the tooltip can name them all and, more importantly,
+    /// stop naming one that has come back.
+    /// </summary>
+    private readonly SortedSet<string> _degradedSchemes = new(StringComparer.OrdinalIgnoreCase);
+
     public void ShowProviderFault(ProviderFault fault)
     {
-        // Only the first failure is worth a balloon; after that the log is the record.
-        if (fault.ConsecutiveFailures != 1) return;
+        if (!_degradedSchemes.Add(fault.Scheme) && fault.ConsecutiveFailures != 1) return;
 
-        _icon.Text = $"Monitorly — {fault.Scheme} provider degraded";
+        RefreshTooltip();
         Log.Debug($"Tray notified of fault in '{fault.Scheme}'.");
+    }
+
+    /// <summary>
+    /// A provider started answering again.
+    ///
+    /// Without this the tooltip kept saying "sensor provider degraded" for the rest of the
+    /// session — through the recovery, through hours of live readings on the band beside
+    /// it, until the app was restarted. A status that can only get worse tells the user
+    /// nothing, and it trains them to ignore the one place the app has to report trouble.
+    /// </summary>
+    public void ClearProviderFault(string scheme)
+    {
+        if (!_degradedSchemes.Remove(scheme)) return;
+
+        RefreshTooltip();
+        Log.Debug($"Tray notified that '{scheme}' recovered.");
+    }
+
+    private void RefreshTooltip()
+    {
+        // A config error outranks a provider fault: the panel is running something other
+        // than what is on disk, which is the more surprising of the two.
+        if (_hasError) return;
+
+        // NotifyIcon.Text is capped at 63 characters and throws past it, so the tooltip
+        // counts schemes rather than listing them once there are several.
+        _icon.Text = _degradedSchemes.Count switch
+        {
+            0 => "Monitorly",
+            1 => $"Monitorly — {_degradedSchemes.Min} provider degraded",
+            var n => $"Monitorly — {n} providers degraded"
+        };
     }
 
     /// <summary>
@@ -100,7 +137,11 @@ public sealed class TrayIcon : IDisposable
         if (!_hasError) return;
         _hasError = false;
         _statusItem.Text = _host.IsPaused ? "Paused" : "Running";
-        _icon.Text = "Monitorly";
+
+        // Back to whatever the providers are doing, which may still be a fault. Assigning
+        // the plain name here dropped a live provider fault off the tooltip on any config
+        // reload.
+        RefreshTooltip();
     }
 
     private void ShowDiagnostics()

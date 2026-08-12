@@ -6,14 +6,28 @@ using Cutout.Interop;
 namespace Cutout.Shell;
 
 /// <summary>
-/// A message-only window owned by the host, used for global notifications that must
-/// arrive whether or not any panel exists.
+/// A hidden window owned by the host, used for global notifications that must arrive
+/// whether or not any panel exists.
 ///
 /// This is not a convenience. The situations that matter most are exactly the ones
 /// where there is no panel window to receive a message: every display disconnected
 /// during an RDP session, or a panel bound to a monitor that is absent at startup.
-/// A message-only window (HWND_MESSAGE parent) is never visible, never activates and
-/// never appears in any window enumeration.
+///
+/// Hidden, not message-only, and the difference is the whole reason this comment exists.
+/// A message-only window (HWND_MESSAGE parent) is cheaper and tidier in every way except
+/// one: <c>HWND_BROADCAST</c> only reaches top-level windows, and message-only windows are
+/// not top-level. <c>TaskbarCreated</c> — the message Explorer broadcasts when it restarts,
+/// and the only signal that every AppBar registration on the machine has just been thrown
+/// away — was therefore never delivered. The handler for it was correct and had never once
+/// run, so an Explorer restart left the band unregistered until the user restarted the app.
+///
+/// Targeted messages are unaffected either way; <c>WM_POWERBROADCAST</c> from
+/// <c>RegisterPowerSettingNotification</c> is posted to a specific window handle and
+/// reached the message-only version fine. Only the broadcast was lost.
+///
+/// So it is a normal top-level window that is never shown: zero size, no WS_VISIBLE,
+/// WS_EX_TOOLWINDOW to keep it out of Alt+Tab and WS_EX_NOACTIVATE so it can never take
+/// focus. Invisible in every way a user can observe, and reachable by a broadcast.
 /// </summary>
 public sealed class SystemMessageWindow : IDisposable
 {
@@ -35,12 +49,16 @@ public sealed class SystemMessageWindow : IDisposable
     {
         _source = new HwndSource(new HwndSourceParameters("Cutout.SystemMessageWindow")
         {
-            // HWND_MESSAGE makes this message-only: invisible, non-enumerable, no z-order.
-            ParentWindow = Win32.HWND_MESSAGE,
+            // Top-level, because a broadcast cannot reach anything else. Never shown:
+            // WS_VISIBLE is left out of the style, so the window is created hidden and
+            // nothing ever calls Show on it.
+            ParentWindow = 0,
+            WindowStyle = unchecked((int)Win32.WS_POPUP),
+            ExtendedWindowStyle = unchecked((int)(Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE)),
             Width = 0,
             Height = 0,
-            PositionX = 0,
-            PositionY = 0
+            PositionX = -32000,
+            PositionY = -32000
         });
 
         _source.AddHook(WndProc);

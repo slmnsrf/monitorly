@@ -267,6 +267,9 @@ public sealed class AppHost : IAsyncDisposable
         _hub.ProviderFaulted += (_, fault) =>
             _dispatcher.BeginInvoke(() => _tray?.ShowProviderFault(fault));
 
+        _hub.ProviderRecovered += (_, scheme) =>
+            _dispatcher.BeginInvoke(() => _tray?.ClearProviderFault(scheme));
+
         // A provider can discover addresses after the catalog was built -- AIDA64 started
         // later, or closed. Rebuild off the UI thread and re-seed, exactly as at startup.
         _hub.CatalogChanged += (_, _) => RebuildCatalogAndReseed();
@@ -404,8 +407,30 @@ public sealed class AppHost : IAsyncDisposable
         foreach (var removedId in _panels.Keys.Except(incoming.Keys, StringComparer.OrdinalIgnoreCase).ToList())
             DestroyPanel(removedId);
 
+        // Panels parked for a missing display are deleted the same way as live ones.
+        //
+        // Only live panels were being reconciled, so deleting a panel whose monitor happened
+        // to be unplugged removed nothing — its config sat in _pendingPanels, and plugging
+        // the display back in recreated a panel the user had deleted, possibly weeks later.
+        foreach (var parkedId in _pendingPanels.Keys.Except(incoming.Keys, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            _pendingPanels.Remove(parkedId);
+            _panelFingerprints.Remove(parkedId);
+            Log.Info($"[{parkedId}] removed from config while parked; it will not come back.");
+        }
+
+        // A parked panel that is still in config keeps its place in the queue, but the queue
+        // must hold what config says now rather than what it said when the display vanished.
+        foreach (var parkedId in _pendingPanels.Keys.ToList())
+            _pendingPanels[parkedId] = incoming[parkedId];
+
         foreach (var (id, panelConfig) in incoming)
         {
+            // Its display is still missing, so there is nothing to rebuild. Leaving it out
+            // of the fingerprint map means the recreate path treats it as new when the
+            // display returns, which is what it is.
+            if (_pendingPanels.ContainsKey(id)) continue;
+
             var fingerprint = Fingerprint(panelConfig);
 
             if (_panelFingerprints.TryGetValue(id, out var existing) && existing == fingerprint)
