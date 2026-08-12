@@ -280,9 +280,17 @@ public static class WidgetShell
 
           // Report each cell's rect so the host can clamp interactive regions and anchor
           // popovers against real geometry rather than assumptions.
+          //
+          // The frame's rect, not the cell's. A widget reports its interactive rects in its
+          // own document's coordinates, and that document's origin is the frame's top-left
+          // — which for an unframed cell is eight pixels outside the cell, because the frame
+          // bleeds into the gutter. Measuring the cell would put every click region on those
+          // cells eight pixels out in both axes, and clip the same amount off the far edge
+          // when the host clamps. Media cells are unframed and clickable, so this is not a
+          // hypothetical. For a framed cell the two rects are identical.
           const reportCells = () => {
             const rects = getCells().map(c => {
-              const r = c.getBoundingClientRect();
+              const r = (c.querySelector('iframe') || c).getBoundingClientRect();
               return { instanceId: c.dataset.instance, x: r.x, y: r.y, width: r.width, height: r.height };
             });
             if (rects.length) window.chrome.webview.postMessage({ kind: 'cellLayout', rects });

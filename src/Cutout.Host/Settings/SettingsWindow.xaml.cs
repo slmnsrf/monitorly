@@ -216,7 +216,11 @@ public partial class SettingsWindow : Window
         // Every reading in the Data list is a snapshot from whenever it was last built, and
         // nothing rebuilds it while it is hidden. Arriving on the destination to a column of
         // minutes-old numbers presented as live is the one thing this screen must not do.
-        if (string.Equals(wanted, nameof(DataDestination), StringComparison.Ordinal))
+        //
+        // Not while the catalog is still being read, though: the filter clears the list
+        // first, and with no rows to put back it would wipe the "reading available data
+        // sources" line and leave an empty box saying nothing at all.
+        if (string.Equals(wanted, nameof(DataDestination), StringComparison.Ordinal) && _allRows.Count > 0)
             ApplyAddressFilter(SearchBox.Text ?? "");
     }
 
