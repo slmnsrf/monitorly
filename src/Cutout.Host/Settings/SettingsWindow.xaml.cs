@@ -676,7 +676,8 @@ public partial class SettingsWindow : Window
     }
 
     private static readonly string[] AnimationPresets =
-        ["aurora", "starfield", "waves", "ember", "grid"];
+        ["aurora", "starfield", "waves", "ember", "grid",
+         "tide", "breathe", "dust", "dunes", "ripple", "swirl"];
 
     private static WidgetInstance? Find(PanelConfig panel, string instanceId) =>
         panel.Widgets.FirstOrDefault(w =>

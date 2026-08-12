@@ -15,7 +15,8 @@
     "preset": {
       "type": "string",
       "default": "aurora",
-      "enum": ["aurora", "starfield", "waves", "ember", "grid"],
+      "enum": ["aurora", "starfield", "waves", "ember", "grid",
+               "tide", "breathe", "dust", "dunes", "ripple", "swirl"],
       "description": "Which animation to play."
     },
     "speed": {

@@ -110,53 +110,49 @@ html, body {
   and its main reading stay visible the entire time and the reveal never feels like a
   different tile appearing.
 */
+/*
+  In the tile's own flow, not floating over it.
+
+  Two earlier attempts both failed by treating this as an overlay. Translucent, the fan
+  rows and the utilization figure occupied the same pixels and neither could be read.
+  Opaque, the detail arrived by taking the reading away — which is worse, because the
+  number you were looking at is the reason you leaned in.
+
+  So the tile makes room instead. The rows are laid out below the reading and expand into
+  the slack the tile already carries, with the flexible spacer collapsing first to pay for
+  them. Everything stays on screen and nothing overlaps at any point in the transition.
+*/
 .cutout-details {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  box-sizing: border-box;
-  padding: var(--cutout-pad);
-  border-radius: 0 0 var(--cutout-radius) var(--cutout-radius);
-
-  /* Opaque, and it replaces rather than overlays.
-     A translucent panel let the utilization figure show straight through the fan rows —
-     two numbers occupying the same pixels, both unreadable. On a tile this short there is
-     no room to lay the second tier beside the first, so the tile cross-fades instead:
-     what it was showing goes, what you asked for arrives, and the label and temperature
-     stay put the whole time so you never lose track of which tile you are reading. */
-  background: var(--cutout-surface);
-
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
   gap: 3px;
+  flex: none;
 
+  /* max-height rather than height: the row count varies per widget and per binding, and a
+     fixed height would clip three rows or leave a hole under one. */
+  max-height: 0;
+  margin-top: 0;
   opacity: 0;
-  transform: translateY(5px);
-  transition: opacity .2s ease, transform .2s ease;
+  overflow: hidden;
+  transition: max-height .2s ease, opacity .2s ease, margin-top .2s ease;
 
   /* Never a hit target. Swallowing the pointer would make the card think the cursor had
-     left the moment the panel appeared, which flickers it on and off forever. */
+     left the moment the rows appeared, which flickers them on and off forever. */
   pointer-events: none;
 }
 
-.card.hot .cutout-details { opacity: 1; transform: none; }
+.card.hot .cutout-details {
+  max-height: 72px;
+  margin-top: 7px;
+  opacity: 1;
+}
 
 .cutout-details[hidden] { display: none; }
 
-/* The other half of the cross-fade. Scoped to `.has-details` so a tile with nothing extra
-   to say does not blank its own reading when the pointer crosses it. */
-.card.has-details.hot .read,
-.card.has-details.hot .meter,
-.card.has-details.hot .ladder {
-  opacity: 0;
-  transition: opacity .18s ease;
-}
-
-.card .read,
-.card .meter,
-.card .ladder { transition: opacity .18s ease; }
+/* The slack pays for the rows. A tile with no second tier keeps its resting proportions
+   under the pointer, as it always did. */
+.card .fill { transition: flex-grow .2s ease; }
+.card.has-details.hot .fill { flex-grow: 0; }
 
 .cutout-detail {
   display: flex;
