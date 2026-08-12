@@ -108,6 +108,11 @@ public sealed class AppHost : IAsyncDisposable
 
         if (OpenSettingsOnStart) _dispatcher.BeginInvoke(OpenSettings);
 
+        // Start with Windows, once, on the first run only. The first-run window says so
+        // rather than leaving the user to find it on System — an app that quietly adds
+        // itself to startup is one people are right to resent.
+        Settings.StartupRegistration.ApplyDefault();
+
         // First run: explain the reservation rather than silently resizing the user's
         // desktop. Deferred to Background priority so the band is already painted and
         // showing live data when the window appears.
@@ -156,53 +161,12 @@ public sealed class AppHost : IAsyncDisposable
         WidgetRegistry.Scan();
     }
 
-    /// <summary>
-    /// Adds a widget to a panel and applies it live.
-    ///
-    /// Instance ids must be unique within a panel — they key the per-instance origin the
-    /// sandbox depends on, so a collision would put two widgets in one security context.
-    /// </summary>
-    public string AddWidget(string panelId, string widgetId, string? address)
-    {
-        var config = _configStore.Current;
-        var panelConfig = config.Panels.FirstOrDefault(p =>
-            string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
-        if (panelConfig is null) return "";
-
-        var taken = panelConfig.Widgets.Select(w => w.InstanceId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var instanceId = widgetId;
-        for (var n = 2; taken.Contains(instanceId); n++) instanceId = $"{widgetId}{n}";
-
-        var instance = new WidgetInstance { WidgetId = widgetId, InstanceId = instanceId };
-        if (!string.IsNullOrWhiteSpace(address)) instance.Inputs["value"] = address;
-
-        panelConfig.Widgets.Add(instance);
-        _configStore.Save(config);
-
-        if (_panels.TryGetValue(panelId, out var panel))
-        {
-            panel.ViewModel.LoadWidgets(panelConfig.Widgets, _hub?.CatalogIfBuilt);
-            if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
-            SeedFromSnapshot(panel.ViewModel);
-            _panelFingerprints[panelId] = Fingerprint(panelConfig);
-
-            // The HTML shell lays every cell out when its document is built, so a new
-            // widget needs the renderer rebuilt, exactly as removing one does.
-            if (panel.UsesWidgetRenderer)
-            {
-                _ = _dispatcher.BeginInvoke(DispatcherPriority.Background, async () =>
-                {
-                    try { await panel.RestartWidgetRendererAsync(WidgetRegistry, _appDataDir); }
-                    catch (Exception ex) { Log.Error($"[{panelId}] renderer rebuild failed.", ex); }
-                });
-            }
-        }
-
-        Log.Info($"[{panelId}] widget '{instanceId}' ({widgetId}) added.");
-        return instanceId;
-    }
+    // Adding a widget used to live here, patching the live panel in place after saving
+    // instead of going round the reload that every other edit uses. It was the only caller's
+    // second way of doing one thing, and the two behaved differently: this one rebuilt the
+    // renderer itself and never touched the cell's share, so a cell added through it on a
+    // full band was saved to config nought percent wide. Settings now composes the edit and
+    // saves, and the reload applies it — one path. See SettingsWindow.AddCell.
 
     /// <summary>A shell binding found in config, and whether the user has allowed it.</summary>
     public sealed record PendingCommand(

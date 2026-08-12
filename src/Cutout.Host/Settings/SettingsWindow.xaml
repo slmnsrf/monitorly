@@ -45,17 +45,23 @@
                     <ComboBox x:Name="PanelCombo" SelectionChanged="OnActivePanelChanged"/>
                 </StackPanel>
 
+                <!--
+                    Tagged with the name of the destination each one reveals, not with its
+                    index. The handler used to switch Destinations.Children by position, so
+                    reordering the markup below or wrapping a destination in one more element
+                    silently showed the wrong screen and nothing anywhere reported it.
+                -->
                 <StackPanel DockPanel.Dock="Top">
                     <RadioButton x:Name="NavPanels" Style="{StaticResource NavItem}" Content="Panel"
-                                 IsChecked="True" Checked="OnNavChanged" Tag="0"/>
+                                 IsChecked="True" Checked="OnNavChanged" Tag="PanelDestination"/>
                     <RadioButton x:Name="NavWidgets" Style="{StaticResource NavItem}" Content="Widgets"
-                                 Checked="OnNavChanged" Tag="1"/>
+                                 Checked="OnNavChanged" Tag="WidgetsDestination"/>
                     <RadioButton x:Name="NavData" Style="{StaticResource NavItem}" Content="Data"
-                                 Checked="OnNavChanged" Tag="2"/>
+                                 Checked="OnNavChanged" Tag="DataDestination"/>
                     <RadioButton x:Name="NavCommands" Style="{StaticResource NavItem}" Content="Commands"
-                                 Checked="OnNavChanged" Tag="3"/>
+                                 Checked="OnNavChanged" Tag="CommandsDestination"/>
                     <RadioButton x:Name="NavSystem" Style="{StaticResource NavItem}" Content="System"
-                                 Checked="OnNavChanged" Tag="4"/>
+                                 Checked="OnNavChanged" Tag="SystemDestination"/>
                 </StackPanel>
 
                 <Grid/>
@@ -91,81 +97,69 @@
                 worth having, and the sidebar already carries the navigation, the selection
                 state and the keyboard model. Plain visibility is what the sidebar is
                 actually doing, so it is what the markup says.
+
+                One job each, which took three goes to get right. Panel composes the band;
+                Widgets says what kinds of cell exist; Data says what values they can show.
+                Widgets and Data both used to carry their own copy of the panel editor, so
+                there were three ways to add a cell, each producing a different result, and
+                nothing on screen said which screen owned what.
             -->
             <Grid x:Name="Destinations">
 
                 <!-- ======================================================= panel -->
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,22,24,16">
+                <ScrollViewer x:Name="PanelDestination"
+                              VerticalScrollBarVisibility="Auto" Padding="24,22,24,16">
                     <StackPanel x:Name="PanelsHost"/>
                 </ScrollViewer>
 
                 <!-- ===================================================== widgets -->
                 <!--
-                    Two lists, each with its own actions directly beneath it. The previous
-                    layout put every button in a floating column between the two, so which
-                    list a button acted on depended on the button — "Remove" meant the left
-                    list, "Add to panel" meant the right, and nothing on screen said so.
+                    The library, and nothing else. It used to be two lists: the left one
+                    listed the cells already on the band, which is what the Layout card on
+                    Panel does, only worse — instance ids over raw addresses, no preview, and
+                    its own reorder buttons. Reordering and removing a cell now live beside
+                    the cell they act on.
                 -->
-                <Grid Margin="24,22,24,16" Visibility="Collapsed">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="24"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,12">
-                            <TextBlock Text="On this panel" Style="{StaticResource Section}"/>
-                            <TextBlock Style="{StaticResource Muted}"
-                                       Text="Top to bottom is left to right along the band."/>
+                <DockPanel x:Name="WidgetsDestination" Margin="24,22,24,16" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                            <TextBlock Text="Widgets" Style="{StaticResource Section}"/>
+                            <TextBlock Style="{StaticResource Muted}" MaxWidth="680"
+                                       HorizontalAlignment="Left"
+                                       Text="A widget is a small HTML page that draws one cell. These are the ones installed on this machine. Adding one puts a cell on the band — Panel is where you set how wide each cell is, and Data is where its reading comes from."/>
                         </StackPanel>
 
-                        <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,12">
-                            <TextBlock Text="Library" Style="{StaticResource Section}"/>
-                            <TextBlock Style="{StaticResource Muted}"
-                                       Text="Everything in your widgets folder. Copy a folder in and rescan to install one."/>
-                        </StackPanel>
-
-                        <DockPanel Grid.Row="1" Grid.Column="0">
-                            <!-- Buttons size to their labels and wrap when the column is
-                                 narrow. Sharing the width equally clipped "Move down" and
-                                 "Change style" to "Move dc" and "Change :". -->
-                            <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,-6">
-                                <Button Content="Move up" Click="OnWidgetUp" Margin="0,0,6,6"/>
-                                <Button Content="Move down" Click="OnWidgetDown" Margin="0,0,6,6"/>
-                                <Button Content="Remove" Click="OnWidgetRemove"
-                                        Style="{StaticResource Danger}" Margin="0,0,0,6"/>
-                            </WrapPanel>
-
-                            <ListBox x:Name="WidgetList"/>
-                        </DockPanel>
-
-                        <DockPanel Grid.Row="1" Grid.Column="2">
-                            <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,-6">
-                                <Button Content="Add to panel" Click="OnAddInstalledWidget"
+                        <StackPanel DockPanel.Dock="Bottom">
+                            <WrapPanel Margin="0,12,0,-6">
+                                <Button Content="Add a cell" Click="OnAddFromLibrary"
                                         Style="{StaticResource Primary}" Margin="0,0,6,6"/>
                                 <Button Content="Open folder" Click="OnOpenWidgetsFolder" Margin="0,0,6,6"/>
                                 <Button Content="Rescan" Click="OnRescanWidgets" Margin="0,0,0,6"/>
                             </WrapPanel>
-                            <ListBox x:Name="InstalledWidgetList"
-                                     MouseDoubleClick="OnAddInstalledWidget"/>
-                        </DockPanel>
-                </Grid>
 
-                <!-- ======================================================== data -->
-                <DockPanel Margin="24,22,24,16" Visibility="Collapsed">
-                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
-                            <TextBlock Text="Data" Style="{StaticResource Section}"/>
-                            <TextBlock Style="{StaticResource Muted}"
-                                       Text="Every value this machine can produce, with what it reads right now. Add one and its label, unit and range come with it."/>
+                            <!-- Where to copy a folder to. The instruction is useless
+                                 without the path, and the path is not guessable. -->
+                            <TextBlock x:Name="WidgetsFolderText" Style="{StaticResource Mono}"
+                                       FontSize="10.5" Margin="2,10,0,0"
+                                       TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
 
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
-                            <Button DockPanel.Dock="Right" Content="Add to panel" Click="OnAddAddress"
-                                    Style="{StaticResource Primary}" Width="128" Margin="10,0,0,0"/>
+                        <ListBox x:Name="LibraryList" MouseDoubleClick="OnAddFromLibrary"/>
+                </DockPanel>
+
+                <!-- ======================================================== data -->
+                <DockPanel x:Name="DataDestination" Margin="24,22,24,16" Visibility="Collapsed">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                            <TextBlock Text="Data" Style="{StaticResource Section}"/>
+                            <TextBlock Style="{StaticResource Muted}" MaxWidth="680"
+                                       HorizontalAlignment="Left"
+                                       Text="Every value this machine can read, and what it says right now. Put one on the band and its label, unit and range come with it — Panel is where you resize it or change how it is drawn."/>
+                        </StackPanel>
+
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right" Content="Show on the band" Click="OnAddAddress"
+                                    Style="{StaticResource Primary}" Margin="8,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="Copy address" Click="OnCopyAddress"
+                                    Margin="8,0,0,0"/>
                             <Grid>
                                 <TextBox x:Name="SearchBox" TextChanged="OnSearchChanged"/>
                                 <TextBlock x:Name="SearchHint" Text="Search by name, category or address"
@@ -173,6 +167,18 @@
                                            Margin="12,0,0,0" VerticalAlignment="Center"
                                            IsHitTestVisible="False"/>
                             </Grid>
+                        </DockPanel>
+
+                        <!--
+                            The count belongs next to the list rather than only in the status
+                            bar at the far bottom of the window, because it is the answer to
+                            "did my search find anything" and that question is asked here.
+                        -->
+                        <DockPanel DockPanel.Dock="Bottom" Margin="2,10,2,0" LastChildFill="False">
+                            <CheckBox x:Name="HideUnavailable" DockPanel.Dock="Left"
+                                      Click="OnHideUnavailableChanged"/>
+                            <TextBlock x:Name="AddressCount" DockPanel.Dock="Right"
+                                       Style="{StaticResource Muted}" VerticalAlignment="Center"/>
                         </DockPanel>
 
                         <ListBox x:Name="AddressList" MouseDoubleClick="OnAddAddress"/>
@@ -185,7 +191,7 @@
                     full rather than summarised: a truncated command is not something anyone
                     can meaningfully consent to.
                 -->
-                <DockPanel Margin="24,22,24,16" Visibility="Collapsed">
+                <DockPanel x:Name="CommandsDestination" Margin="24,22,24,16" Visibility="Collapsed">
                         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
                             <TextBlock Text="Commands" Style="{StaticResource Section}"/>
                             <TextBlock Style="{StaticResource Muted}" MaxWidth="640"
@@ -204,7 +210,8 @@
                 </DockPanel>
 
                 <!-- ====================================================== system -->
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,22,24,16"
+                <ScrollViewer x:Name="SystemDestination"
+                              VerticalScrollBarVisibility="Auto" Padding="24,22,24,16"
                               Visibility="Collapsed">
                     <StackPanel x:Name="SystemHost"/>
                 </ScrollViewer>

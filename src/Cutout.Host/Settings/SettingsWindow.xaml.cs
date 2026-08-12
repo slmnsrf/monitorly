@@ -110,8 +110,7 @@ public partial class SettingsWindow : Window
     {
         BuildPanelPicker();
         BuildPanelsTab();
-        RefreshWidgetList();
-        RefreshInstalledWidgets();
+        BuildLibrary();
         RefreshCommandList();
         BuildSystemTab();
         RefreshSensorBanner();
@@ -191,29 +190,34 @@ public partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>The selected widget, re-resolved from the live graph by its instance id.</summary>
-    private WidgetInstance? SelectedWidget
-    {
-        get
-        {
-            if (WidgetList.SelectedItem is not ListBoxItem { Tag: string instanceId }) return null;
-            return ActivePanel?.Widgets.FirstOrDefault(w =>
-                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
-        }
-    }
-
-    private string? SelectedWidgetId =>
-        (WidgetList.SelectedItem as ListBoxItem)?.Tag as string;
-
     // =============================================================== navigation
 
+    /// <summary>
+    /// Shows the destination the sidebar item names.
+    ///
+    /// By name rather than by index. The previous version read the item's tag as a number
+    /// and indexed <c>Destinations.Children</c> with it, so the markup order and five
+    /// integers spread across two files had to agree — and when they did not, the wrong
+    /// screen appeared with nothing anywhere reporting a fault.
+    /// </summary>
     private void OnNavChanged(object sender, RoutedEventArgs e)
     {
-        if (Destinations is null || sender is not RadioButton { Tag: string index }) return;
+        if (Destinations is null || sender is not RadioButton { Tag: string wanted }) return;
 
-        var wanted = int.Parse(index);
-        for (var i = 0; i < Destinations.Children.Count; i++)
-            Destinations.Children[i].Visibility = i == wanted ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var child in Destinations.Children)
+        {
+            if (child is not FrameworkElement destination) continue;
+
+            destination.Visibility = string.Equals(destination.Name, wanted, StringComparison.Ordinal)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        // Every reading in the Data list is a snapshot from whenever it was last built, and
+        // nothing rebuilds it while it is hidden. Arriving on the destination to a column of
+        // minutes-old numbers presented as live is the one thing this screen must not do.
+        if (string.Equals(wanted, nameof(DataDestination), StringComparison.Ordinal))
+            ApplyAddressFilter(SearchBox.Text ?? "");
     }
 
     private void BuildPanelPicker()
@@ -764,9 +768,10 @@ public partial class SettingsWindow : Window
     [
         new(26),                    // which cell
         new(1, GridUnitType.Star),  // shows
-        new(142),                   // draws as
-        new(96),                    // share
-        new(58)                     // frame
+        new(132),                   // draws as
+        new(88),                    // share
+        new(48),                    // frame
+        new(30)                     // everything else about this cell
     ];
 
     private static Grid CellGrid()
@@ -780,12 +785,19 @@ public partial class SettingsWindow : Window
 
     private UIElement Heading(string text, int column, TextAlignment align = TextAlignment.Left)
     {
+        // The right-aligned heading is pulled in from its column's edge, because SHARE and
+        // FRAME are adjacent columns and at the edge the two words touched and read as one.
         var block = new TextBlock
         {
             Text = text.ToUpperInvariant(),
             Style = (Style)FindResource("Eyebrow"),
             TextAlignment = align,
-            Margin = new Thickness(align == TextAlignment.Left ? 4 : 0, 0, 0, 5)
+            Margin = align switch
+            {
+                TextAlignment.Left => new Thickness(4, 0, 0, 5),
+                TextAlignment.Right => new Thickness(0, 0, 9, 5),
+                _ => new Thickness(0, 0, 0, 5)
+            }
         };
 
         Grid.SetColumn(block, column);
@@ -882,7 +894,7 @@ public partial class SettingsWindow : Window
                 });
 
                 BuildPanelsTab();
-                RefreshWidgetList();
+                BuildLibrary();
             };
 
             Grid.SetColumn(method, 2);
@@ -1015,7 +1027,161 @@ public partial class SettingsWindow : Window
         Grid.SetColumn(border, 4);
         grid.Children.Add(border);
 
+        // Everything else this cell can have done to it. Reordering and removing used to be
+        // three buttons on the Widgets destination acting on a second list of the same cells,
+        // two clicks away from the cell you were looking at; changing where the weather is
+        // was a right-click nothing announced.
+        var more = new Button
+        {
+            Content = "···",
+            Width = 28,
+            Padding = new Thickness(0, 1, 0, 7),
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            ToolTip = "Move this cell, remove it, or change where it reads from."
+        };
+
+        more.Click += (_, _) =>
+        {
+            // Built on each click so what it offers matches where the cell is now: the first
+            // cell cannot move earlier, and the previous click may have moved it.
+            //
+            // Assigned to the button rather than opened free-standing, because a ContextMenu
+            // finds its styles through its logical parent — without this it renders in WPF's
+            // stock white menu chrome inside a dark window.
+            more.ContextMenu = BuildCellMenu(cellId);
+            more.ContextMenu.PlacementTarget = more;
+
+            // Opens to the left of the button with its top on the row's top. This column is
+            // the last one in the row, so below-and-right put half the menu outside the
+            // window — WPF flips a popup at the screen edge, and the window edge is not the
+            // screen edge. PlacementMode.Left alone centres it vertically, which drapes a
+            // four-item menu across the two rows either side of the one it belongs to.
+            more.ContextMenu.Placement = PlacementMode.Custom;
+            more.ContextMenu.CustomPopupPlacementCallback = (popup, _, _) =>
+                [new CustomPopupPlacement(new Point(-popup.Width - 5, -6), PopupPrimaryAxis.Horizontal)];
+
+            more.ContextMenu.IsOpen = true;
+        };
+
+        Grid.SetColumn(more, 5);
+        grid.Children.Add(more);
+
         return grid;
+    }
+
+    /// <summary>What can be done to one cell beyond what its row already shows.</summary>
+    private ContextMenu BuildCellMenu(string cellId)
+    {
+        var panel = ActivePanel;
+        var index = panel is null ? -1 : panel.Widgets.FindIndex(w =>
+            string.Equals(w.InstanceId, cellId, StringComparison.OrdinalIgnoreCase));
+        var count = panel?.Widgets.Count ?? 0;
+
+        // On a left or right band the cells run down the screen, so "left" would be wrong.
+        var vertical = panel?.Edge is "left" or "right";
+
+        var menu = new ContextMenu();
+
+        var earlier = new MenuItem
+        {
+            Header = vertical ? "Move up" : "Move left",
+            IsEnabled = index > 0
+        };
+        earlier.Click += (_, _) => MoveCell(cellId, -1);
+        menu.Items.Add(earlier);
+
+        var later = new MenuItem
+        {
+            Header = vertical ? "Move down" : "Move right",
+            IsEnabled = index >= 0 && index < count - 1
+        };
+        later.Click += (_, _) => MoveCell(cellId, +1);
+        menu.Items.Add(later);
+
+        if (panel is not null && Find(panel, cellId) is { } cell &&
+            MovableSourceFor(cell) is { } sourceName)
+        {
+            menu.Items.Add(new Separator());
+
+            var where = new MenuItem { Header = "Change location…" };
+            where.Click += (_, _) => ChangeWeatherLocation(sourceName);
+            menu.Items.Add(where);
+        }
+
+        menu.Items.Add(new Separator());
+
+        var remove = new MenuItem { Header = "Remove this cell", IsEnabled = index >= 0 };
+        remove.Click += (_, _) => RemoveCell(cellId);
+        menu.Items.Add(remove);
+
+        return menu;
+    }
+
+    /// <summary>
+    /// Shifts a cell one place along the band.
+    ///
+    /// Resolved by id inside the edit rather than by the index the menu was built with: the
+    /// menu is a popup, and config can be reloaded from under it while it is open.
+    /// </summary>
+    private void MoveCell(string cellId, int delta)
+    {
+        var name = NameOf(cellId);
+
+        EditPanel($"Moved {name} {(delta < 0 ? "towards the start" : "towards the end")} of the band.",
+            panel =>
+            {
+                var index = panel.Widgets.FindIndex(w =>
+                    string.Equals(w.InstanceId, cellId, StringComparison.OrdinalIgnoreCase));
+                var target = index + delta;
+                if (index < 0 || target < 0 || target >= panel.Widgets.Count) return false;
+
+                var cell = panel.Widgets[index];
+                panel.Widgets.RemoveAt(index);
+                panel.Widgets.Insert(target, cell);
+                return true;
+            });
+
+        BuildPanelsTab();
+        BuildLibrary();
+        RefreshCommandList();
+    }
+
+    /// <summary>
+    /// Takes a cell off the band.
+    ///
+    /// The remaining shares are left alone. Four cells of twenty leave the last fifth of the
+    /// band bare, which is a layout rather than a mistake — the summary under the rows says
+    /// so, and "Distribute evenly" is one click away for anyone who wanted the other thing.
+    /// </summary>
+    private void RemoveCell(string cellId)
+    {
+        var name = NameOf(cellId);
+
+        EditPanel($"Removed {name}.", panel =>
+        {
+            var index = panel.Widgets.FindIndex(w =>
+                string.Equals(w.InstanceId, cellId, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) return false;
+
+            panel.Widgets.RemoveAt(index);
+            return true;
+        });
+
+        BuildPanelsTab();
+        BuildLibrary();
+        RefreshCommandList();
+    }
+
+    /// <summary>
+    /// What to call a cell in a status line — what it shows, not its instance id. Falls back
+    /// to the id for a cell that has already gone.
+    /// </summary>
+    private string NameOf(string cellId)
+    {
+        var cell = ActivePanel is { } panel ? Find(panel, cellId) : null;
+        return cell is null ? cellId : DescribeCell(cell).Face;
     }
 
     private static WidgetInstance? Find(PanelConfig panel, string instanceId) =>
@@ -1112,7 +1278,7 @@ public partial class SettingsWindow : Window
             });
 
             BuildPanelsTab();
-            RefreshWidgetList();
+            BuildLibrary();
             return;
         }
 
@@ -1137,7 +1303,7 @@ public partial class SettingsWindow : Window
             });
 
             BuildPanelsTab();
-            RefreshWidgetList();
+            BuildLibrary();
             return;
         }
 
@@ -1177,7 +1343,7 @@ public partial class SettingsWindow : Window
         });
 
         BuildPanelsTab();
-        RefreshWidgetList();
+        BuildLibrary();
     }
 
     private void SetBorder(string instanceId, bool framed)
@@ -1228,7 +1394,7 @@ public partial class SettingsWindow : Window
         });
 
         BuildPanelsTab();
-        RefreshWidgetList();
+        BuildLibrary();
     }
 
     private void DistributeEvenly()
@@ -1427,80 +1593,223 @@ public partial class SettingsWindow : Window
         return check;
     }
 
-    // =========================================================== Widgets tab
+    // ======================================================== Widget library
 
-    private void RefreshWidgetList()
+    /// <summary>
+    /// What is installed, in two groups that answer "what is this thing".
+    ///
+    /// The list used to be flat, and every row's second line was the widget's capabilities —
+    /// "Respond to clicks and hover" on all ten of them, which is not a description of
+    /// anything. Each manifest already carries a sentence saying what the widget draws, and
+    /// that sentence is what someone reading this list wants.
+    ///
+    /// The split is the manifest's own <see cref="WidgetManifest.Presentation"/> flag, so it
+    /// cannot disagree with what the "Draws as" column on Panel actually offers. It is the
+    /// distinction that makes the screen legible: a meter is a way of drawing any value and
+    /// needs one from Data, whereas the weather brings its own.
+    ///
+    /// Widgets that failed to load stay visible with the reason. From the user's side a
+    /// rejected folder is otherwise indistinguishable from having copied it to the wrong
+    /// place, and the reasons are specific — a manifest id that disagrees with its folder,
+    /// an entry file resolving outside it, a capability that does not exist.
+    /// </summary>
+    private void BuildLibrary()
     {
-        var restore = SelectedWidgetId;
+        var restore = (LibraryList.SelectedItem as ListBoxItem)?.Tag is InstalledWidget was
+            ? was.Manifest.Id
+            : null;
 
-        WidgetList.Items.Clear();
-        var panel = ActivePanel;
-        if (panel is null) return;
+        LibraryList.Items.Clear();
 
-        foreach (var widget in panel.Widgets)
+        var registry = _host.WidgetRegistry;
+        WidgetsFolderText.Text = registry.WidgetsRoot;
+        WidgetsFolderText.ToolTip = registry.WidgetsRoot;
+
+        var installed = registry.Widgets.Values
+            .OrderBy(w => w.Manifest.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // The self-contained ones come first: they are the shorter group, so both headings
+        // fit on screen at once, and they are the ones that do something the moment they are
+        // added rather than sending the user off to find a value for them.
+        AddLibraryGroup(
+            installed.Where(w => !w.Manifest.Presentation),
+            "CELLS THAT BRING THEIR OWN CONTENT",
+            "Add one and it works straight away. There is nothing to bind.");
+
+        AddLibraryGroup(
+            installed.Where(w => w.Manifest.Presentation),
+            "WAYS TO DRAW A VALUE",
+            "Pick one as a cell's “Draws as” on Panel. Each needs a value from Data.");
+
+        if (registry.Rejected.Count > 0)
         {
-            widget.Inputs.TryGetValue("value", out var address);
+            LibraryList.Items.Add(GroupHeader(
+                "NOT LOADED",
+                $"{registry.Rejected.Count} folder(s) in the widgets folder could not be used."));
 
-            // Never the building overload: this runs during window construction, and
-            // BuildAddressListAsync calls back here once the catalog exists.
-            var info = address is not null ? _host.Hub?.DescribeIfBuilt(address) : null;
-            var live = address is not null ? _host.Hub?.Get(address) : null;
-
-            var title = $"{info?.DisplayName ?? widget.InstanceId}   ({widget.WidgetId})";
-            var detail = live is not null
-                ? $"{address}  =  {live.AsText} {info?.Unit}".TrimEnd()
-                : address ?? "unbound";
-
-            // Tagged with the id, not the object: the object is replaced wholesale by the
-            // next reload, and a stale one silently fails every edit made against it.
-            WidgetList.Items.Add(NewRow(title, detail, info is { Available: false }, widget.InstanceId));
+            foreach (var (folder, reason) in registry.Rejected)
+            {
+                var row = NewRow(folder, reason, dimmed: true);
+                row.IsEnabled = false;
+                LibraryList.Items.Add(row);
+            }
         }
 
-        SelectByTag(WidgetList, restore);
+        if (LibraryList.Items.Count == 0)
+        {
+            LibraryList.Items.Add(EmptyRow(
+                "No widgets installed. Open the folder, copy one in, then rescan."));
+            return;
+        }
+
+        Reselect(LibraryList, tag => tag is InstalledWidget widget &&
+            string.Equals(widget.Manifest.Id, restore, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void AddLibraryGroup(IEnumerable<InstalledWidget> widgets, string heading, string detail)
+    {
+        var group = widgets.ToList();
+        if (group.Count == 0) return;
+
+        LibraryList.Items.Add(GroupHeader(heading, detail));
+        foreach (var widget in group) LibraryList.Items.Add(LibraryRow(widget));
     }
 
     /// <summary>
-    /// Lists what is installed, including what failed to load and why.
+    /// One widget: what it is called, what it draws, and whether anything is using it.
     ///
-    /// A rejected widget was previously visible only in the log. From the user's side that
-    /// is indistinguishable from having copied the folder to the wrong place, and the
-    /// rejection reasons are specific and actionable — a manifest id that disagrees with
-    /// the folder, an entry file that resolves outside it, an unknown capability.
+    /// Tagged with the <see cref="InstalledWidget"/> rather than an id, which is safe here
+    /// where it would not be for a cell: the registry object is immutable metadata about a
+    /// folder on disk, not a slice of the config graph that the next save replaces.
     /// </summary>
-    private void RefreshInstalledWidgets()
+    private ListBoxItem LibraryRow(InstalledWidget widget)
     {
-        InstalledWidgetList.Items.Clear();
-        var registry = _host.WidgetRegistry;
+        var manifest = widget.Manifest;
 
-        foreach (var widget in registry.Widgets.Values.OrderBy(w => w.Manifest.Id, StringComparer.OrdinalIgnoreCase))
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var text = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
+
+        // The name carries the weight and the id trails it in mono, because the two are not
+        // equally interesting: the name is how you recognise it, the id is what you would
+        // type into config.json. Separated by a middle dot they read as equals, which is how
+        // "Animation · animation" ended up looking like a mistake.
+        var title = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        title.Inlines.Add(new System.Windows.Documents.Run(manifest.Name) { FontSize = 13 });
+        title.Inlines.Add(new System.Windows.Documents.Run("   " + manifest.Id)
         {
-            var caps = widget.GrantedCapabilities.Count == 0
-                ? "no capabilities"
-                : string.Join(", ", widget.GrantedCapabilities.Select(WidgetCapabilities.Describe));
+            FontFamily = (FontFamily)FindResource("FontMono"),
+            FontSize = 10.5,
+            Foreground = (Brush)FindResource("InkFaint")
+        });
 
-            var detail = $"{widget.Manifest.Version}  ·  {caps}";
-            if (widget.Manifest.Actions.Count > 0)
-                detail += $"  ·  offers {widget.Manifest.Actions.Count} action(s)";
+        text.Children.Add(title);
+        text.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(manifest.Description)
+                ? "This widget's manifest says nothing about what it draws."
+                : manifest.Description,
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 2, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
 
-            InstalledWidgetList.Items.Add(NewRow(
-                $"{widget.Manifest.Name}    ·    {widget.Manifest.Id}", detail, dimmed: false, widget));
+        Grid.SetColumn(text, 0);
+        grid.Children.Add(text);
+
+        var side = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        side.Children.Add(new TextBlock
+        {
+            Text = UsageOf(manifest.Id),
+            Style = (Style)FindResource("Eyebrow"),
+            TextAlignment = TextAlignment.Right,
+            Margin = new Thickness(0)
+        });
+        side.Children.Add(new TextBlock
+        {
+            Text = "v" + manifest.Version,
+            Style = (Style)FindResource("Mono"),
+            FontSize = 10.5,
+            Foreground = (Brush)FindResource("InkFaint"),
+            TextAlignment = TextAlignment.Right,
+            Margin = new Thickness(0, 3, 0, 0)
+        });
+
+        Grid.SetColumn(side, 1);
+        grid.Children.Add(side);
+
+        var item = new ListBoxItem
+        {
+            Content = grid,
+            Tag = widget,
+            Padding = new Thickness(12, 8, 12, 8),
+            ToolTip = LibraryTooltip(widget)
+        };
+
+        AutomationProperties.SetName(item, $"{manifest.Name}. {manifest.Description} {UsageOf(manifest.Id)}");
+        return item;
+    }
+
+    /// <summary>
+    /// How many cells use this widget, counted across every panel.
+    ///
+    /// Across every panel rather than only the one being edited, because "not in use" about
+    /// a widget that is on the panel next door is simply false, and with more than one panel
+    /// in config the sidebar makes it easy to be looking at the other one.
+    /// </summary>
+    private string UsageOf(string widgetId)
+    {
+        var here = 0;
+        var elsewhere = 0;
+
+        foreach (var panel in _host.Config.Current.Panels)
+        {
+            var count = panel.Widgets.Count(w =>
+                string.Equals(w.WidgetId, widgetId, StringComparison.OrdinalIgnoreCase));
+
+            if (string.Equals(panel.Id, _activePanelId, StringComparison.OrdinalIgnoreCase)) here += count;
+            else elsewhere += count;
         }
 
-        foreach (var (folder, reason) in registry.Rejected)
+        return (here, elsewhere) switch
         {
-            var row = NewRow($"{folder}  —  not loaded", reason, dimmed: true);
-            row.IsEnabled = false;
-            InstalledWidgetList.Items.Add(row);
-        }
+            (0, 0) => "not in use",
+            (_, 0) => here == 1 ? "1 cell on this panel" : $"{here} cells on this panel",
+            (0, _) => elsewhere == 1 ? "1 cell on another panel" : $"{elsewhere} cells elsewhere",
+            _ => $"{here} here · {elsewhere} elsewhere"
+        };
+    }
 
-        if (InstalledWidgetList.Items.Count == 0)
-            InstalledWidgetList.Items.Add(EmptyRow("No widgets installed. Open the folder and copy one in."));
+    /// <summary>The facts a row has no room for: what it reads, and what it is allowed to do.</summary>
+    private static string LibraryTooltip(InstalledWidget widget)
+    {
+        var manifest = widget.Manifest;
+        var lines = new List<string> { $"{manifest.Name}  ·  {manifest.Id}  ·  version {manifest.Version}" };
+
+        if (!string.IsNullOrWhiteSpace(manifest.Author)) lines.Add($"By {manifest.Author}");
+
+        lines.Add(manifest.Inputs.Count == 0
+            ? "Reads nothing — it draws itself."
+            : "Reads: " + string.Join(", ", manifest.Inputs.Keys));
+
+        lines.Add(widget.GrantedCapabilities.Count == 0
+            ? "Allowed to do nothing beyond drawing."
+            : "Allowed to: " + string.Join(", ",
+                widget.GrantedCapabilities.Select(WidgetCapabilities.Describe)));
+
+        if (manifest.Actions.Count > 0)
+            lines.Add($"Offers {manifest.Actions.Count} action(s) you can bind a command to.");
+
+        return string.Join("\n", lines);
     }
 
     private void OnRescanWidgets(object sender, RoutedEventArgs e)
     {
         _host.RescanWidgets();
-        RefreshInstalledWidgets();
+        BuildLibrary();
 
         var registry = _host.WidgetRegistry;
         Status($"{registry.Widgets.Count} widget(s) installed" +
@@ -1521,30 +1830,162 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OnAddInstalledWidget(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Puts a cell on the band using the selected widget.
+    ///
+    /// What "using this widget" means depends on the widget, and the previous version had one
+    /// answer for all of them: append it with no inputs. For a meter that is right — the next
+    /// question is which value, and Panel asks it. For the weather it produced an empty sky,
+    /// and for the clock a cell that drew nothing, because both read specific named inputs
+    /// that no list of addresses tells you about.
+    ///
+    /// <para>
+    /// It also no longer quietly binds whatever happened to be selected on the Data
+    /// destination. That was a real convenience and an invisible one: the selection survives
+    /// leaving the screen, so adding a widget an hour later bound it to a value the user had
+    /// forgotten they clicked, and nothing anywhere said where the binding came from. Picking
+    /// content for a cell belongs on the cell's own row, which is where it now is.
+    /// </para>
+    /// </summary>
+    private void OnAddFromLibrary(object sender, RoutedEventArgs e)
     {
-        if (InstalledWidgetList.SelectedItem is not ListBoxItem { Tag: InstalledWidget widget })
+        if (LibraryList.SelectedItem is not ListBoxItem { Tag: InstalledWidget widget })
         {
-            Status("Pick something in the library first.");
+            Status("Pick a widget in the library first.");
             return;
         }
 
-        var panel = ActivePanel;
-        if (panel is null) { Status("No panel selected."); return; }
+        var manifest = widget.Manifest;
 
-        // Carries the address selected on the Data destination if there is one, so the
-        // common flow — find a value, pick a widget, add it — lands bound rather than blank.
-        var address = (AddressList.SelectedItem as ListBoxItem)?.Tag is AddressInfo info
-            ? info.Address
-            : null;
+        // A widget that is its own subject is useless unbound, and where exactly one
+        // ready-made cell is built on it, that cell is what adding it means. Duplicates are
+        // allowed: the row says how many are already on the band, and refusing a legal
+        // arrangement because it is unusual is worse than making it.
+        var kits = Kits.All
+            .Where(k => string.Equals(k.WidgetId, manifest.Id, StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
-        var instanceId = _host.AddWidget(panel.Id, widget.Manifest.Id, address);
-        if (string.IsNullOrEmpty(instanceId)) { Status("Could not add that widget."); return; }
+        if (!manifest.Presentation && kits.Count == 1)
+        {
+            var kit = kits[0];
+            AddCell(kit.Id, $"Added {kit.Name}.", kit.ApplyTo);
+            return;
+        }
 
-        RefreshWidgetList();
-        Status(address is null
-            ? $"Added {widget.Manifest.Name}. Bind it to a value on Data."
-            : $"Added {widget.Manifest.Name}, bound to {address}.");
+        switch (manifest.Id.ToLowerInvariant())
+        {
+            // The next thing needed is a file, so ask for it rather than leaving an empty
+            // cell and a status line about where to find the chooser.
+            case "media":
+                if (AddCell("media", "Added a picture cell.", cell =>
+                    {
+                        cell.WidgetId = "media";
+                        cell.Border = false;
+                    }) is { } mediaCell)
+                {
+                    ChooseMedia(mediaCell, CellKind.Images);
+                }
+
+                return;
+
+            case "animation":
+                var preset = Animations.Find("aurora");
+                AddCell("ambient", $"Added {preset.Name}.", cell =>
+                {
+                    cell.WidgetId = "animation";
+                    cell.Border = false;
+                    cell.Settings["preset"] =
+                        System.Text.Json.JsonSerializer.SerializeToElement(preset.Id);
+                });
+                return;
+        }
+
+        // A presentation widget draws whatever it is handed, so the cell arrives empty and
+        // there is exactly one thing left to do. Going to Panel is the honest next step:
+        // staying here would leave the user on a screen with no way to finish.
+        if (AddCell(manifest.Id, $"Added a cell drawn as {manifest.Name}.",
+                cell => cell.WidgetId = manifest.Id) is null) return;
+
+        NavPanels.IsChecked = true;
+        Status($"Added a cell drawn as {manifest.Name}. Choose what it shows under Layout.");
+    }
+
+    // ============================================================ adding cells
+
+    /// <summary>
+    /// Appends a cell to the active panel and returns its instance id, or null if nothing
+    /// was added.
+    ///
+    /// Every add on this screen comes through here, so they cannot drift apart. There used
+    /// to be two: this one, and <c>AppHost.AddWidget</c>, which saved and then patched the
+    /// live panel itself instead of going round the reload every other edit uses.
+    /// </summary>
+    /// <param name="baseId">
+    /// The instance id to aim for. Suffixed with a number if the panel already has it — ids
+    /// key the per-instance origin the widget sandbox depends on, so a collision would put
+    /// two widgets in one security context.
+    /// </param>
+    private string? AddCell(string baseId, string message, Action<WidgetInstance> fill)
+    {
+        if (ActivePanel is null) { Status("No panel selected."); return null; }
+
+        var instanceId = "";
+        var madeRoom = false;
+
+        var added = EditPanel(message, panel =>
+        {
+            instanceId = UniqueId(panel, baseId);
+
+            var cell = new WidgetInstance { WidgetId = "readout", InstanceId = instanceId };
+            fill(cell);
+
+            panel.Widgets.Add(cell);
+            madeRoom = MakeRoomForLast(panel);
+            return true;
+        });
+
+        if (!added) return null;
+
+        BuildPanelsTab();
+        BuildLibrary();
+        RefreshCommandList();
+
+        if (madeRoom) Status($"{message} The band was full, so the shares were split evenly.");
+        return instanceId;
+    }
+
+    private static string UniqueId(PanelConfig panel, string baseId)
+    {
+        var id = string.IsNullOrWhiteSpace(baseId) ? "cell" : baseId;
+        var candidate = id;
+
+        for (var n = 2; panel.Widgets.Any(w =>
+                 string.Equals(w.InstanceId, candidate, StringComparison.OrdinalIgnoreCase)); n++)
+        {
+            candidate = $"{id}{n}";
+        }
+
+        return candidate;
+    }
+
+    /// <summary>
+    /// Splits the band evenly if the cell just appended would be invisible, and reports
+    /// whether it did.
+    ///
+    /// A new cell arrives with no share, which means "an equal cut of what the sized cells
+    /// did not claim" — and on the default panel they claim all of it. So adding a sixth cell
+    /// to five twenties produced a cell nought percent wide: config changed, the band did
+    /// not, and the only honest reading of that from the user's side is that the button is
+    /// broken. Choosing the number of cells on Panel has always redistributed for this exact
+    /// reason; adding one from the library or from Data now does the same.
+    /// </summary>
+    private static bool MakeRoomForLast(PanelConfig panel)
+    {
+        var shares = BandShares.Effective([.. panel.Widgets.Select(w => w.Percent)], panel.Align);
+        if (shares.Length == 0 || shares[^1] >= 2) return false;
+
+        ApplyEvenShares(panel);
+        return true;
     }
 
     /// <summary>
@@ -1630,7 +2071,7 @@ public partial class SettingsWindow : Window
         });
 
         BuildPanelsTab();
-        RefreshWidgetList();
+        BuildLibrary();
     }
 
     private static bool SameFile(string a, string b)
@@ -1639,60 +2080,29 @@ public partial class SettingsWindow : Window
         catch (IOException) { return false; }
     }
 
-    private void OnWidgetUp(object sender, RoutedEventArgs e) => MoveWidget(-1);
-    private void OnWidgetDown(object sender, RoutedEventArgs e) => MoveWidget(+1);
-
-    private void MoveWidget(int delta)
-    {
-        if (SelectedWidget is not { } widget) { Status("Pick a widget first."); return; }
-
-        var moved = EditPanel($"Moved {widget.InstanceId}.", panel =>
-        {
-            var index = panel.Widgets.IndexOf(widget);
-            var target = index + delta;
-            if (index < 0 || target < 0 || target >= panel.Widgets.Count) return false;
-
-            panel.Widgets.RemoveAt(index);
-            panel.Widgets.Insert(target, widget);
-            return true;
-        });
-
-        if (!moved) { Status($"{widget.InstanceId} is already at the end."); return; }
-
-        RefreshWidgetList();
-        RefreshCommandList();
-    }
-
-    private void OnWidgetRemove(object sender, RoutedEventArgs e)
-    {
-        if (SelectedWidgetId is not { } instanceId)
-        {
-            Status("Pick a widget to remove.");
-            return;
-        }
-
-        var removed = EditPanel($"Removed {instanceId}.", panel =>
-        {
-            // Matched by id rather than by reference. Removing by reference is what broke:
-            // the object in the list box came from a graph that the previous save had
-            // already replaced, so List.Remove found nothing and returned false unnoticed.
-            var index = panel.Widgets.FindIndex(w =>
-                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
-            if (index < 0) return false;
-
-            panel.Widgets.RemoveAt(index);
-            return true;
-        });
-
-        if (!removed) Status($"{instanceId} is not on this panel any more.");
-
-        RefreshWidgetList();
-        RefreshCommandList();
-    }
-
     // ============================================================== Data tab
 
     private sealed record AddressRow(AddressInfo Info, string Search);
+
+    /// <summary>
+    /// How many rows the list will draw at once.
+    ///
+    /// These items are built by hand rather than virtualised, so every one of them is a real
+    /// visual. The catalog reaches several hundred entries on a machine with a few drives and
+    /// a motherboard sensor chip, and drawing all of them costs more than anyone gains from
+    /// scrolling past four hundred rows they did not search for.
+    /// </summary>
+    private const int AddressLimit = 400;
+
+    /// <summary>
+    /// Whether values that cannot be read right now are hidden.
+    ///
+    /// Shown by default, and deliberately: a sensor this machine has but cannot reach is
+    /// exactly what someone hunting for a missing reading is looking for, and hiding it by
+    /// default would make "my CPU temperature is not in the list" indistinguishable from
+    /// "this app does not do CPU temperature". Hiding them is a choice, not the state.
+    /// </summary>
+    private bool _hideUnavailable;
 
     /// <summary>
     /// Fills the Data destination, building the address catalog off the UI thread if it
@@ -1729,9 +2139,9 @@ public partial class SettingsWindow : Window
             // The window can be closed while the catalog is still being built.
             if (!IsLoaded) return;
 
-            // The other lists rendered without metadata while this was in flight, so their
-            // entries showed instance ids instead of display names. Redraw them now.
-            RefreshWidgetList();
+            // The other screens rendered without metadata while this was in flight, so their
+            // cells showed instance ids instead of names. Redraw them now.
+            BuildPanelsTab();
             RefreshCommandList();
         }
 
@@ -1761,35 +2171,184 @@ public partial class SettingsWindow : Window
         ApplyAddressFilter(SearchBox.Text ?? "");
     }
 
+    private void OnHideUnavailableChanged(object sender, RoutedEventArgs e)
+    {
+        _hideUnavailable = HideUnavailable.IsChecked == true;
+        ApplyAddressFilter(SearchBox.Text ?? "");
+    }
+
+    /// <summary>
+    /// Redraws the list: grouped by category, filtered by the search box, and re-read live
+    /// as it goes.
+    ///
+    /// Grouped because the category used to be repeated on every one of several hundred rows,
+    /// which spends the most valuable column in the row saying the same word as the row above.
+    /// A header says it once.
+    /// </summary>
     private void ApplyAddressFilter(string query)
     {
+        var restore = (AddressList.SelectedItem as ListBoxItem)?.Tag is AddressInfo picked
+            ? picked.Address
+            : null;
+
         AddressList.Items.Clear();
+
         var terms = query.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
+        var matched = _allRows
+            .Where(r => !_hideUnavailable || r.Info.Available)
+            .Where(r => terms.Length == 0 || terms.All(t => r.Search.Contains(t)))
+            .ToList();
+
+        // GroupBy keeps first-appearance order and _allRows is already sorted by category,
+        // so the groups come out in the same order the rows would have.
         var shown = 0;
-        foreach (var row in _allRows)
+        var truncated = false;
+
+        foreach (var group in matched.GroupBy(r => r.Info.Category, StringComparer.OrdinalIgnoreCase))
         {
-            if (terms.Length > 0 && !terms.All(t => row.Search.Contains(t))) continue;
-            if (++shown > 400) break;   // the catalog can run to hundreds of entries
+            if (shown >= AddressLimit) { truncated = true; break; }
 
-            var live = _host.Hub?.Get(row.Info.Address);
-            var value = live is null ? "—" : $"{live.AsText} {row.Info.Unit}".TrimEnd();
+            AddressList.Items.Add(GroupHeader(group.Key.ToUpperInvariant()));
 
-            var detail = row.Info.Available
-                ? $"{row.Info.Address}   =   {value}"
-                : $"{row.Info.Address}   —   {row.Info.UnavailableReason}";
+            foreach (var row in group)
+            {
+                if (shown >= AddressLimit) { truncated = true; break; }
 
-            AddressList.Items.Add(NewRow(
-                $"{row.Info.DisplayName}    ·    {row.Info.Category}",
-                detail, !row.Info.Available, row.Info));
+                shown++;
+                AddressList.Items.Add(AddressRowItem(row.Info));
+            }
         }
+
+        RefreshUnavailableToggle();
 
         if (_allRows.Count == 0) return;
 
-        var unavailable = _allRows.Count(r => !r.Info.Available);
-        Status($"{shown} of {_allRows.Count} values shown · {unavailable} unavailable right now");
+        if (matched.Count == 0)
+        {
+            AddressList.Items.Add(EmptyRow(terms.Length > 0
+                ? "Nothing matches that."
+                : "Nothing to show. Turn the filter below off."));
+        }
+
+        // Said out loud rather than left as a silent cut-off, which is the difference between
+        // a list that ran out and a machine that has no more sensors.
+        AddressCount.Text = truncated
+            ? $"first {shown} of {matched.Count} shown — narrow the search"
+            : matched.Count == _allRows.Count
+                ? $"{matched.Count} values"
+                : $"{matched.Count} of {_allRows.Count} values";
+
+        Reselect(AddressList, tag => tag is AddressInfo info &&
+            string.Equals(info.Address, restore, StringComparison.OrdinalIgnoreCase));
     }
 
+    private void RefreshUnavailableToggle()
+    {
+        var unavailable = _allRows.Count(r => !r.Info.Available);
+
+        // Nothing to hide, so nothing to offer. A switch that cannot change anything still
+        // invites the user to try it.
+        HideUnavailable.Visibility = unavailable == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (unavailable == 0) return;
+
+        HideUnavailable.Content = new TextBlock
+        {
+            Text = unavailable == 1
+                ? "Hide the one value that cannot be read"
+                : $"Hide the {unavailable} values that cannot be read",
+            FontSize = 12.5
+        };
+
+        _building = true;
+        try { HideUnavailable.IsChecked = _hideUnavailable; }
+        finally { _building = false; }
+    }
+
+    /// <summary>
+    /// One value: what it is, where it comes from, and what it says right now.
+    ///
+    /// The reading is in its own right-hand column so the numbers line up down the list.
+    /// It used to be appended to the address in one run of monospace text, which put the
+    /// only changing part of the row at a different horizontal position on every line.
+    /// </summary>
+    private ListBoxItem AddressRowItem(AddressInfo info)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+
+        var text = new StackPanel
+        {
+            Margin = new Thickness(0, 0, 12, 0),
+            Opacity = info.Available ? 1.0 : 0.6
+        };
+
+        text.Children.Add(new TextBlock
+        {
+            Text = info.DisplayName,
+            FontSize = 13,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        text.Children.Add(new TextBlock
+        {
+            Text = info.Address,
+            Style = (Style)FindResource("Mono"),
+            FontSize = 10.5,
+            Foreground = (Brush)FindResource("InkFaint"),
+            Margin = new Thickness(0, 2, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        Grid.SetColumn(text, 0);
+        grid.Children.Add(text);
+
+        var live = info.Available ? _host.Hub?.Get(info.Address) : null;
+
+        var reading = new TextBlock
+        {
+            Text = !info.Available
+                ? "cannot be read"
+                : live is null ? "—" : $"{live.AsText} {info.Unit}".TrimEnd(),
+            Style = (Style)FindResource("Mono"),
+            FontSize = info.Available ? 13 : 11,
+            Foreground = (Brush)FindResource(info.Available ? "Ink" : "InkFaint"),
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        Grid.SetColumn(reading, 1);
+        grid.Children.Add(reading);
+
+        var tip = new List<string> { info.Address, info.Category };
+        if (!info.Available)
+        {
+            if (info.UnavailableReason is { Length: > 0 } reason) tip.Add(reason);
+            if (info.FixHint is { Length: > 0 } fix) tip.Add(fix);
+        }
+
+        // Tighter than the window's standard row. There are two hundred of these and the
+        // list is the whole screen, so a few pixels a row is a couple more rows visible.
+        var item = new ListBoxItem
+        {
+            Content = grid,
+            Tag = info,
+            Padding = new Thickness(12, 7, 12, 7),
+            ToolTip = string.Join("\n", tip)
+        };
+
+        AutomationProperties.SetName(item, $"{info.DisplayName}, {info.Category}. {reading.Text}");
+        return item;
+    }
+
+    /// <summary>
+    /// Puts a cell showing this value at the end of the band.
+    ///
+    /// Bound by address alone: the label, unit and range come from the catalog, so there is
+    /// no form to fill in to get a correct cell out of this.
+    /// </summary>
     private void OnAddAddress(object sender, RoutedEventArgs e)
     {
         if (AddressList.SelectedItem is not ListBoxItem { Tag: AddressInfo info })
@@ -1806,37 +2365,42 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        // Bind by address alone. Label, unit and range resolve from the catalog, so no
-        // form-filling is required to get a correct widget.
-        EditPanel($"Added {info.DisplayName}.", panel =>
+        var address = info.Address;
+        var widgetId = Presentations.For(info.Kind);
+
+        AddCell(Slug(address), $"Added {info.DisplayName}.", cell =>
         {
-            panel.Widgets.Add(new WidgetInstance
-            {
-                WidgetId = info.Kind is ValueKind.Percentage or ValueKind.Temperature ? "meter" : "readout",
-                InstanceId = MakeInstanceId(panel, info),
-                Inputs = { ["value"] = info.Address }
-            });
-            return true;
+            cell.WidgetId = widgetId;
+            cell.Inputs["value"] = address;
         });
-
-        RefreshWidgetList();
-        RefreshCommandList();
     }
 
-    private static string MakeInstanceId(PanelConfig panel, AddressInfo info)
+    private void OnCopyAddress(object sender, RoutedEventArgs e)
     {
-        var baseId = new string(info.Address
-            .Replace(':', '-')
-            .Replace('.', '-')
-            .Where(c => char.IsLetterOrDigit(c) || c == '-')
-            .ToArray());
+        if (AddressList.SelectedItem is not ListBoxItem { Tag: AddressInfo info })
+        {
+            Status("Pick a value first.");
+            return;
+        }
 
-        var id = baseId;
-        var n = 2;
-        while (panel.Widgets.Any(w => string.Equals(w.InstanceId, id, StringComparison.OrdinalIgnoreCase)))
-            id = $"{baseId}-{n++}";
-        return id;
+        try
+        {
+            Clipboard.SetText(info.Address);
+            Status($"Copied {info.Address}.");
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Clipboard set failed: {ex.Message}");
+            Status("Could not reach the clipboard.");
+        }
     }
+
+    /// <summary>An address turned into something legal as an instance id.</summary>
+    private static string Slug(string address) => new(address
+        .Replace(':', '-')
+        .Replace('.', '-')
+        .Where(c => char.IsLetterOrDigit(c) || c == '-')
+        .ToArray());
 
     // ============================================================ System tab
 
@@ -1943,6 +2507,45 @@ public partial class SettingsWindow : Window
         IsEnabled = false
     };
 
+    /// <summary>
+    /// A heading inside a list, optionally with a line saying what the group is for.
+    ///
+    /// Unfocusable and untouchable rather than disabled. Disabling it would work, but the
+    /// row style dims a disabled item to 55% opacity, and an eyebrow is already the faintest
+    /// thing on the screen — at 55% the headings were harder to read than the rows they were
+    /// meant to organise.
+    /// </summary>
+    private ListBoxItem GroupHeader(string heading, string? detail = null)
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock
+        {
+            Text = heading,
+            Style = (Style)FindResource("Eyebrow"),
+            Margin = new Thickness(0)
+        });
+
+        if (detail is { Length: > 0 })
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = detail,
+                Style = (Style)FindResource("Muted"),
+                FontSize = 11,
+                Margin = new Thickness(0, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        }
+
+        return new ListBoxItem
+        {
+            Content = stack,
+            Padding = new Thickness(12, 12, 12, 6),
+            Focusable = false,
+            IsHitTestVisible = false
+        };
+    }
+
     private UIElement BuildTwoLine(string title, string detail, bool dimmed)
     {
         var stack = new StackPanel { Opacity = dimmed ? 0.5 : 1.0 };
@@ -1980,28 +2583,28 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// Restores a selection across a rebuild, by tag rather than by index.
+    /// Restores a selection across a rebuild, by what the row is about rather than by index.
     ///
-    /// Rebuilding cleared the selection, so a second click on Remove found nothing
-    /// selected and returned without a word — which reads exactly like the button not
-    /// working.
+    /// Every list on this screen is rebuilt from scratch whenever anything changes, and the
+    /// rebuild clears the selection — so a second click on a button that acts on the
+    /// selection found nothing selected and returned without a word, which reads exactly
+    /// like the button not working.
+    ///
+    /// <para>
+    /// Nothing is selected if the previous row has gone. Falling back to the first row was
+    /// wrong once these lists grew headings: row zero is a heading, which is not a choice,
+    /// and selecting it silently put the list in a state where every action refused.
+    /// </para>
     /// </summary>
-    private static void SelectByTag(ListBox list, object? tag)
+    private static void Reselect(ListBox list, Func<object?, bool> matches)
     {
-        if (tag is null) return;
-
         foreach (var item in list.Items)
         {
-            if (item is not ListBoxItem row) continue;
-            if (!Equals(row.Tag, tag)) continue;
+            if (item is not ListBoxItem row || !matches(row.Tag)) continue;
 
             list.SelectedItem = row;
             return;
         }
-
-        // The tagged item is gone — after a removal, typically. Selecting its neighbour
-        // keeps the keyboard where the user left it.
-        if (list.Items.Count > 0) list.SelectedIndex = 0;
     }
 
     // ========================================================== Commands tab

@@ -39,8 +39,8 @@ public sealed record WidgetKit(
 public static class Kits
 {
     /// <summary>
-    /// The four, in the order they belong on a band: what the weather is doing, then what
-    /// the machine is doing, heaviest part first.
+    /// In the order they belong on a band: what the weather is doing, then what the machine
+    /// is doing, heaviest part first, then the clock.
     /// </summary>
     public static IReadOnlyList<WidgetKit> All { get; } =
     [
@@ -111,7 +111,20 @@ public static class Kits
             {
                 ["label"] = "Memory", ["unit"] = "GB",
                 ["detail1Label"] = "Speed", ["detail1Unit"] = "MT/s"
-            })
+            }),
+
+        // The clock widget takes the time on one input and the date on another, so a cell
+        // built by binding "Time" to a readout gets the time and loses the date. Nothing
+        // about that is discoverable from a list of addresses, which is what a kit is for.
+        new("clock", "Clock",
+            "The time, with today's date under it.",
+            "clock",
+            new()
+            {
+                ["value"] = "system:clock.time",
+                ["date"] = "system:clock.date"
+            },
+            new() { ["label"] = "Clock" })
     ];
 
     /// <summary>

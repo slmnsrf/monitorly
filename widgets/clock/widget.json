@@ -2,7 +2,7 @@
   "id": "clock",
   "name": "Clock",
   "version": "1.0.0",
-  "description": "Time and date.",
+  "description": "The time, with today's date under it.",
   "author": "Monitorly",
   "entry": "index.html",
   "permissions": ["interactive"],
