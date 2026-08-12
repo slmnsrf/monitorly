@@ -53,8 +53,15 @@ and the binaries ship unsigned unless you sign them.
   transparent background, so the desktop shows through. Native is the default because it
   is also the fallback: if WebView2 is missing or the renderer fails to start, the panel
   keeps working rather than going blank.
-- **Six widgets in the box** — meter, readout, sparkline (history graph), radial gauge,
-  clock and text — plus a shared kit (`kit.css` / `kit.js`) copied into every widget
+- **Live weather with an animated sky.** Sun with turning rays by day, a masked crescent and
+  twinkling stars by night, drifting cloud banks with parallax, falling rain, snow, shearing
+  fog and lightning on an irregular cycle — chosen from the WMO code and cross-fading
+  between conditions so a drizzle→rain step does not restart the scene. Data comes from
+  **[Open-Meteo](https://open-meteo.com)**, which needs no API key and no account; set your
+  coordinates in the URL. Everything animates with transform and opacity only, so it runs on
+  the compositor and never repaints the band, and it honours `prefers-reduced-motion`.
+- **Seven widgets in the box** — weather, meter, readout, sparkline (history graph), radial
+  gauge, clock and text — plus a shared kit (`kit.css` / `kit.js`) copied into every widget
   folder, so third-party widgets get the same styling tokens and helpers. Widgets install
   into `%AppData%\Cutout\widgets` on first run and are never overwritten afterwards, so
   your edits survive updates.

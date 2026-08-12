@@ -1,0 +1,40 @@
+{
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "description": "Live conditions with an animated sky. Data from Open-Meteo, which needs no API key.",
+  "author": "Cutout",
+
+  "inputs": {
+    "value":    { "type": "number", "required": true, "description": "Temperature" },
+    "code":     { "type": "number", "description": "WMO weather code, drives the animation" },
+    "isDay":    { "type": "number", "description": "1 by day, 0 by night" },
+    "feels":    { "type": "number", "description": "Apparent temperature" },
+    "wind":     { "type": "number", "description": "Wind speed" },
+    "humidity": { "type": "number", "description": "Relative humidity, percent" },
+    "high":     { "type": "number", "description": "Today's maximum" },
+    "low":      { "type": "number", "description": "Today's minimum" }
+  },
+
+  "settings": {
+    "label": { "type": "string", "default": "Weather" },
+    "unit":  { "type": "string", "default": "°C" },
+
+    "detail": {
+      "type": "string",
+      "default": "feels",
+      "enum": ["feels", "wind", "humidity", "range", "none"],
+      "description": "Which secondary reading to show under the temperature"
+    },
+
+    "animate": {
+      "type": "boolean",
+      "default": true,
+      "description": "Motion in the sky. Turn off to save a little GPU on a laptop."
+    }
+  },
+
+  "permissions": ["interactive"],
+  "variants": ["full", "compact", "minimal"]
+}

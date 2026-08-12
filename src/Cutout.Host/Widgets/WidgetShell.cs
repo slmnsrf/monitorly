@@ -51,8 +51,7 @@ public static class WidgetShell
 
     public static string BuildDocument(
         IReadOnlyList<Placement> placements,
-        bool horizontal,
-        string themeJson)
+        bool horizontal)
     {
         var sb = new StringBuilder();
 
@@ -63,6 +62,11 @@ public static class WidgetShell
         // PascalCase by default, so `new { p.InstanceId, ... }` produced "InstanceId"
         // while the script read "instanceId" — the lookup silently returned undefined and
         // every widget message was dropped at a bare `return` with nothing logged.
+        // No theme here. It used to be embedded and shell.js never read it — a widget frame
+        // is cross-origin and cannot inherit the shell's CSS variables anyway, so the theme
+        // has to arrive as a message on the 'theme' channel like every other push. The host
+        // sends one as soon as the renderer is ready. Leaving the dead field in the
+        // bootstrap would just be a second place that looks like it delivers the theme.
         sb.Append("<script id=\"bootstrap\" type=\"application/json\">")
           .Append(JsonSerializer.Serialize(new
           {
@@ -70,8 +74,7 @@ public static class WidgetShell
               {
                   instanceId = p.InstanceId,
                   origin = p.Binding.Origin
-              }),
-              theme = themeJson
+              })
           }))
           .Append("</script>");
         sb.Append("<script src=\"shell.js\"></script>");

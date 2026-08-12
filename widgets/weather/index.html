@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="weather.css">
+
+<!--
+  The sky is one SVG, always present, with each condition's layer faded in and out. Building
+  the scene per condition would restart every animation on each poll and make a drizzle→rain
+  step look like a page reload; cross-fading keeps the clouds where they were.
+-->
+<div class="card weather" id="card" data-cond="clear" data-day="1">
+
+  <svg class="sky" viewBox="0 0 120 90" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <radialGradient id="sunGlow">
+        <stop offset="0%"   stop-color="var(--wx-sun)" stop-opacity=".55"/>
+        <stop offset="100%" stop-color="var(--wx-sun)" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="cloudFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%"   stop-color="var(--wx-cloud-hi)"/>
+        <stop offset="100%" stop-color="var(--wx-cloud-lo)"/>
+      </linearGradient>
+
+      <!-- Darkens the left, where the readings sit, and fades out before the orb. Cheaper
+           and steadier than a text-shadow, which would have to fight whatever ink colour
+           the current template uses. -->
+      <!--
+        The crescent is cut with a mask, not by painting a second disc over the first.
+        The overpaint approach has to guess what is behind the moon and fill the bite with
+        it; the first version used the card's surface colour, which is right only when the
+        sky happens to match it. Under the terminal template it did not, and the moon
+        rendered as a full disc. A mask removes the pixels instead of covering them, so
+        whatever is behind shows through on every theme and in every condition.
+      -->
+      <mask id="moonCrescent">
+        <circle cx="30" cy="30" r="11" fill="#fff"/>
+        <circle cx="24" cy="25" r="10" fill="#000"/>
+      </mask>
+
+      <linearGradient id="readScrim" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%"   stop-color="#000" stop-opacity=".55"/>
+        <stop offset="42%"  stop-color="#000" stop-opacity=".34"/>
+        <stop offset="78%"  stop-color="#000" stop-opacity=".06"/>
+        <stop offset="100%" stop-color="#000" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+
+    <!-- Stars: only lit at night, and only when the sky is not overcast. -->
+    <g class="layer stars">
+      <circle cx="18" cy="18" r="1.0" style="--d:0s"/>
+      <circle cx="42" cy="11" r="0.7" style="--d:.9s"/>
+      <circle cx="63" cy="22" r="0.9" style="--d:1.7s"/>
+      <circle cx="88" cy="14" r="0.7" style="--d:2.4s"/>
+      <circle cx="104" cy="27" r="1.0" style="--d:3.1s"/>
+      <circle cx="31" cy="31" r="0.6" style="--d:3.8s"/>
+    </g>
+
+    <!--
+      Sun by day, moon by night, in the same place so the swap reads as one object changing
+      rather than two things trading places.
+
+      Pushed to the right by the translate: the readings are left-aligned over this scene,
+      and at the orb's natural position it sat directly on top of the label. Shifting the
+      group rather than every coordinate keeps the rays' rotation origin correct.
+    -->
+    <g class="layer orb" transform="translate(64 -6)">
+      <circle class="glow" cx="30" cy="30" r="26" fill="url(#sunGlow)"/>
+      <circle class="sun"  cx="30" cy="30" r="11"/>
+      <g class="rays">
+        <rect x="29" y="8"  width="2" height="6" rx="1"/>
+        <rect x="29" y="46" width="2" height="6" rx="1"/>
+        <rect x="8"  y="29" width="6" height="2" rx="1"/>
+        <rect x="46" y="29" width="6" height="2" rx="1"/>
+        <rect x="14" y="14" width="2" height="6" rx="1" transform="rotate(-45 15 17)"/>
+        <rect x="44" y="14" width="2" height="6" rx="1" transform="rotate(45 45 17)"/>
+        <rect x="14" y="42" width="2" height="6" rx="1" transform="rotate(45 15 45)"/>
+        <rect x="44" y="42" width="2" height="6" rx="1" transform="rotate(-45 45 45)"/>
+      </g>
+      <!-- Same disc as the sun, with the crescent masked out of it. -->
+      <g class="moon">
+        <circle class="moon-body" cx="30" cy="30" r="11" mask="url(#moonCrescent)"/>
+      </g>
+    </g>
+
+    <!--
+      Weather lives in the right half. The readings are left-aligned over this scene, and a
+      first pass drew cloud banks across the full width at mid-height — directly behind the
+      temperature, which became unreadable the moment it clouded over. Keeping the sky to
+      the right of centre means the two never compete, and it still reads as one scene
+      because the drift carries across.
+
+      Two banks at different speeds: parallax for the cost of one extra path.
+    -->
+    <g class="layer clouds">
+      <g class="bank back">
+        <path d="M52 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
+        <path d="M104 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
+      </g>
+      <g class="bank front">
+        <path d="M46 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
+        <path d="M110 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
+      </g>
+    </g>
+
+    <!-- Precipitation, falling from those clouds. Rain and snow share the space; only one
+         is ever opaque, so a rain→snow change dissolves rather than stacking. -->
+    <g class="layer precip">
+      <g class="rain">
+        <line x1="58" y1="54" x2="54" y2="66" style="--d:0s"/>
+        <line x1="70" y1="52" x2="66" y2="64" style="--d:.22s"/>
+        <line x1="82" y1="55" x2="78" y2="67" style="--d:.44s"/>
+        <line x1="94" y1="53" x2="90" y2="65" style="--d:.11s"/>
+        <line x1="106" y1="55" x2="102" y2="67" style="--d:.33s"/>
+        <line x1="116" y1="52" x2="112" y2="64" style="--d:.55s"/>
+      </g>
+      <g class="snow">
+        <circle cx="60" cy="56" r="1.6" style="--d:0s"/>
+        <circle cx="74" cy="54" r="1.3" style="--d:1.1s"/>
+        <circle cx="88" cy="57" r="1.7" style="--d:2.2s"/>
+        <circle cx="102" cy="54" r="1.3" style="--d:.6s"/>
+        <circle cx="114" cy="56" r="1.6" style="--d:1.7s"/>
+      </g>
+    </g>
+
+    <!-- Fog: soft bars that drift in opposite directions. -->
+    <g class="layer fog">
+      <rect x="-20" y="56" width="160" height="5" rx="2.5" style="--d:0s"/>
+      <rect x="-20" y="66" width="160" height="5" rx="2.5" style="--d:-3s"/>
+      <rect x="-20" y="76" width="160" height="5" rx="2.5" style="--d:-6s"/>
+    </g>
+
+    <!-- Lightning: a flash of the whole sky plus a bolt, on a long irregular cycle. -->
+    <g class="layer storm">
+      <rect class="flash" x="0" y="0" width="120" height="90"/>
+      <path class="bolt" d="M58 54 l-8 16 h7 l-5 14 l14 -18 h-7 l6 -12 z"/>
+    </g>
+
+    <!-- Last, so it sits over every layer including the flash. -->
+    <rect class="read-scrim" x="0" y="0" width="120" height="90" fill="url(#readScrim)"/>
+  </svg>
+
+  <div class="wx-body">
+    <div class="wx-top">
+      <span class="label" id="label">Weather</span>
+      <span class="wx-cond" id="cond">—</span>
+    </div>
+
+    <div class="wx-read">
+      <span class="value" id="temp">—</span><span class="unit" id="unit">°C</span>
+    </div>
+
+    <div class="wx-detail" id="detail"></div>
+  </div>
+</div>
+
+<script src="kit.js"></script>
+<script src="widget.js"></script>

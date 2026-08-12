@@ -593,6 +593,10 @@ public sealed class WidgetOverlay : IAsyncDisposable
         // click-through after the first pause or idle-hide.
     }
 
+    /// <summary>Sends a new theme to the widgets, e.g. after a template change.</summary>
+    public Task PushThemeAsync(string themeJson) =>
+        _host?.PushThemeAsync(themeJson) ?? Task.CompletedTask;
+
     public Task PushValuesAsync(IReadOnlyList<ProviderValue> changed) =>
         _host?.PushValuesAsync(changed) ?? Task.CompletedTask;
 

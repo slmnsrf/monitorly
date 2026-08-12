@@ -21,7 +21,19 @@ public sealed class WidgetPanelHost : IAsyncDisposable
 
     private readonly Dictionary<string, InstalledWidget> _byInstance = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Rect> _cells = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, List<string>> _addressesByInstance = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Per instance, every declared input and the address it is bound to.
+    ///
+    /// The name has to be kept. This used to store addresses only, and the lookup that
+    /// mapped a value back to an input name returned the constant "value" — so a widget
+    /// declaring several inputs received every one of them under the same key, each
+    /// overwriting the last. Anything needing more than one number could not work, which
+    /// no bundled widget happened to do.
+    /// </summary>
+    private readonly Dictionary<string, List<WidgetInputBinding>> _inputsByInstance =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly record struct WidgetInputBinding(string Input, string Address);
     private readonly Dictionary<string, List<WidgetRect>> _rectsByInstance = new(StringComparer.OrdinalIgnoreCase);
 
     private bool _ready;
@@ -89,7 +101,7 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     {
         _byInstance.Remove(instanceId);
         _cells.Remove(instanceId);
-        _addressesByInstance.Remove(instanceId);
+        _inputsByInstance.Remove(instanceId);
 
         if (_rectsByInstance.Remove(instanceId)) RebuildInteractiveRects();
     }
@@ -140,7 +152,8 @@ public sealed class WidgetPanelHost : IAsyncDisposable
             }
 
             _byInstance[instance.InstanceId] = widget;
-            _addressesByInstance[instance.InstanceId] = instance.Inputs.Values.ToList();
+            _inputsByInstance[instance.InstanceId] =
+                [.. instance.Inputs.Select(i => new WidgetInputBinding(i.Key, i.Value))];
 
             var binding = new WidgetInstanceBinding(
                 instance.InstanceId, widget, JsonSerializer.Serialize(instance.Settings));
@@ -158,7 +171,7 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         // AddScriptToExecuteOnDocumentCreated, which does not reach these frames.
         _serverInstance = new WidgetContentServer(bindings)
         {
-            ShellDocument = WidgetShell.BuildDocument(placements, horizontal, themeJson),
+            ShellDocument = WidgetShell.BuildDocument(placements, horizontal),
             DumpServedHtmlTo = DumpServedHtmlTo
         };
 
@@ -246,15 +259,27 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     {
         if (!_ready || _web.WebView is null) return;
 
-        foreach (var (instanceId, addresses) in _addressesByInstance)
+        foreach (var (instanceId, inputs) in _inputsByInstance)
         {
-            var relevant = changed.Where(v => addresses.Contains(v.Address, StringComparer.OrdinalIgnoreCase))
-                                  .ToList();
-            if (relevant.Count == 0) continue;
+            // Keyed by input name, so a widget declaring value, code and wind receives
+            // three distinct keys. Built by walking the bindings rather than the values,
+            // because two inputs may legitimately point at the same address and both are
+            // entitled to it.
+            var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+            var stale = new Dictionary<string, bool>(StringComparer.Ordinal);
 
-            var values = relevant.ToDictionary(v => KeyFor(instanceId, v.Address), v => v.Value);
-            var stale = relevant.Where(v => v.Stale)
-                                .ToDictionary(v => KeyFor(instanceId, v.Address), _ => true);
+            foreach (var binding in inputs)
+            {
+                var match = changed.FirstOrDefault(v =>
+                    string.Equals(v.Address, binding.Address, StringComparison.OrdinalIgnoreCase));
+
+                if (match is null) continue;
+
+                values[binding.Input] = match.Value;
+                if (match.Stale) stale[binding.Input] = true;
+            }
+
+            if (values.Count == 0) continue;
 
             var payload = JsonSerializer.Serialize(new { channel = "data", value = values });
             await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {payload})");
@@ -267,12 +292,22 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         }
     }
 
-    /// <summary>Maps a provider address back to the input name the widget declared.</summary>
-    private string KeyFor(string instanceId, string address)
+    /// <summary>
+    /// Sends a new theme to every widget on this panel.
+    ///
+    /// The counterpart to <c>cutout.onThemeChange</c>, which existed on the widget side
+    /// from the start with nothing ever driving it.
+    /// </summary>
+    public async Task PushThemeAsync(string themeJson)
     {
-        if (!_addressesByInstance.TryGetValue(instanceId, out _)) return address;
-        return "value";
+        if (!_ready || _web.WebView is null) return;
+
+        var payload = $"{{\"channel\":\"theme\",\"value\":{themeJson}}}";
+
+        foreach (var instanceId in _byInstance.Keys)
+            await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {payload})");
     }
+
 
     private async Task Execute(string script)
     {

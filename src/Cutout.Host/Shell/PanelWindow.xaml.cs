@@ -126,8 +126,38 @@ public partial class PanelWindow : Window
         _vm.ApplyTheme(template.Tokens);
         ApplyLayout();
 
+        // And tell the HTML widgets, which is the half that was missing. Everything above
+        // restyles the native tiles — collapsed and invisible whenever the widget renderer
+        // is up — so switching template did nothing the user could see. The runtime has
+        // always exposed cutout.onThemeChange and the shell has always relayed a 'theme'
+        // channel; nothing ever sent one.
+        _ = _overlay?.PushThemeAsync(BuildThemeJson());
+
         Log.Debug($"[{_config.Id}] template '{template.Id}' applied.");
     }
+
+    /// <summary>
+    /// The theme as the widgets see it.
+    ///
+    /// Every token, not the four this used to send. `kit.css` exposes eight custom
+    /// properties and `CutoutKit.applyTheme` maps eight tokens; sending accent, ink and
+    /// surface alone left widgets holding their built-in defaults for edge, dim ink and the
+    /// three threshold colours — so the templates barely differed from each other in widget
+    /// mode even once they were being delivered at all.
+    /// </summary>
+    private string BuildThemeJson() => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        ink = _activeTheme?.Ink.ToString(),
+        inkDim = _activeTheme?.InkDim.ToString(),
+        surface = _activeTheme?.Surface.ToString(),
+        edge = _activeTheme?.SurfaceEdge.ToString(),
+        accent = _activeTheme?.Accent.ToString(),
+        ok = _activeTheme?.Ok.ToString(),
+        warn = _activeTheme?.Warn.ToString(),
+        critical = _activeTheme?.Critical.ToString(),
+        meterTrack = _activeTheme?.MeterTrack.ToString(),
+        uppercaseLabels = _activeTheme?.UppercaseLabels ?? true,
+    });
 
     /// <summary>
     /// Recomputes presentation variants for the current geometry. Called on template
@@ -388,13 +418,7 @@ public partial class PanelWindow : Window
         }
 
         var overlay = new WidgetOverlay(_config, registry, appDataDir, Dispatcher);
-        var themeJson = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            accent = _activeTheme?.Accent.ToString(),
-            ink = _activeTheme?.Ink.ToString(),
-            surface = _activeTheme?.Surface.ToString(),
-            uppercaseLabels = _activeTheme?.UppercaseLabels ?? true
-        });
+        var themeJson = BuildThemeJson();
 
         // Falling back is the whole point of keeping the native renderer: a browser or GPU
         // process crash must restore working tiles, not leave a blank band.
@@ -421,6 +445,14 @@ public partial class PanelWindow : Window
             // The panel can already be hidden — started while paused, or a game was
             // detected during startup — and the overlay comes up visible.
             if (Visibility != Visibility.Visible) overlay.SetVisible(false);
+
+            // Deliver the theme now that the frames exist. It was previously embedded in
+            // the shell's bootstrap JSON and read by nobody: shell.js uses boot.placements
+            // and has never touched boot.theme, and a widget frame is cross-origin so it
+            // cannot inherit the shell's CSS variables either. The result was that no
+            // template ever reached a widget — every one of them rendered kit.css defaults,
+            // and switching template appeared to do nothing at all.
+            _ = overlay.PushThemeAsync(themeJson);
         }
         else
         {

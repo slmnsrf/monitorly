@@ -74,7 +74,7 @@ a subset, the whole thing:
 cutout.instanceId                  // this instance's id
 cutout.settings                    // resolved settings object from config
 
-cutout.onData(value => {})         // a bound input produced a new value
+cutout.onData(values => {})        // bound inputs produced new values
 cutout.onStale(isStale => {})      // its source stopped updating
 cutout.onSettingsChange(s => {})   // the user edited settings
 cutout.onThemeChange(theme => {})  // the panel's template changed
@@ -99,6 +99,36 @@ A minimal widget:
   });
 </script>
 ```
+
+### More than one input
+
+`onData` receives an object keyed by the **input names from your manifest**, so a widget can
+bind several addresses at once:
+
+```jsonc
+"inputs": {
+  "value": "http:weather.temp",
+  "code":  "http:weather.code",
+  "wind":  "http:weather.wind"
+}
+```
+
+```js
+cutout.onData(v => {
+  if (v.value != null) temp.textContent = CutoutKit.format(v.value);
+  if (v.code  != null) setScene(v.code);
+});
+```
+
+Only the inputs that changed are present in a given push, so **merge rather than replace** —
+a slow-moving value will not be repeated on every tick. `onStale` is keyed the same way.
+
+### Themes
+
+`cutout.onThemeChange(theme)` fires once when the widget loads and again whenever the user
+switches template. Pass it to `CutoutKit.applyTheme` and your CSS custom properties follow
+the panel. A widget frame is cross-origin, so it cannot inherit the shell's variables — this
+message is the only way the theme arrives.
 
 `kit.js` (`window.CutoutKit`) is pure convenience — `format`, `threshold`, `fraction`,
 `applyTheme`, and `interactive(card, onClick)`, which wires hover/press classes and reports

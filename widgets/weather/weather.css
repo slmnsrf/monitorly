@@ -1,0 +1,277 @@
+/*
+  The animated sky.
+
+  Two constraints shape all of this. The panel composites over the live desktop and is on
+  screen permanently, so every animation here is transform or opacity only — those run on the
+  compositor and never touch layout or paint. Nothing animates width, top, or a filter.
+
+  And the band is short: 90–140px tall, and a cell can be 150px wide. The scene has to read
+  at a glance at that size, so shapes are few and large rather than detailed.
+*/
+
+.weather {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+}
+
+/* Condition palette. Each is a small set of tokens the layers below refer to, so adding a
+   condition is a matter of choosing colours rather than rewriting shapes. */
+.weather {
+  --wx-sun: #ffd074;
+  --wx-moon: #dfe7f5;
+  --wx-cloud-hi: #97a6bd;
+  --wx-cloud-lo: #5f6d84;
+  --wx-rain: #7fb6e8;
+  --wx-snow: #e8f2ff;
+  --wx-fog: #93a0b4;
+  --wx-bolt: #ffd94a;
+  --wx-wash: transparent;
+}
+
+.weather[data-day="0"] {
+  --wx-cloud-hi: #55617a;
+  --wx-cloud-lo: #39435a;
+  --wx-wash: rgba(18, 26, 45, .45);
+}
+
+.weather[data-cond="cloudy"]  { --wx-wash: rgba(70, 82, 102, .20); }
+.weather[data-cond="rain"]    { --wx-wash: rgba(40, 62, 92, .30); }
+.weather[data-cond="snow"]    { --wx-wash: rgba(96, 116, 142, .24); }
+.weather[data-cond="fog"]     { --wx-wash: rgba(88, 96, 110, .34); }
+.weather[data-cond="storm"]   { --wx-wash: rgba(28, 36, 58, .40); }
+
+.sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* Behind the text but above the card background. The wash keeps the numbers legible over
+     a busy sky without needing a text shadow, which would fight the theme's ink colour. */
+  background: var(--wx-wash);
+  transition: background .8s ease;
+}
+
+/* Every layer fades rather than appearing, so a condition change is a dissolve. */
+.layer { opacity: 0; transition: opacity .8s ease; }
+
+/* ------------------------------------------------------------------ sun and moon */
+
+.orb { opacity: 1; }
+.orb .glow { transition: opacity .8s ease; }
+.orb .sun  { fill: var(--wx-sun); }
+.orb .rays rect { fill: var(--wx-sun); }
+
+/* The group rotates, never the individual rects.
+   Four of the eight rays carry an SVG transform="rotate(...)" attribute to sit on the
+   diagonals. A CSS transform on the same element does not compose with that attribute, it
+   replaces it — so animating each rect discarded the diagonal placement and scattered four
+   rays across the card as loose specks. Rotating the parent leaves each rect's own
+   transform intact. */
+.orb .rays { transform-origin: 30px 30px; }
+.orb .moon { opacity: 0; transition: opacity .8s ease; }
+.orb .moon-body { fill: var(--wx-moon); }
+
+/* Day: sun visible, rays turning. Night: moon visible, sun and glow gone. */
+.weather[data-day="0"] .orb .sun,
+.weather[data-day="0"] .orb .rays,
+.weather[data-day="0"] .orb .glow { opacity: 0; }
+.weather[data-day="0"] .orb .moon { opacity: 1; }
+
+.weather[data-day="1"] .orb .rays { animation: wx-spin 28s linear infinite; }
+.weather[data-day="1"] .orb .glow { animation: wx-breathe 6s ease-in-out infinite; }
+
+/* Storm and fog hide the orb entirely — a bright sun in a thunderstorm reads as a bug.
+   Overcast, rain and snow keep it faint, so it sits behind the cloud rather than vanishing
+   and the scene still says which half of the day it is. */
+.weather[data-cond="storm"] .orb,
+.weather[data-cond="fog"] .orb { opacity: 0; }
+
+.weather[data-cond="cloudy"] .orb { opacity: .30; }
+.weather[data-cond="rain"] .orb,
+.weather[data-cond="snow"] .orb { opacity: .42; }
+
+@keyframes wx-spin    { to { transform: rotate(360deg); } }
+@keyframes wx-breathe { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+
+/* ---------------------------------------------------------------------- clouds */
+
+.clouds path { fill: url(#cloudFill); }
+.clouds .back  { opacity: .55; }
+.clouds .front { opacity: .9; }
+
+.weather[data-cond="partly"] .clouds,
+.weather[data-cond="cloudy"] .clouds,
+.weather[data-cond="rain"]   .clouds,
+.weather[data-cond="snow"]   .clouds,
+.weather[data-cond="storm"]  .clouds { opacity: 1; }
+
+/* Two speeds, so the banks separate and the sky has depth. Translating by exactly the tile
+   width makes the loop seamless — each bank is drawn twice, 62 and 80 apart. */
+.weather[data-cond="partly"] .clouds .back,
+.weather[data-cond="cloudy"] .clouds .back,
+.weather[data-cond="rain"]   .clouds .back,
+.weather[data-cond="snow"]   .clouds .back,
+.weather[data-cond="storm"]  .clouds .back  { animation: wx-drift-back 46s linear infinite; }
+
+.weather[data-cond="partly"] .clouds .front,
+.weather[data-cond="cloudy"] .clouds .front,
+.weather[data-cond="rain"]   .clouds .front,
+.weather[data-cond="snow"]   .clouds .front,
+.weather[data-cond="storm"]  .clouds .front { animation: wx-drift-front 31s linear infinite; }
+
+/* Each bank is drawn twice, 52 and 64 apart, so translating by exactly that distance loops
+   seamlessly — the second copy lands where the first started. */
+@keyframes wx-drift-back  { to { transform: translateX(-52px); } }
+@keyframes wx-drift-front { to { transform: translateX(-64px); } }
+
+/* ------------------------------------------------------------------ precipitation */
+
+.precip .rain line {
+  stroke: var(--wx-rain);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0;
+}
+.precip .snow circle { fill: var(--wx-snow); opacity: 0; }
+
+.weather[data-cond="rain"] .precip,
+.weather[data-cond="storm"] .precip,
+.weather[data-cond="snow"] .precip { opacity: 1; }
+
+.weather[data-cond="rain"] .precip .rain line,
+.weather[data-cond="storm"] .precip .rain line {
+  animation: wx-fall 1.05s linear infinite;
+  animation-delay: var(--d);
+}
+/* Heavier rain in a storm: same drops, faster. */
+.weather[data-cond="storm"] .precip .rain line { animation-duration: .75s; }
+
+.weather[data-cond="snow"] .precip .snow circle {
+  animation: wx-drift-down 4.5s linear infinite;
+  animation-delay: var(--d);
+}
+
+@keyframes wx-fall {
+  0%   { opacity: 0; transform: translate(0, -10px); }
+  15%  { opacity: .85; }
+  85%  { opacity: .85; }
+  100% { opacity: 0; transform: translate(-6px, 26px); }
+}
+
+@keyframes wx-drift-down {
+  0%   { opacity: 0; transform: translate(0, -12px); }
+  20%  { opacity: .9; }
+  80%  { opacity: .9; }
+  100% { opacity: 0; transform: translate(7px, 30px); }
+}
+
+/* ------------------------------------------------------------------------- fog */
+
+.fog rect { fill: var(--wx-fog); opacity: .28; }
+.weather[data-cond="fog"] .fog { opacity: 1; }
+.weather[data-cond="fog"] .fog rect {
+  animation: wx-fog 14s ease-in-out infinite alternate;
+  animation-delay: var(--d);
+}
+/* Alternating direction per bar, so the bank shears rather than sliding as a block. */
+.weather[data-cond="fog"] .fog rect:nth-child(2n) { animation-name: wx-fog-rev; }
+
+@keyframes wx-fog     { from { transform: translateX(-12px); } to { transform: translateX(12px); } }
+@keyframes wx-fog-rev { from { transform: translateX(12px); }  to { transform: translateX(-12px); } }
+
+/* ---------------------------------------------------------------------- storm */
+
+.storm .flash { fill: #fff; opacity: 0; }
+.storm .bolt  { fill: var(--wx-bolt); opacity: 0; }
+
+.weather[data-cond="storm"] .storm { opacity: 1; }
+.weather[data-cond="storm"] .storm .flash { animation: wx-flash 7s linear infinite; }
+.weather[data-cond="storm"] .storm .bolt  { animation: wx-bolt 7s linear infinite; }
+
+/* Most of the cycle is dark. Two quick strikes close together read as real lightning;
+   an evenly spaced blink reads as a fault indicator. */
+@keyframes wx-flash {
+  0%, 88%, 100% { opacity: 0; }
+  89%  { opacity: .30; }
+  90%  { opacity: 0; }
+  92%  { opacity: .22; }
+  94%  { opacity: 0; }
+}
+@keyframes wx-bolt {
+  0%, 88%, 100% { opacity: 0; }
+  89%, 93% { opacity: 1; }
+  94% { opacity: 0; }
+}
+
+/* ------------------------------------------------------------------------ stars */
+
+.stars circle { fill: #fff; }
+.weather[data-day="0"][data-cond="clear"]  .stars,
+.weather[data-day="0"][data-cond="partly"] .stars { opacity: .85; }
+.weather[data-day="0"] .stars circle {
+  animation: wx-twinkle 4s ease-in-out infinite;
+  animation-delay: var(--d);
+}
+@keyframes wx-twinkle { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+
+/* ------------------------------------------------------------------------- text */
+
+.wx-body {
+  position: relative;      /* above the sky */
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 10px;
+  box-sizing: border-box;
+}
+
+.wx-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+
+.wx-cond {
+  font-size: 9px;
+  color: var(--cutout-ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: .85;
+}
+
+.wx-read { display: flex; align-items: baseline; gap: 1px; }
+.wx-read .value { font-size: 26px; }
+.wx-read .unit { font-size: 11px; color: var(--cutout-ink-dim); }
+
+.wx-detail {
+  font-size: 10px;
+  color: var(--cutout-ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+  min-height: 12px;
+}
+
+/* Compact and minimal drop text before they drop the sky: the animation is the part that
+   still communicates at 60px, and a truncated word is worse than no word. */
+.card.compact .wx-cond,
+.card.compact .wx-detail { display: none; }
+.card.compact .wx-read .value { font-size: 20px; }
+
+.card.minimal .wx-top,
+.card.minimal .wx-detail { display: none; }
+.card.minimal .wx-read .value { font-size: 17px; }
+.card.minimal .wx-read .unit { display: none; }
+
+/* Stale data dims the whole card, sky included — the same signal the native tiles use. */
+.weather.stale { opacity: .45; }
+.weather.stale .layer { animation-play-state: paused; }
+
+/* Animation off, by setting or by preference. The scene stays; only motion stops, so the
+   condition is still readable. */
+.weather.still .layer,
+.weather.still .layer * { animation: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .layer, .layer * { animation: none !important; }
+}
