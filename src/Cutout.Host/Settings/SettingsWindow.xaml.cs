@@ -1518,12 +1518,11 @@ public partial class SettingsWindow : Window
             var current = ActivePanel;
             if (current is null || string.Equals(current.Template, id, StringComparison.OrdinalIgnoreCase)) return;
 
-            current.Template = id;
-
-            // Templates restyle in place; no window rebuild, so no AppBar churn and no
-            // reload — which is also why this does not go through EditPanel.
-            if (_host.Panels.TryGetValue(current.Id, out var live)) live.ApplyTemplate(id);
-            _host.Config.Save(_host.Config.Current);
+            // Templates restyle in place, so this does not go through EditPanel — but it
+            // does go through the host, which knows to refresh the panel's fingerprint. Doing
+            // the same three lines here without that meant the file watcher tore the panel
+            // down and rebuilt it half a second after every restyle.
+            _host.SetTemplate(current.Id, id);
             Status($"Template: {templates.First(t => t.Id == id).Name}.");
         };
 

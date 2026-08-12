@@ -295,7 +295,7 @@ public sealed class AppHost : IAsyncDisposable
 
         // What this machine can actually show, which is not always what config asks for.
         var display = ForDisplay(panelConfig, _hub?.CatalogIfBuilt);
-        _shownWidgetCounts[panelConfig.Id] = display.Widgets.Count;
+        _shownWidgets[panelConfig.Id] = ShownSet(display);
 
         // Catalog only if it has already been built. Building it walks the hardware tree
         // and takes the sensor provider's lock, and this runs on the UI thread — so a
@@ -372,7 +372,11 @@ public sealed class AppHost : IAsyncDisposable
     private static string FingerprintProviders(CutoutConfig config) =>
         System.Text.Json.JsonSerializer.Serialize(config.Providers, CutoutConfig.JsonOptions);
 
-    private bool _restartingProviders;
+    /// <summary>
+    /// Volatile because it is now cleared off the dispatcher: the restart awaits disposal on
+    /// a pool thread, so the write and the read that guards re-entry are on different threads.
+    /// </summary>
+    private volatile bool _restartingProviders;
 
     /// <summary>
     /// Rebuilds the provider hub after its configuration changed.
@@ -398,20 +402,37 @@ public sealed class AppHost : IAsyncDisposable
             {
                 _hub = null;
                 old.ValuesChanged -= OnValuesChanged;
-                await old.DisposeAsync();
+
+                // Off the dispatcher. Disposing a provider can block on the lock a hardware
+                // read holds — bounded, but bounded at seconds — and this path runs on every
+                // edit to the providers section of config, which includes changing where the
+                // weather is. Resuming here would freeze the settings window the user is
+                // still looking at.
+                await old.DisposeAsync().ConfigureAwait(false);
             }
 
             if (_disposed) return;
 
-            StartProviders(config);
-            RebuildCatalogAndReseed();
-            Log.Info("Providers restarted from reloaded config.");
+            // ...and back, because everything below binds providers to panels.
+            await _dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed) return;
+
+                StartProviders(config);
+                RebuildCatalogAndReseed();
+                Log.Info("Providers restarted from reloaded config.");
+            });
         }
         catch (Exception ex)
         {
             Log.Error("Restarting providers after a config reload failed", ex);
-            _tray?.ShowMessage("Data sources not reloaded",
-                "The panel is still running the previous data sources. See the log.");
+
+            // The tray icon is a Windows Forms component and belongs to the UI thread; this
+            // catch can now run on a pool thread. Posted rather than awaited — the message is
+            // an aside, and nothing below it depends on the balloon having appeared.
+            _ = _dispatcher.BeginInvoke(() => _tray?.ShowMessage(
+                "Data sources not reloaded",
+                "The panel is still running the previous data sources. See the log."));
         }
         finally
         {
@@ -479,11 +500,20 @@ public sealed class AppHost : IAsyncDisposable
     }
 
     /// <summary>
-    /// How many widgets each live panel was actually built with, so a later catalog can
-    /// tell whether the answer has changed.
+    /// Which widgets each live panel was actually built with, so a later catalog can tell
+    /// whether the answer has changed.
+    ///
+    /// The set, not its size. Counting was enough until two widgets changed in opposite
+    /// directions in one catalog rebuild — one hide-if-unavailable cell losing its sensor
+    /// while another gained one, which two AIDA64-bound cells do every time AIDA64 starts.
+    /// The count matched, the panel was left alone, and the band went on showing the cell
+    /// that had gone and hiding the one that had come back for the rest of the session.
     /// </summary>
-    private readonly Dictionary<string, int> _shownWidgetCounts =
+    private readonly Dictionary<string, HashSet<string>> _shownWidgets =
         new(StringComparer.OrdinalIgnoreCase);
+
+    private static HashSet<string> ShownSet(PanelConfig panel) =>
+        panel.Widgets.Select(w => w.InstanceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The panel as it should be rendered on this machine: the user's config, minus any
@@ -699,26 +729,50 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Rotates the panel's template and persists it.</summary>
     public void CycleTemplate(string panelId)
     {
-        var config = _configStore.Current;
-        var panelConfig = config.Panels.FirstOrDefault(p =>
+        var panelConfig = _configStore.Current.Panels.FirstOrDefault(p =>
             string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
         if (panelConfig is null) return;
 
         var all = Theming.Templates.All();
         var index = all.ToList().FindIndex(t =>
             string.Equals(t.Id, panelConfig.Template, StringComparison.OrdinalIgnoreCase));
-        panelConfig.Template = all[(index + 1 + all.Count) % all.Count].Id;
 
-        // Apply live rather than waiting for the file watcher, then persist. Applying a
-        // template never rebuilds the window, so the AppBar is untouched.
+        SetTemplate(panelId, all[(index + 1 + all.Count) % all.Count].Id);
+    }
+
+    /// <summary>
+    /// Restyles a panel in place and persists the choice.
+    ///
+    /// The fingerprint update is the whole point, and the settings window did not have it.
+    /// A template is part of the panel's config, so saving one makes the file watcher fire,
+    /// and the reload compares the incoming panel against the fingerprint recorded when the
+    /// panel was built. Restyling live without refreshing that record left the two
+    /// disagreeing, so half a second after a restyle that cost nothing the reload tore the
+    /// window down and built it again — AppBar re-registration and, on a widget panel, a
+    /// WebView2 environment and seven cross-origin frames. The tray path always did this;
+    /// the dropdown on Appearance did not, and its comment claimed otherwise.
+    /// </summary>
+    public void SetTemplate(string panelId, string templateId)
+    {
+        var config = _configStore.Current;
+        var panelConfig = config.Panels.FirstOrDefault(p =>
+            string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+
+        if (panelConfig is null ||
+            string.Equals(panelConfig.Template, templateId, StringComparison.OrdinalIgnoreCase)) return;
+
+        panelConfig.Template = templateId;
+
+        // Apply live rather than waiting for the file watcher. Applying a template never
+        // rebuilds the window, so the AppBar is untouched.
         if (_panels.TryGetValue(panelId, out var panel))
         {
-            panel.ApplyTemplate(panelConfig.Template);
+            panel.ApplyTemplate(templateId);
             _panelFingerprints[panelId] = Fingerprint(panelConfig);
         }
 
         _configStore.Save(config);
-        Log.Info($"[{panelId}] template -> {panelConfig.Template}");
+        Log.Info($"[{panelId}] template -> {templateId}");
     }
 
     private void RemoveWidget(string panelId, string instanceId)
@@ -772,10 +826,11 @@ public sealed class AppHost : IAsyncDisposable
         {
             if (!_panels.ContainsKey(panelConfig.Id)) continue;
 
-            var shown = ForDisplay(panelConfig, catalog).Widgets.Count;
-            if (_shownWidgetCounts.TryGetValue(panelConfig.Id, out var was) && was == shown) continue;
+            var shown = ShownSet(ForDisplay(panelConfig, catalog));
+            if (_shownWidgets.TryGetValue(panelConfig.Id, out var was) && was.SetEquals(shown)) continue;
 
-            Log.Info($"[{panelConfig.Id}] rebuilding: {was} widget(s) placed, {shown} readable.");
+            Log.Info($"[{panelConfig.Id}] rebuilding: showing {shown.Count} of " +
+                     $"{panelConfig.Widgets.Count} cell(s), was {was?.Count.ToString() ?? "unknown"}.");
             DestroyPanel(panelConfig.Id);
             CreatePanel(panelConfig, MonitorResolver.Enumerate());
         }
@@ -990,36 +1045,56 @@ public sealed class AppHost : IAsyncDisposable
     /// </summary>
     private bool ShouldIdle => _sessionLocked || _displayOff;
 
-    private void ApplyIdleState()
+    /// <summary>
+    /// Whether a panel belongs on screen, decided from every input at once.
+    ///
+    /// Three things hide a panel — the user paused it, the session went idle, or a
+    /// fullscreen application appeared and this panel is set to hide for one — and each used
+    /// to set visibility from its own input alone, so whichever fired last won.
+    ///
+    /// <para>
+    /// Both halves of that were reachable. Pause the panel, then quit a fullscreen game: the
+    /// watcher fired, the Hide policy called SetPanelVisible(true), and a paused panel came
+    /// back. Or, with a game running and the panel hidden for it, lock and unlock the
+    /// session: the idle handler consulted pause and idle but never fullscreen, and put the
+    /// band over the still-fullscreen game.
+    /// </para>
+    /// </summary>
+    private bool ShouldShow(PanelWindow panel)
     {
-        var idle = ShouldIdle;
-        foreach (var panel in _panels.Values)
-            panel.SetPanelVisible(!idle && !_paused);
+        if (_paused || ShouldIdle) return false;
+
+        return PolicyFor(panel) != FullscreenPolicy.Hide || _fullscreen?.IsFullscreenActive != true;
     }
+
+    private FullscreenPolicy PolicyFor(PanelWindow panel) =>
+        _configStore.Current.Panels
+            .FirstOrDefault(p => string.Equals(p.Id, panel.PanelId, StringComparison.OrdinalIgnoreCase))
+            ?.FullscreenPolicy
+        ?? FullscreenPolicy.ReassertTopmost;
+
+    private void ApplyVisibility()
+    {
+        foreach (var panel in _panels.Values) panel.SetPanelVisible(ShouldShow(panel));
+    }
+
+    private void ApplyIdleState() => ApplyVisibility();
 
     // ------------------------------------------------------------- fullscreen
 
     private void OnFullscreenChanged(object? sender, bool fullscreenActive)
     {
+        // Hide is handled by the shared rule; the watcher's state is one of its inputs.
+        ApplyVisibility();
+
+        // Reasserting is not about visibility at all — it puts a panel that a fullscreen
+        // window pushed down the z-order back on top, which only makes sense once the
+        // fullscreen window has gone.
+        if (fullscreenActive) return;
+
         foreach (var panel in _panels.Values)
         {
-            var policy = _configStore.Current.Panels
-                .FirstOrDefault(p => p.Id == panel.PanelId)?.FullscreenPolicy
-                ?? FullscreenPolicy.ReassertTopmost;
-
-            switch (policy)
-            {
-                case FullscreenPolicy.Hide:
-                    panel.SetPanelVisible(!fullscreenActive);
-                    break;
-
-                case FullscreenPolicy.ReassertTopmost:
-                    if (!fullscreenActive) panel.ReassertTopmost();
-                    break;
-
-                case FullscreenPolicy.Ignore:
-                    break;
-            }
+            if (PolicyFor(panel) == FullscreenPolicy.ReassertTopmost) panel.ReassertTopmost();
         }
     }
 
@@ -1030,7 +1105,10 @@ public sealed class AppHost : IAsyncDisposable
     public void SetPaused(bool paused)
     {
         _paused = paused;
-        foreach (var panel in _panels.Values) panel.SetPanelVisible(!paused);
+
+        // Unpausing does not mean "show": the session may be locked, or a fullscreen game
+        // may be running with this panel set to hide for one.
+        ApplyVisibility();
         Log.Info($"Paused: {paused}");
     }
 

@@ -313,11 +313,17 @@ public sealed class WidgetRegistry
             var folderName = Path.GetFileName(directory);
             try
             {
-                // Every widget gets the kit, third-party ones included, so they can rely
-                // on the same styling and helper contract as the bundled set.
-                SyncKitInto(directory);
                 if (TryLoad(directory, folderName, out var widget, out var reason))
                 {
+                    // Every widget gets the kit, third-party ones included, so they can rely
+                    // on the same styling and helper contract as the bundled set.
+                    //
+                    // After TryLoad, never before it. TryLoad is where a folder containing a
+                    // symlink or junction is rejected, and syncing first wrote the kit files
+                    // through any link named like one — the trusted bytes landing wherever
+                    // the link pointed, in a folder the check was about to refuse.
+                    SyncKitInto(directory);
+
                     _widgets[folderName] = widget!;
                     Log.Info($"Widget '{folderName}' loaded " +
                              $"({widget!.GrantedCapabilities.Count} capability/ies granted).");

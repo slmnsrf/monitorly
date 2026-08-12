@@ -397,11 +397,16 @@ public sealed class ProviderHub : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _cts.CancelAsync();
+        // ConfigureAwait(false) throughout, and it matters rather than being a habit: this
+        // is awaited from the dispatcher when providers are rebuilt after a config edit, and
+        // the loop below calls SensorProvider.Dispose, which takes the same lock a poll holds
+        // for the length of a hardware read. Resuming on the UI thread would put that wait on
+        // the thread drawing the settings window.
+        await _cts.CancelAsync().ConfigureAwait(false);
 
         try
         {
-            await Task.WhenAll(_loops).WaitAsync(TimeSpan.FromSeconds(3));
+            await Task.WhenAll(_loops).WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

@@ -475,5 +475,22 @@ public sealed class SystemProvider : IProvider
         v["net.totalSentGb"] = Math.Round(sent / (1024d * 1024d * 1024d), 2);
     }
 
-    public void Dispose() { }
+    /// <summary>
+    /// Closes the performance counter query.
+    ///
+    /// This used to be empty, which was harmless while a provider lived as long as the
+    /// process. It stopped being harmless once editing anything in the providers section of
+    /// config started disposing and rebuilding every provider: each such edit leaked one
+    /// live PDH query and its counter, for as long as the session lasted.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_pdhQuery == 0) return;
+
+        try { NativeMethods.PdhCloseQuery(_pdhQuery); }
+        catch (Exception ex) { Log.Debug($"Closing the PDH query failed: {ex.Message}"); }
+
+        _pdhQuery = 0;
+        _perfCounter = 0;
+    }
 }

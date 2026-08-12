@@ -145,6 +145,10 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
                 seenHardware[sensor.Hardware] = prefix;
             }
 
+            // Prefix first, filter second, so which sensors we keep cannot change what a
+            // device is called. Addresses are in the user's config.
+            if (!Contributes(group, sensor.Kind)) continue;
+
             var address = $"{prefix}.{Slug(sensor.Name)}.{sensor.Kind.ToLowerInvariant()}";
             _addressById[sensor.Id] = address;
 
@@ -179,6 +183,34 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
     public event EventHandler? CatalogChanged;
 
     public IReadOnlyList<AddressInfo> Describe() => _catalog;
+
+    /// <summary>
+    /// Whether this sensor is one the in-process tier cannot read, and so one this provider
+    /// should publish.
+    ///
+    /// The class comment has always said this provider "contributes exactly those ring0
+    /// sensors the in-process tier drops", and nothing enforced it. Both providers answer to
+    /// the <c>sensor:</c> scheme and both build addresses with the same slug algorithm and
+    /// the same group prefixes, so every sensor they both keep is one address written twice
+    /// per second by two writers. Correct values either way, but redundant broadcasts, and
+    /// when one tier fell over it marked an address stale that the other was reading fine —
+    /// so the tile's "not updating" mark flickered on a reading that was never interrupted.
+    /// </summary>
+    private static bool Contributes(string group, string kind)
+    {
+        // Elevated, the in-process tier opens the motherboard chip and the controllers
+        // itself and drops nothing, so everything here would be a second copy.
+        if (SensorProvider.Ring0Usable) return false;
+
+        // Unelevated, LibreHardwareMonitor is told not to enumerate motherboard or
+        // controller hardware at all, so those groups are this provider's alone.
+        if (!string.Equals(group, "cpu", StringComparison.Ordinal)) return true;
+
+        // The CPU is enumerated in-process either way — load comes from performance
+        // counters and is unaffected by ring0. Only these kinds are dropped there, for
+        // reading a flat zero without the driver, and only these are ours to supply.
+        return kind is "Temperature" or "Power" or "Clock" or "Voltage" or "Current";
+    }
 
     /// <summary>Null means "the in-process provider already covers this".</summary>
     private static string? GroupOf(string category) => category switch
