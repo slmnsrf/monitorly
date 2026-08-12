@@ -21,6 +21,14 @@ namespace Cutout.Config;
 /// because the file is watched — a migration that always reported a change would reload,
 /// migrate and save in a loop.
 /// </para>
+/// <para>
+/// <b>That property is load-bearing, not tidiness.</b> The write-back happens inside
+/// <see cref="ConfigStore.Load"/>, and the save it performs wakes the watcher, which reloads,
+/// which runs this again. The cycle terminates on the second pass returning false and on
+/// nothing else. A step added later that reports a change unconditionally — because it
+/// rewrites a value rather than asking whether it is already right — is not a slow migration.
+/// It is an infinite save loop on the user's config file.
+/// </para>
 /// </summary>
 public static partial class ConfigMigrations
 {
