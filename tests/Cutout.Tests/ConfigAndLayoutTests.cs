@@ -568,4 +568,29 @@ public class WidgetRegistryTests
 
         Assert.NotEqual(a.Origin, b.Origin);
     }
+
+    /// <summary>
+    /// What a fresh install looks like, pinned.
+    ///
+    /// These are the only things about this app most people will ever see, because most
+    /// people never open the settings window — so they are product decisions rather than
+    /// implementation details, and worth having to edit a test to change. Ambient because
+    /// this band is on screen permanently and mostly not being looked at, which is the one
+    /// thing that template is designed for.
+    /// </summary>
+    [Fact]
+    public void A_fresh_install_gets_the_ambient_template_and_five_cells()
+    {
+        var panel = DefaultConfig.Create().Panels.Single();
+
+        Assert.Equal("ambient", panel.Template);
+        Assert.Equal(
+            ["weather", "usage", "usage", "readout", "animation"],
+            panel.Widgets.Select(w => w.WidgetId));
+
+        // The template a panel is seeded with has to be one that exists, or the band starts
+        // up unstyled and nothing says why.
+        Assert.Contains(Templates.All(), t =>
+            string.Equals(t.Id, panel.Template, StringComparison.OrdinalIgnoreCase));
+    }
 }

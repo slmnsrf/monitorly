@@ -52,7 +52,7 @@ covers it, and nothing ever has to be moved out of the way.
 | **Real hardware sensors** | CPU package temperature, GPU core temperature, fan RPM and duty, voltages, power draw |
 | **No elevation** | GPU, load, memory, clocks, storage and network all work unelevated. See [sensors](#sensors-and-elevation) |
 | **HTML widgets** | Each widget is plain HTML/CSS/JS in its own sandboxed origin. Write one in a text editor |
-| **Four templates** | Fluent (follows your Windows accent), Instrument, Terminal, Ambient |
+| **Four templates** | Ambient by default — calm and spacious. Or Fluent (follows your Windows accent), Instrument, Terminal |
 | **Grid layouts** | 1–8 cells, per-cell width, alignment, optional frames |
 | **Images and video** | A cell can hold your own pictures, a GIF or a looping video |
 | **Ambient animations** | Eleven slow, continuous canvas presets, drawn in your accent colour |
