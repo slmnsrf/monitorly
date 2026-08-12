@@ -204,6 +204,48 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
+    // -------------------------------------------------------------- cpu clock
+
+    /// <summary>
+    /// Nominal processor frequency, among other things.
+    ///
+    /// Only <c>MaxMhz</c> is worth reading. <c>CurrentMhz</c> from this API reports the
+    /// nominal figure unchanged on modern Windows — measured on a 9800X3D it sat at 4700
+    /// across every sample while the machine was demonstrably boosting — so it is a
+    /// constant wearing the name of a reading.
+    /// </summary>
+    [LibraryImport("powrprof.dll", EntryPoint = "CallNtPowerInformation")]
+    internal static partial int CallNtPowerInformation(
+        int informationLevel, nint inputBuffer, uint inputBufferLength,
+        [Out] byte[] outputBuffer, uint outputBufferLength);
+
+    /// <summary>ProcessorInformation, for <see cref="CallNtPowerInformation"/>.</summary>
+    internal const int ProcessorInformation = 11;
+
+    // Performance counters, through PDH.
+    //
+    // PdhAddEnglishCounter, never PdhAddCounter: counter names are localised in the
+    // registry, so "% Processor Performance" is a different string on a German or Turkish
+    // Windows and the counter would simply not be found. The English variant resolves
+    // against the invariant names on every locale.
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhOpenQueryW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial uint PdhOpenQuery(string? dataSource, nint userData, out nint query);
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhAddEnglishCounterW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial uint PdhAddEnglishCounter(
+        nint query, string counterPath, nint userData, out nint counter);
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhCollectQueryData")]
+    internal static partial uint PdhCollectQueryData(nint query);
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhGetFormattedCounterValue")]
+    internal static partial uint PdhGetFormattedCounterValue(
+        nint counter, uint format, out uint counterType, out PDH_FMT_COUNTERVALUE value);
+
+    [LibraryImport("pdh.dll", EntryPoint = "PdhCloseQuery")]
+    internal static partial uint PdhCloseQuery(nint query);
+
     // -------------------------------------------------------------------- dwm
 
     [LibraryImport("dwmapi.dll", EntryPoint = "DwmExtendFrameIntoClientArea")]
@@ -278,6 +320,20 @@ internal struct POWERBROADCAST_SETTING
     public Guid PowerSetting;
     public uint DataLength;
     public byte Data;
+}
+
+/// <summary>
+/// A PDH counter sample. The union is declared as its double member only, because that is
+/// the one format this app ever asks for.
+/// </summary>
+[StructLayout(LayoutKind.Explicit)]
+internal struct PDH_FMT_COUNTERVALUE
+{
+    [FieldOffset(0)] public uint CStatus;
+
+    // Offset 8, not 4: the union is aligned to eight bytes on x64, so a double packed at
+    // four would read half of CStatus and half of the value.
+    [FieldOffset(8)] public double doubleValue;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -515,6 +571,9 @@ internal static class Win32
 
     // SystemParametersInfo
     public const uint SPI_GETWORKAREA = 0x0030;
+
+    // PDH
+    public const uint PDH_FMT_DOUBLE = 0x00000200;
 
     // DWM
     //

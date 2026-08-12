@@ -46,10 +46,3 @@
 
 .media.has-media .empty { display: none; }
 
-.media-label {
-  position: absolute;
-  left: var(--cutout-pad);
-  bottom: var(--cutout-pad);
-  pointer-events: none;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
-}

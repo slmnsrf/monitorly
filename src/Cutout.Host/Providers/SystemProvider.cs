@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using Cutout.Diagnostics;
 using Cutout.Interop;
 
 namespace Cutout.Providers;
@@ -44,6 +45,8 @@ public sealed class SystemProvider : IProvider
         {
             new("cpu.load", "CPU Load", "CPU", ValueKind.Percentage),
             new("cpu.cores", "Logical Cores", "CPU"),
+            new("cpu.clockMhz", "CPU Clock", "CPU", ValueKind.Megahertz),
+            new("cpu.baseMhz", "CPU Base Clock", "CPU", ValueKind.Megahertz),
 
             new("memory.usedPercent", "Memory Used", "Memory", ValueKind.Percentage),
             new("memory.usedGb", "Memory Used", "Memory", ValueKind.Gigabytes),
@@ -174,6 +177,95 @@ public sealed class SystemProvider : IProvider
         _hasCpuBaseline = true;
 
         v["cpu.cores"] = Environment.ProcessorCount;
+
+        ReadCpuClock(v);
+    }
+
+    // --------------------------------------------------------------- cpu clock
+
+    private nint _pdhQuery;
+    private nint _perfCounter;
+    private bool _clockTried;
+    private double _baseMhz;
+
+    /// <summary>
+    /// Current CPU clock, without a driver and without elevation.
+    ///
+    /// The sensor tier cannot supply this: <see cref="SensorProvider"/> suppresses Clock
+    /// along with Temperature and Power for CPU and motherboard hardware whenever ring0 is
+    /// unusable, because without the driver those read a flat zero and publishing a zero
+    /// is how a monitoring app confidently displays a stopped processor.
+    ///
+    /// So it is derived instead. <c>% Processor Performance</c> is the ratio of delivered
+    /// to nominal frequency, it is an ordinary performance counter any user can read, and
+    /// it exceeds 100 while the part is boosting — which is exactly the interesting case.
+    /// Multiplying by the nominal frequency gives the real figure.
+    ///
+    /// Measured against the alternative: <c>CallNtPowerInformation</c>'s CurrentMhz sat at
+    /// the nominal 4700 on every sample of a boosting 9800X3D, so it is a constant with a
+    /// reading's name and is used here only for the nominal it actually knows.
+    /// </summary>
+    private void ReadCpuClock(Dictionary<string, object?> v)
+    {
+        if (!_clockTried) { _clockTried = true; OpenClockQuery(); }
+        if (_perfCounter == 0) return;
+
+        if (_baseMhz > 0) v["cpu.baseMhz"] = Math.Round(_baseMhz);
+
+        if (NativeMethods.PdhCollectQueryData(_pdhQuery) != 0) return;
+        if (NativeMethods.PdhGetFormattedCounterValue(
+                _perfCounter, Win32.PDH_FMT_DOUBLE, out _, out var sample) != 0) return;
+
+        var percent = sample.doubleValue;
+        if (double.IsNaN(percent) || percent <= 0 || _baseMhz <= 0) return;
+
+        v["cpu.clockMhz"] = Math.Round(_baseMhz * percent / 100.0);
+    }
+
+    private void OpenClockQuery()
+    {
+        try
+        {
+            _baseMhz = NominalMhz();
+            if (_baseMhz <= 0) return;
+
+            if (NativeMethods.PdhOpenQuery(null, 0, out _pdhQuery) != 0) { _pdhQuery = 0; return; }
+
+            if (NativeMethods.PdhAddEnglishCounter(
+                    _pdhQuery, @"\Processor Information(_Total)\% Processor Performance",
+                    0, out _perfCounter) != 0)
+            {
+                NativeMethods.PdhCloseQuery(_pdhQuery);
+                _pdhQuery = 0;
+                _perfCounter = 0;
+                return;
+            }
+
+            // A ratio counter needs two samples to produce a value, so the first collection
+            // is primed here rather than throwing away the first reading at runtime.
+            NativeMethods.PdhCollectQueryData(_pdhQuery);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"CPU clock unavailable: {ex.Message}");
+            _pdhQuery = 0;
+            _perfCounter = 0;
+        }
+    }
+
+    /// <summary>The processor's nominal frequency, which is the only field of
+    /// PROCESSOR_POWER_INFORMATION worth reading.</summary>
+    private static double NominalMhz()
+    {
+        const int stride = 24;   // sizeof(PROCESSOR_POWER_INFORMATION)
+        var buffer = new byte[stride * Environment.ProcessorCount];
+
+        if (NativeMethods.CallNtPowerInformation(
+                NativeMethods.ProcessorInformation, 0, 0, buffer, (uint)buffer.Length) != 0)
+            return 0;
+
+        // MaxMhz sits at offset 4, after Number.
+        return BitConverter.ToUInt32(buffer, 4);
     }
 
     // ------------------------------------------------------------------ memory

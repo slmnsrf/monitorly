@@ -1,16 +1,18 @@
 {
   "id": "media",
   "name": "Image or video",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Your own picture, gif or video in a cell. Several images rotate.",
   "author": "Monitorly",
   "entry": "index.html",
-  "permissions": ["interactive"],
-  "variants": ["full"],
+  "permissions": [
+    "interactive"
+  ],
+  "variants": [
+    "full"
+  ],
   "presentation": false,
-
   "inputs": {},
-
   "settings": {
     "sources": {
       "type": "array",
@@ -24,10 +26,15 @@
     "fit": {
       "type": "string",
       "default": "cover",
-      "enum": ["cover", "contain"],
+      "enum": [
+        "cover",
+        "contain"
+      ],
       "description": "cover fills the cell and crops; contain shows the whole picture."
     },
-    "shuffle": { "type": "boolean", "default": false },
-    "label": { "type": "string", "description": "Optional caption in the corner." }
+    "shuffle": {
+      "type": "boolean",
+      "default": false
+    }
   }
 }

@@ -11,7 +11,6 @@
 const card = document.getElementById('card');
 const stage = document.getElementById('stage');
 const empty = document.getElementById('empty');
-const labelEl = document.getElementById('label');
 
 const VIDEO = /\.(mp4|webm|m4v|mov)$/i;
 
@@ -64,7 +63,6 @@ function rebuild(sources, cfg) {
 }
 
 CutoutKit.bindSettings(cfg => {
-  labelEl.textContent = (cfg.label || '').toUpperCase();
   card.classList.toggle('contain', cfg.fit === 'contain');
   rebuild(Array.isArray(cfg.sources) ? cfg.sources : [], cfg);
 });
