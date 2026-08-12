@@ -1,15 +1,20 @@
 /*
-  Utilization as a segmented level meter, the way a mixing desk or a rack unit shows one.
+  Utilization bottom left, temperature top right.
 
-  Two earlier attempts failed at the same end of the range. A continuous three-pixel bar
-  showed a two-pixel stub at 7% load, and filling the card behind the number put a bright
-  waterline a few pixels off the bottom edge — both of which read as a rendering fault
-  rather than as "idle", and idle is where a desktop CPU spends most of its life.
+  Two earlier versions got the weighting wrong in opposite directions. A ten-pixel corner
+  badge made temperature an afterthought, when it is the number that says whether the part
+  can keep doing what utilization says it is doing. Giving it its own level meter then
+  overcorrected: the tile read as two instruments side by side rather than one part
+  described two ways.
 
-  Segments do not have that problem. One lit segment is visibly one segment lit. It is
-  discrete, so it can never be mistaken for a border, and it stays honest across the whole
-  range: you can read roughly where a part is without reading a digit, which is the entire
-  point of a glanceable band.
+  What is left is a number in a corner at two thirds the size of the utilization figure,
+  with colour doing the work a meter would have done. Colour is the right instrument here
+  because temperature only matters near its limits — below seventy there is nothing to
+  report, and a bar dutifully showing "45 of 80" every second is noise.
+
+  Utilization keeps its meter, and it is segmented: a continuous bar showed a two-pixel
+  stub at idle, which is where a desktop CPU spends most of its life, and a stub reads as
+  a rendering fault rather than as a low reading.
 */
 
 .usage { justify-content: flex-start; }
@@ -21,17 +26,55 @@
   gap: 8px;
 }
 
-/* Centred in what is left between the label and the meter, so the tile is balanced at
-   every reading rather than only at full. */
+/* Pushes the reading to the floor of the tile, so utilization sits in the bottom-left
+   corner whatever height the cell happens to be. */
+.fill { flex: 1; min-height: 4px; }
+
+/* Utilization on the left, clock pinned right. Baseline-aligned rather than merely on the
+   same row, so the small number sits on the big one's line instead of floating above it. */
 .read {
-  flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  min-height: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
 }
 
-.read > .value { line-height: 1; margin-top: 0; }
+.main { display: flex; align-items: baseline; min-width: 0; }
+.main > .value { line-height: 1; margin-top: 0; }
+
+/*
+  Two thirds of the utilization number's size. Large enough to read at a glance from
+  across a desk, small enough that the eye still lands on utilization first.
+*/
+.temp-read { flex: none; display: flex; align-items: flex-start; }
+.temp-read[hidden] { display: none; }
+
+.temp {
+  font-family: var(--cutout-font-num);
+  font-size: 19px;
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--cutout-ink-dim);
+  transition: color .45s linear;
+}
+
+/* A degree sign belongs at cap height, not on the baseline — sitting it on the baseline
+   with the digits reads as a stray dot rather than as a unit. */
+.deg {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--cutout-ink-dim);
+  /* Negative, not zero. The glyph carries its own left side bearing, so at a nominal
+     zero it still sits a visible space away and reads as "51 °" rather than "51°". */
+  margin-left: -1px;
+  transition: color .45s linear;
+}
+
+/* Past critical the temperature stops being secondary. Still the smaller of the two
+   numbers, but no longer quiet. */
+.usage.hot .temp { font-weight: 500; }
 
 .ladder {
   position: relative;
@@ -59,23 +102,19 @@
 .usage.critical .ladder > i { background: var(--cutout-critical); }
 
 /*
-  Temperature is a note in the margin. The brief was "without disturbing" — so it sits on
-  the label's baseline at the label's size and weight, and stays the colour of dimmed text
-  until the part is actually hot. It earns attention only by changing colour, which is the
-  one thing a number in a corner can do without pulling the eye off the value beside it.
+  Context for the utilization beside it, not a third reading. Small enough to stay out of
+  the way, tabular so a clock stepping between 2,250 and 2,355 does not shuffle the whole
+  string left and right on an always-visible band.
 */
-.temp {
+.clock {
   flex: none;
-  font-size: 10px;
+  font-family: var(--cutout-font-num);
+  font-size: 12px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  letter-spacing: .2px;
   color: var(--cutout-ink-dim);
-  transition: color .4s linear;
+  opacity: .85;
+  white-space: nowrap;
 }
 
-.temp i { font-style: normal; opacity: .6; margin-left: .5px; }
-
-/* Past critical the badge stops being a note. Still small, still in the corner — but no
-   longer ignorable. */
-.temp.hot { font-weight: 600; }
+.clock[hidden] { display: none; }

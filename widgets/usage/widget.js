@@ -1,9 +1,10 @@
 const card = document.getElementById('card');
 const value = document.getElementById('value');
 const lit = document.getElementById('lit');
-const temp = document.getElementById('temp');
+const tempRead = document.getElementById('tempRead');
 const tempValue = document.getElementById('tempValue');
 const tempUnit = document.getElementById('tempUnit');
+const clockEl = document.getElementById('clock');
 
 const s = CutoutKit.bindSettings(cfg => {
   document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
@@ -25,31 +26,50 @@ cutout.onData(d => {
     lit.style.width = Math.max(3, fraction * 100).toFixed(1) + '%';
   }
 
+  if (d.clock !== undefined) {
+    const mhz = Number(d.clock);
+
+    // Same rule as temperature: a part that cannot report a clock says nothing rather
+    // than zero, and "0 MHz" beside a running load would be a lie.
+    if (d.clock === null || isNaN(mhz) || mhz <= 0) {
+      clockEl.hidden = true;
+    } else {
+      clockEl.hidden = false;
+      clockEl.textContent = (s.clockUnit === 'ghz')
+        ? (mhz / 1000).toFixed(2) + ' GHz'
+        : Math.round(mhz).toLocaleString() + ' MHz';
+    }
+  }
+
   if (d.temp === undefined) return;
 
   // A part whose temperature cannot be read — an AMD package temperature with no ring0
-  // driver, say — reports nothing rather than zero, and a badge reading "0°" would be a
-  // lie. No reading, no badge.
-  if (d.temp === null || isNaN(Number(d.temp))) { temp.hidden = true; return; }
+  // driver, say — reports nothing rather than zero, and a tile reading "0°" would be a
+  // lie. No reading, no number.
+  if (d.temp === null || isNaN(Number(d.temp))) { tempRead.hidden = true; return; }
 
   const n = Number(d.temp);
-  temp.hidden = false;
+  tempRead.hidden = false;
   tempValue.textContent = n.toFixed(0);
 
   const warn = s.tempWarn ?? 70;
   const critical = s.tempCritical ?? 80;
-  temp.style.color = gradeColour(n, warn, critical);
-  temp.classList.toggle('hot', n >= critical);
+
+  const colour = gradeColour(n, warn, critical);
+  tempValue.style.color = colour;
+  tempUnit.style.color = colour;
+  card.classList.toggle('hot', n >= critical);
 });
 
 /**
- * Quiet below the warn threshold, then graded across the band to it, then held at
- * critical.
+ * The colour is the gauge: quiet below the warn threshold, yellow at it, red at critical,
+ * and mixed across the ten degrees between.
  *
- * Graded rather than stepped because the interesting part is the approach: a tile that
- * flips from grey to red at 80 tells you only that you are already there, while one that
- * warms through the seventies shows the climb. Mixed through the theme's own warn and
- * critical tokens so a template change carries it.
+ * Graded rather than stepped because the interesting part is the approach. A tile that
+ * flips from grey to red at eighty tells you only that you are already there, while one
+ * that warms through the seventies shows the climb — which is the difference between
+ * noticing a cooling problem and being told about it. Mixed through the theme's own warn
+ * and critical tokens, so switching template carries it.
  */
 function gradeColour(n, warn, critical) {
   if (n < warn) return 'var(--cutout-ink-dim)';

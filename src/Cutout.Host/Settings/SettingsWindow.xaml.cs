@@ -1155,12 +1155,6 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// Set while the user is off picking a value for a cell that already exists, so the
-    /// next Add on the Data screen rebinds that cell instead of appending a new one.
-    /// </summary>
-    private string? _pendingRebindId;
-
-    /// <summary>
     /// Picks the files a media cell shows.
     ///
     /// The chosen files are copied into the media widget's own folder rather than
@@ -1416,34 +1410,6 @@ public partial class SettingsWindow : Window
             MessageBox.Show(
                 $"{info.DisplayName} cannot be read right now.\n\n{info.UnavailableReason}\n\n{info.FixHint}",
                 "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        // Rebinding an existing cell rather than appending, when the user got here by
-        // asking a cell what it should show. Appending in that case left them with the
-        // empty cell they were trying to fill plus a new one beside it.
-        if (_pendingRebindId is { } rebind)
-        {
-            _pendingRebindId = null;
-
-            EditPanel($"{rebind} shows {info.DisplayName}.", panel =>
-            {
-                var live = panel.Widgets.FirstOrDefault(w =>
-                    string.Equals(w.InstanceId, rebind, StringComparison.OrdinalIgnoreCase));
-                if (live is null) return false;
-
-                live.Inputs["value"] = info.Address;
-
-                // The label came from the address it used to read, so it would otherwise
-                // keep describing the old one.
-                live.Settings.Remove("label");
-                live.Settings.Remove("unit");
-                return true;
-            });
-
-            RefreshWidgetList();
-            RefreshCommandList();
-            NavWidgets.IsChecked = true;
             return;
         }
 

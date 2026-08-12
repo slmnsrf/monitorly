@@ -4,15 +4,29 @@
 <link rel="stylesheet" href="usage.css">
 <script src="kit.js"></script>
 </head><body>
+<!--
+  Temperature reads top right, utilization bottom left, and the two occupy opposite
+  corners so neither has to compete for the same glance.
+
+  Temperature has no meter of its own. It is a number with a colour, and the colour is the
+  gauge — a second bar beside the utilization one made the tile read as two instruments
+  rather than one part described two ways.
+-->
 <div class="card usage" id="card">
   <div class="top">
     <div class="label" id="label"></div>
-    <!-- Hidden until a temperature actually arrives, so a part with no readable
-         sensor shows a clean tile rather than an empty badge. -->
-    <div class="temp" id="temp" hidden><span id="tempValue">—</span><i id="tempUnit">°</i></div>
+    <div class="temp-read" id="tempRead" hidden><span class="temp" id="tempValue">—</span><i class="deg" id="tempUnit">°</i></div>
   </div>
 
-  <div class="read"><span class="value" id="value">—</span><span class="unit" id="unit">%</span></div>
+  <div class="fill"></div>
+
+  <!-- Clock rides on the utilization's baseline, pinned to the right edge. It qualifies
+       that number specifically — a high load at a low clock is throttling — so it belongs
+       beside it rather than on a line of its own under the meter. -->
+  <div class="read">
+    <div class="main"><span class="value" id="value">—</span><span class="unit" id="unit">%</span></div>
+    <div class="clock" id="clock" hidden></div>
+  </div>
 
   <div class="ladder"><i id="lit"></i></div>
 </div>

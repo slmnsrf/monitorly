@@ -1,8 +1,8 @@
 {
   "id": "usage",
   "name": "Usage & Temperature",
-  "version": "1.0.0",
-  "description": "Utilization with a bar, and the part's temperature small in the corner.",
+  "version": "1.2.0",
+  "description": "Utilization with the part’s temperature top right, coloured by how hot it is.",
   "author": "Monitorly",
   "entry": "index.html",
   "permissions": [
@@ -21,7 +21,11 @@
     },
     "temp": {
       "type": "number",
-      "description": "Temperature. The corner badge is omitted without it."
+      "description": "Temperature. Its column is omitted without it."
+    },
+    "clock": {
+      "type": "number",
+      "description": "Current core clock in MHz, shown as a footnote."
     }
   },
   "settings": {
@@ -40,19 +44,28 @@
       "type": "number",
       "default": 100
     },
+    "clockUnit": {
+      "type": "string",
+      "default": "mhz",
+      "enum": [
+        "mhz",
+        "ghz"
+      ],
+      "description": "MHz reads the way GPU clocks are quoted; GHz the way CPU clocks are."
+    },
     "tempUnit": {
       "type": "string",
-      "default": "\u00c2\u00b0"
+      "default": "°"
     },
     "tempWarn": {
       "type": "number",
       "default": 70,
-      "description": "Where the badge starts warming. Below this it stays quiet."
+      "description": "Where the temperature starts warming in colour. Below this it stays quiet."
     },
     "tempCritical": {
       "type": "number",
       "default": 80,
-      "description": "Where the badge is fully red."
+      "description": "Where the temperature is fully red, and the top of its meter."
     }
   }
 }
