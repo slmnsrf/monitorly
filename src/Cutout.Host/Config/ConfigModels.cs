@@ -254,5 +254,29 @@ public sealed class HttpSource
     /// <summary>Output key to JSONPath-ish expression, e.g. "temp": "$.current.temperature_2m".</summary>
     public Dictionary<string, string> Extract { get; set; } = [];
 
+    /// <summary>
+    /// Optional presentation for the keys above: what to call them, and what kind of value
+    /// they are.
+    ///
+    /// Entirely optional — a key with no entry still appears, named after itself. It exists
+    /// so a value someone defines here arrives in the picker looking like the built-in
+    /// ones, with a real name and a unit, rather than as a bare key nobody but its author
+    /// recognises.
+    /// </summary>
+    public Dictionary<string, HttpValueMeta> Values { get; set; } = [];
+
     public Dictionary<string, string>? Headers { get; set; }
+}
+
+/// <summary>How one extracted key should be presented.</summary>
+public sealed class HttpValueMeta
+{
+    public string? Label { get; set; }
+
+    /// <summary>A <see cref="Providers.ValueKind"/> name, e.g. "Temperature". Unknown names
+    /// fall back to Number rather than failing the config.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>Overrides the unit the kind would imply.</summary>
+    public string? Unit { get; set; }
 }

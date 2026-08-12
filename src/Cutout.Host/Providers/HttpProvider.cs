@@ -11,9 +11,76 @@ namespace Cutout.Providers;
 /// Centralising here gives one place for rate limiting, caching, secret handling and
 /// backoff, and stops a bad widget from hammering someone's API key into a 429.
 /// </summary>
-public sealed class HttpProvider : IProvider
+public sealed class HttpProvider : IProvider, IDynamicCatalog
 {
     public string Scheme => "http";
+
+    /// <summary>
+    /// Raised when the set of configured sources changes, so a value someone has just
+    /// defined shows up without a restart.
+    /// </summary>
+#pragma warning disable CS0067   // raised by ProviderHub when config is reloaded
+    public event EventHandler? CatalogChanged;
+#pragma warning restore CS0067
+
+    /// <summary>
+    /// Every value the configured sources can produce.
+    ///
+    /// This was missing entirely, and <see cref="IProvider.Describe"/> defaults to an empty
+    /// list — so every HTTP value was invisible to the address catalog. Not merely
+    /// cosmetic: the catalog is what the settings picker lists, what resolves a widget's
+    /// label and unit, and what decides whether an address "exists on this machine". A
+    /// hand-written binding still worked, which is why nobody noticed, but the weather
+    /// widget displayed "http:weather.temp" as its own name and no user-defined value could
+    /// ever be chosen from the UI at all.
+    ///
+    /// Availability is a claim about configuration, not about the network. A source that is
+    /// currently failing still describes its values — they exist, they are simply stale,
+    /// and staleness already has its own channel.
+    /// </summary>
+    public IReadOnlyList<AddressInfo> Describe()
+    {
+        var list = new List<AddressInfo>();
+
+        foreach (var (sourceName, source) in _config.Sources)
+        {
+            foreach (var key in source.Extract.Keys)
+            {
+                source.Values.TryGetValue(key, out var meta);
+
+                var kind = ParseKind(meta?.Kind);
+                var info = new AddressInfo(
+                    $"{sourceName}.{key}",
+                    meta?.Label ?? Humanise(key),
+                    Category: sourceName,
+                    Kind: kind);
+
+                list.Add(string.IsNullOrWhiteSpace(meta?.Unit) ? info : info with { UnitOverride = meta!.Unit });
+            }
+        }
+
+        return list;
+    }
+
+    private static ValueKind ParseKind(string? name) =>
+        Enum.TryParse<ValueKind>(name, ignoreCase: true, out var kind) ? kind : ValueKind.Number;
+
+    /// <summary>
+    /// "isDay" to "Is Day", "temperature_2m" to "Temperature 2m".
+    ///
+    /// A fallback, not a naming scheme. Someone who wants a value called "Feels like"
+    /// writes that in the source's <c>values</c> block; this only stops an unlabelled key
+    /// from reading as a variable name in a list of proper nouns.
+    /// </summary>
+    private static string Humanise(string key)
+    {
+        var spaced = System.Text.RegularExpressions.Regex
+            .Replace(key.Replace('_', ' ').Replace('-', ' '), "(?<=[a-z0-9])(?=[A-Z])", " ")
+            .Trim();
+
+        if (spaced.Length == 0) return key;
+        return char.ToUpperInvariant(spaced[0]) + spaced[1..];
+    }
 
     /// <summary>
     /// The loop ticks fast; each source is gated by its own interval. This keeps a
