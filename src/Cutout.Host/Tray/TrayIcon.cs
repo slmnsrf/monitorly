@@ -118,10 +118,37 @@ public sealed class TrayIcon : IDisposable
     private static void Exit() => Application.Current.Shutdown();
 
     /// <summary>
-    /// Drawn rather than shipped as a .ico so the build has no binary asset to keep
-    /// in sync. A filled bracket, echoing a slice cut out of the screen edge.
+    /// The app's own icon, at whatever size this machine's notification area asks for.
+    ///
+    /// Read from the multi-resolution .ico rather than drawn here. The tray used to draw
+    /// its own version of the mark, which meant the mark existed twice and only one of the
+    /// two would get updated. Asking for <see cref="SystemInformation.SmallIconSize"/>
+    /// picks the frame that matches the user's DPI, so this stays sharp at 150% and 200%
+    /// instead of being a 32px bitmap scaled by the shell.
+    ///
+    /// Falls back to the old drawing if the resource cannot be read: a tray icon is how the
+    /// app is reachable at all, and no icon means no way to open settings or quit.
     /// </summary>
     private static Icon BuildIcon()
+    {
+        try
+        {
+            var uri = new Uri("pack://application:,,,/Assets/monitorly.ico", UriKind.Absolute);
+            using var stream = Application.GetResourceStream(uri)?.Stream;
+
+            if (stream is not null) return new Icon(stream, SystemInformation.SmallIconSize);
+            Log.Warn("The tray icon resource is missing; drawing a plain one.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not load the tray icon ({ex.Message}); drawing a plain one.");
+        }
+
+        return DrawFallbackIcon();
+    }
+
+    /// <summary>A screen with a strip cut out of its edge, in the fewest possible shapes.</summary>
+    private static Icon DrawFallbackIcon()
     {
         using var bitmap = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bitmap))

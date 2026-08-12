@@ -27,6 +27,14 @@
 
     <MediaTemplate EmbedCab="yes" />
 
+    <!--
+      The icon for Add or Remove Programs. The Start menu shortcut does not need one — a
+      shortcut with no Icon attribute shows its target's own icon, which is this same file
+      embedded in the exe, so pointing at it twice would be two things to keep in step.
+    -->
+    <Icon Id="Monitorly.ico" SourceFile="..\src\Cutout.Host\Assets\monitorly.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Monitorly.ico" />
+
     <!-- Windows 10 21H2 is the floor; the AppBar and DPI behaviour below that is untested. -->
     <Launch Condition="Installed OR (VersionNT &gt;= 603)"
             Message="Monitorly requires Windows 10 or later." />

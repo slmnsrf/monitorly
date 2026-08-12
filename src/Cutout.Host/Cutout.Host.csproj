@@ -30,6 +30,16 @@
     <!-- DPI awareness is declared in the manifest, never programmatically -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
 
+    <!--
+      The exe's icon, for Explorer, the taskbar and Alt+Tab. Also declared as a Resource
+      below, because the tray and the windows load the same file at runtime rather than
+      each drawing their own version of the mark.
+
+      Regenerate with tools/New-Icon.ps1 after editing it; the drawing is code, not a
+      binary someone has to open a design tool to change.
+    -->
+    <ApplicationIcon>Assets\monitorly.ico</ApplicationIcon>
+
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -78,6 +88,10 @@
     <Using Remove="System.Drawing" />
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\monitorly.ico" />
   </ItemGroup>
 
   <ItemGroup>

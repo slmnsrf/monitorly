@@ -73,49 +73,177 @@ public sealed class WidgetRegistry
     }
 
     /// <summary>
-    /// Copies bundled widgets into the user's widgets folder if they are not already
-    /// there.
+    /// Where the hashes of the files this app last wrote are kept, one entry per widget.
     ///
-    /// They live in %AppData% rather than being served from Program Files so a user can
-    /// edit them — which is most of the point of widgets being HTML — and so an update
-    /// cannot silently overwrite changes they made. A widget folder that already exists
-    /// is never touched, for the same reason.
+    /// Held in one file at the root rather than one per widget folder so widget folders
+    /// contain only widget content — anything inside a folder is reachable by that widget's
+    /// own scripts, and bookkeeping has no business being served to a widget.
     /// </summary>
+    private const string ProvenanceFile = ".shipped.json";
+
     /// <summary>
+    /// Brings the user's widgets folder up to date with the bundled ones, without ever
+    /// overwriting something they changed.
+    ///
+    /// Widgets live in %AppData% rather than being served from Program Files so a user can
+    /// edit them, which is most of the point of them being HTML. The first version of this
+    /// protected those edits with one line — skip the folder if it exists — and that turned
+    /// out to be a trap with a long fuse. A fix to <c>widgets/usage/widget.js</c> was
+    /// written, committed, and never ran: the folder existed, so nothing was copied, and
+    /// the bug it fixed kept reproducing against a source file that no longer contained it.
+    /// It cost most of a day. Worse, the shared kit is refreshed on every scan, so the two
+    /// halves of a widget had different deployment rules and nothing said so.
+    ///
+    /// So provenance is tracked instead of assumed. A file is updated when its current
+    /// contents are exactly what this app last wrote there, which means nobody has touched
+    /// it; otherwise it is left alone and logged. A file with no recorded hash is treated as
+    /// the user's and never overwritten — except when it is byte-identical to what is
+    /// bundled, which makes it ours by definition and is what bootstraps folders installed
+    /// before any of this existed.
+    ///
+    /// One case is knowingly given up. With no record, a file holding an older shipped
+    /// version looks exactly like one the user rewrote — both just differ from what is
+    /// bundled now — so it is kept and the log says which file and how to take the bundled
+    /// one back. That costs a folder predating the record one update; guessing the other way
+    /// would cost somebody their customised widget, and only one of those is recoverable.
+    /// </summary>
+    /// <remarks>
     /// Called by the application before scanning. Deliberately not part of
     /// <see cref="Scan"/>: installing content is an app concern, discovery is not, and
     /// folding them together meant every test that scanned a temp folder silently
-    /// received the six bundled widgets too — which turned "this bad widget is rejected,
-    /// so nothing loaded" assertions into failures.
-    /// </summary>
-    public void InstallBundledWidgets()
+    /// received the bundled widgets too — which turned "this bad widget is rejected, so
+    /// nothing loaded" assertions into failures.
+    /// </remarks>
+    /// <param name="bundledRoot">
+    /// Where the shipped widgets are. Defaults to the folder beside the exe; a test passes
+    /// its own so it can ship a second version and assert what happened to the first.
+    /// </param>
+    public void InstallBundledWidgets(string? bundledRoot = null)
     {
-        var bundled = Path.Combine(AppContext.BaseDirectory, "widgets");
+        var bundled = bundledRoot ?? Path.Combine(AppContext.BaseDirectory, "widgets");
         if (!Directory.Exists(bundled)) return;
+
+        var provenance = ReadProvenance();
+        var dirty = false;
 
         foreach (var source in Directory.EnumerateDirectories(bundled))
         {
             var name = Path.GetFileName(source);
             var destination = Path.Combine(_widgetsRoot, name);
-            if (Directory.Exists(destination)) continue;
+            var isNew = !Directory.Exists(destination);
+
+            if (!provenance.TryGetValue(name, out var ours))
+                provenance[name] = ours = [];
+
+            var written = 0;
+            var yours = new List<string>();
 
             try
             {
                 Directory.CreateDirectory(destination);
+
                 foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
                 {
-                    var relative = Path.GetRelativePath(source, file);
+                    // Forward slashes so the record reads the same whoever wrote it, and so a
+                    // folder copied between machines keeps matching.
+                    var relative = Path.GetRelativePath(source, file).Replace('\\', '/');
                     var target = Path.Combine(destination, relative);
+                    var shipped = Hash(file);
+
+                    if (File.Exists(target))
+                    {
+                        var current = Hash(target);
+
+                        if (current == shipped)
+                        {
+                            // Already the bundled contents, whatever the record says. Claiming
+                            // it here is what lets a folder installed before this existed start
+                            // receiving updates.
+                            if (!ours.TryGetValue(relative, out var known) || known != shipped)
+                            {
+                                ours[relative] = shipped;
+                                dirty = true;
+                            }
+                            continue;
+                        }
+
+                        if (!ours.TryGetValue(relative, out var lastWritten) || current != lastWritten)
+                        {
+                            yours.Add(relative);
+                            continue;
+                        }
+                    }
+
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    File.Copy(file, target, overwrite: false);
+                    File.Copy(file, target, overwrite: true);
+                    ours[relative] = shipped;
+                    dirty = true;
+                    written++;
                 }
 
-                Log.Info($"Installed bundled widget '{name}'.");
+                if (isNew) Log.Info($"Installed bundled widget '{name}'.");
+                else if (written > 0)
+                    Log.Info($"Updated {written} file{(written == 1 ? "" : "s")} in widget '{name}'.");
+
+                // Said out loud, every time. A widget that quietly stops receiving updates
+                // because of an edit somebody forgot about is the same trap in a new place.
+                if (yours.Count > 0)
+                {
+                    Log.Info($"Widget '{name}': kept your version of {string.Join(", ", yours)}. " +
+                             "Delete the file to take the bundled one again.");
+                }
             }
             catch (Exception ex)
             {
                 Log.Warn($"Could not install bundled widget '{name}': {ex.Message}");
             }
+        }
+
+        if (dirty) WriteProvenance(provenance);
+    }
+
+    private static string Hash(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+    }
+
+    private Dictionary<string, Dictionary<string, string>> ReadProvenance()
+    {
+        var path = Path.Combine(_widgetsRoot, ProvenanceFile);
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                var read = System.Text.Json.JsonSerializer
+                    .Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(path));
+                if (read is not null) return read;
+            }
+        }
+        catch (Exception ex)
+        {
+            // An unreadable record is not a reason to refuse to start, and it is not a
+            // reason to overwrite anything either: an empty record means every existing
+            // file is treated as the user's until it proves identical to the bundled one.
+            Log.Warn($"Could not read {ProvenanceFile} ({ex.Message}); treating every widget file as yours.");
+        }
+
+        return [];
+    }
+
+    private void WriteProvenance(Dictionary<string, Dictionary<string, string>> provenance)
+    {
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(_widgetsRoot, ProvenanceFile),
+                System.Text.Json.JsonSerializer.Serialize(provenance,
+                    new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not write {ProvenanceFile}: {ex.Message}");
         }
     }
 

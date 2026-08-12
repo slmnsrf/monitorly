@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon-256.png" width="104" height="104" alt="" />
+
 # Monitorly
 
 ### A permanent hardware monitor on the edge of your screen — not a window, not an overlay.
