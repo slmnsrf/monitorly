@@ -96,7 +96,7 @@ public sealed class SensorProvider : IProvider
         if (Ring0Available && !Ring0Usable)
             Log.Info("PawnIO is installed but this process is unelevated, so ring0 sensors " +
                      "would read 0. They are suppressed. CPU package temperature requires " +
-                     "the sensor service (see docs/decisions/0001-sensor-driver.md).");
+                     "the sensor service.");
     }
 
     /// <summary>

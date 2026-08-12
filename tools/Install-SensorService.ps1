@@ -6,7 +6,7 @@
     The sensor service runs as LocalSystem so it can open the PawnIO device and read
     ring0 sensors -- CPU package temperature, motherboard fan RPM, voltages. The Cutout
     UI never elevates, because it renders user-authored HTML and JavaScript, so anything
-    privileged lives here instead (docs/decisions/0002-elevation-split.md).
+    privileged lives here instead.
 
     The service is registered demand-start, and its security descriptor is widened just
     enough that the unelevated UI can start it on demand without a UAC prompt. That is

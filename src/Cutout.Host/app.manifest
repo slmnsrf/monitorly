@@ -8,7 +8,7 @@
     The host process renders user-authored HTML/CSS/JS inside WebView2. Running that
     elevated would put arbitrary downloaded web content inside an elevated process.
     Sensor access that needs ring0 must live in a separate elevated sidecar/service
-    that talks to this process over a named pipe. See docs/decisions/0002-elevation-split.md
+    that talks to this process over a named pipe.
   -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>

@@ -19,7 +19,6 @@
     Installing the optional sensor service is a separate, explicitly elevated step, and
     the MSI deliberately does not do it: putting a LocalSystem process on someone's
     machine should never be a silent side effect of installing a desktop panel
-    (docs/decisions/0002-elevation-split.md).
 
 .PARAMETER Output
     Destination folder. Defaults to dist\Cutout.

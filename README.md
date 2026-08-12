@@ -136,10 +136,40 @@ cutout.onData(d => {
 
 The host pushes data in; the widget never fetches anything itself. Each one runs on its
 own synthetic origin, so widgets are mutually untrusted and land in separate renderer
-processes. Full contract in **[docs/WIDGETS.md](docs/WIDGETS.md)**.
+processes.
 
-Eight ship in the box: readout, meter, gauge, sparkline, text, clock, weather,
-usage (load + temperature + clock), plus media and animation cells.
+`widget.json` declares what the widget reads and what the user can configure:
+
+```jsonc
+{
+  "id": "my-widget",
+  "entry": "index.html",
+  "permissions": ["interactive"],
+  "inputs":   { "value": { "type": "number", "required": true } },
+  "settings": { "label": { "type": "string" } }
+}
+```
+
+The runtime injected into every widget:
+
+```js
+cutout.instanceId            // this cell's id
+cutout.settings              // resolved settings, label and unit filled in for you
+cutout.onData(fn)            // values, keyed by input name
+cutout.onStale(fn)           // a source stopped answering
+cutout.onSettingsChange(fn)  // settings resolved or edited
+cutout.onThemeChange(fn)     // template changed
+cutout.reportLayout(rects)   // where this widget wants to be clickable
+cutout.onGesture(fn)         // the user actually clicked
+cutout.invokeAction(id)      // run an action the user bound in their own config
+cutout.log(...)              // reaches the host log
+```
+
+`CutoutKit` adds conveniences on top — `bindSettings`, `details`, `format`, `threshold`,
+`fraction`, `applyTheme`, `interactive`.
+
+The ten in **[`widgets/`](widgets/)** are the reference: readout, meter, gauge, sparkline,
+text, clock, weather, usage, media and animation. Copy the closest one and edit it.
 
 ---
 
@@ -177,18 +207,6 @@ Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) and 
 
 Useful switches: `--settings` opens settings on launch, `--sensors` dumps every readable
 address, `--verbose` raises the log level.
-
----
-
-## Contributing
-
-Issues and pull requests are welcome. The codebase is heavily commented in a specific
-way — comments explain **why** a decision was made, never what a line does — because most
-of the hard-won knowledge here is about Windows behaving unexpectedly. Please match it.
-
-Start with **[docs/decisions/](docs/decisions/)** for the architectural choices and the
-reasoning behind them, and **[docs/HANDOFF.md](docs/HANDOFF.md)** for the current state
-and known gaps.
 
 ---
 

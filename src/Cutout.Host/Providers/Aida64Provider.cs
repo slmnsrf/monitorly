@@ -12,7 +12,7 @@ namespace Cutout.Providers;
 ///
 /// <para><b>Why this exists.</b> Cutout runs unelevated, so it cannot read the sensors that
 /// need ring0 — CPU package temperature, VRM, fan RPM, per-rail voltages
-/// (<see href="file://docs/decisions/0001-sensor-driver.md">ADR 0001</see>). The opt-in
+/// The opt-in
 /// sensor service solves that by putting a LocalSystem process on the machine. On a machine
 /// where the user already runs AIDA64, this solves it for free: AIDA64 has already done the
 /// privileged read, and it is offering the results. No driver, no elevation, no second

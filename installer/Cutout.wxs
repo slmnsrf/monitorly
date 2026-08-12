@@ -5,7 +5,7 @@
   Installs per-machine into Program Files, which needs elevation for the install itself.
   The application it installs still runs asInvoker and always will: the UI renders
   user-authored HTML and JavaScript, so it must never hold administrator rights
-  (docs/decisions/0002-elevation-split.md). Installing is privileged; running is not.
+  Installing is privileged; running is not.
 
   The optional sensor service is deliberately NOT registered by this package. Registering
   it is a separate, explicit choice the user makes by running Install-SensorService.ps1,

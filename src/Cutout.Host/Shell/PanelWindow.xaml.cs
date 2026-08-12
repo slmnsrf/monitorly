@@ -738,7 +738,6 @@ public partial class PanelWindow : Window
                 // This is the whole-panel switch. Per-widget click-through cannot be done
                 // here at all, for the reason above — it is a WS_EX_TRANSPARENT state
                 // machine driven by cursor polling, and it lives in WidgetOverlay
-                // (docs/decisions/0003-webview2-hosting.md).
                 return ClickThrough ? Win32.HTTRANSPARENT : Win32.HTCLIENT;
 
             // Refuse every move and resize command, including the keyboard ones
