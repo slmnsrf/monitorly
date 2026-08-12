@@ -8,7 +8,8 @@ artifacts/
 TestResults/
 .firecrawl/
 
-# Remotion: dependencies and render output. The finished video is committed to assets/.
-promo/node_modules/
-promo/out/
-
+# How the README video is made. Untracked on purpose: it is a Remotion project with its own
+# node_modules, seven alternate cuts and their generated audio, and none of it is needed to
+# build, run or understand Monitorly. The finished video and its poster are committed under
+# assets/, which is the only part anyone reading this repo has any use for.
+promo/
