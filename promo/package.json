@@ -5,9 +5,7 @@
   "description": "The explainer video on the README, built with Remotion and cut to a generated voiceover.",
   "scripts": {
     "studio": "remotion studio",
-    "render:short": "remotion render Short out/monitorly-15s.mp4 --codec=h264 --crf=19",
-    "render:long": "remotion render Long out/monitorly-30s.mp4 --codec=h264 --crf=19",
-    "render": "npm run render:short && npm run render:long"
+    "render": "remotion render Explainer out/monitorly-30s.mp4 --codec=h264 --crf=19"
   },
   "dependencies": {
     "@remotion/cli": "4.0.410",

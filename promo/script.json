@@ -1,21 +1,10 @@
 {
-  "//": "Everything the video says and hears. Each line becomes its own audio file so the cut follows the narration rather than a guess at how long a sentence takes; re-word a line, re-run tools/Build-Audio.ps1, and the timings move with it.",
-
-  "voice": {
-    "id": "JBFqnCBsd6RMkjVDRZzb",
-    "name": "George",
-    "model": "eleven_v3",
-    "stability": 0.45,
-    "similarity_boost": 0.8,
-    "style": 0.15,
-    "//speed": "v3 reads noticeably slower than v2 -- the same thirty-second script came back at thirty-seven. A small nudge is worth more than cutting another sentence.",
-    "speed": 1.06
-  },
+  "//": "Everything the video says and hears. There is no voiceover: the text on screen is the narration, and the music and effects carry the pace. A README video is watched muted about half the time, and a silent one that reads well beats a spoken one that does not.",
+  "//timing": "Seconds per beat, set here rather than derived from anything. With no voice to follow, the cut moves at the speed the argument wants, which is faster than anyone can read it aloud.",
 
   "music": {
-    "//": "One bed per cut rather than one looped: a fifteen-second piece that ends is worth more than thirty seconds of the same piece faded out halfway.",
-    "prompt": "Calm minimal ambient technology underscore. Soft warm synth pad, gentle low pulse, spacious, unhurried, hopeful but understated. No vocals, no drums, no melody that draws attention. Sits under a narrator.",
-    "lengthMs": { "short": 18000, "long": 34000 }
+    "prompt": "Modern minimal technology underscore with forward momentum. Warm synth pulse, light rhythmic motion, clean and confident, building gently. No vocals. Sits behind on-screen text rather than under a narrator.",
+    "lengthMs": 31000
   },
 
   "sfx": [
@@ -38,75 +27,79 @@
       "id": "chime",
       "seconds": 2.6,
       "prompt": "A soft warm bell chime. A single note for a product logo. Gentle, premium, long natural decay."
+    },
+    {
+      "id": "tick",
+      "seconds": 0.6,
+      "prompt": "A very short soft interface tick. A single quiet click as a label appears. Tiny, dry, no tone."
     }
   ],
 
-  "cuts": {
-    "short": {
-      "//": "Fifteen seconds, which buys about thirty-five words: one problem, one answer, one proof, the name.",
-      "lines": [
-        {
-          "id": "buried",
-          "scene": "buried",
-          "text": "You put a system monitor on your second screen. The first window buries it."
-        },
-        {
-          "id": "mechanism",
-          "scene": "mechanism",
-          "text": "Monitorly reserves a strip instead."
-        },
-        {
-          "id": "payoff",
-          "scene": "payoff",
-          "text": "Windows maximize around it. Nothing covers it."
-        },
-        {
-          "id": "cta",
-          "scene": "cta",
-          "text": "Free. Open source. No administrator."
-        }
-      ]
+  "beats": [
+    {
+      "id": "hook",
+      "scene": "desks",
+      "seconds": 2.8,
+      "text": "You put a system monitor on your second screen."
     },
-
-    "long": {
-      "//": "Thirty seconds. Room for why the obvious fix does not work, and for what is actually in the band.",
-      "lines": [
-        {
-          "id": "hook",
-          "scene": "desks",
-          "text": "You put a system monitor on your second screen."
-        },
-        {
-          "id": "ontop",
-          "scene": "ontop",
-          "text": "Then you open a window and it's gone. Pin it on top, and it's in the way."
-        },
-        {
-          "id": "insight",
-          "scene": "insight",
-          "text": "That isn't a flaw. Overlapping is what windows are for."
-        },
-        {
-          "id": "mechanism",
-          "scene": "mechanism",
-          "text": "So Monitorly isn't a window. It reserves a strip, like the taskbar."
-        },
-        {
-          "id": "payoff",
-          "scene": "payoff",
-          "text": "Maximize something. It stops at the band."
-        },
-        {
-          "id": "contents",
-          "scene": "contents",
-          "text": "Processor, graphics, memory, network, weather."
-        },
-        {
-          "id": "cta",
-          "scene": "cta",
-          "text": "Free. Open source. No administrator."
-        }
-      ]
+    {
+      "id": "buried",
+      "scene": "buried",
+      "seconds": 2.6,
+      "text": "The first window buries it."
+    },
+    {
+      "id": "ontop",
+      "scene": "ontop",
+      "seconds": 2.8,
+      "text": "Pin it on top?",
+      "sub": "Now it's in the way."
+    },
+    {
+      "id": "insight",
+      "scene": "insight",
+      "seconds": 3.0,
+      "text": "Windows overlap.",
+      "sub": "That's what they're for."
+    },
+    {
+      "id": "turn",
+      "scene": "turn",
+      "seconds": 2.4,
+      "text": "So Monitorly isn't one."
+    },
+    {
+      "id": "mechanism",
+      "scene": "mechanism",
+      "seconds": 3.4,
+      "text": "It reserves a strip of the screen.",
+      "sub": "The same way the taskbar does."
+    },
+    {
+      "id": "payoff",
+      "scene": "payoff",
+      "seconds": 3.2,
+      "text": "Maximize something. It stops."
+    },
+    {
+      "id": "contents",
+      "scene": "contents",
+      "seconds": 3.8,
+      "text": "Everything worth glancing at."
+    },
+    {
+      "id": "extend",
+      "scene": "extend",
+      "seconds": 2.8,
+      "text": "Every cell is just HTML.",
+      "sub": "Write your own in a text editor."
+    },
+    {
+      "id": "cta",
+      "scene": "cta",
+      "seconds": 3.2,
+      "//": "No text: the end card is the line. The scene draws the mark, the name and the URL itself.",
+      "text": ""
     }
-  }
+  ]
 }

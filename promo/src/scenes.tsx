@@ -1,7 +1,7 @@
 import React from 'react';
 import { Img, interpolate, staticFile, useCurrentFrame } from 'remotion';
 import { C, F } from './theme';
-import { Bg, Caption, Gadget, Monitor, Win, ease, useIn, usePop } from './parts';
+import { Beat, Bg, Gadget, Headline, Monitor, Win, ease, useIn, usePop } from './parts';
 
 /**
  * The desk: two landscape screens and a pivot.
@@ -82,32 +82,32 @@ const push = (frame: number, from: number, to: number, over = 120) => {
 
 // ───────────────────────────────────────────────────────────────────── 1. the setup
 
-export const SceneDesks: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneDesks: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
-  const arrive = useIn(0, 26);
-  const gadget = usePop(22);
+  const arrive = useIn(0, 13);
+  const gadget = usePop(10, 150);
 
   return (
     <Bg>
-      <div style={{ opacity: arrive, ...push(frame, 1, 1.05, 150) }}>
+      <div style={{ opacity: arrive, ...push(frame, 1, 1.035, 84) }}>
         <Work />
         <Monitor {...desk.pivot}>
           <Gadget x={PIVOT.w / 2 - 89} y={40} opacity={gadget} scale={0.86 + gadget * 0.14} />
         </Monitor>
       </div>
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ───────────────────────────────────────────────────────────────── 2. and it is gone
 
-export const SceneBuried: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneBuried: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
 
   // Late, and deliberately. The gadget has to be seen before it is buried, or the shot is
   // just a window arriving.
-  const slide = interpolate(frame, [40, 66], [PIVOT.h, 0], {
+  const slide = interpolate(frame, [10, 30], [PIVOT.h, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: (t) => 1 - Math.pow(1 - t, 4),
@@ -115,7 +115,7 @@ export const SceneBuried: React.FC<{ caption: string }> = ({ caption }) => {
 
   return (
     <Bg>
-      <div style={push(frame, 1.05, 1.1, 120)}>
+      <div style={push(frame, 1.035, 1.07, 78)}>
         <Work />
         <Monitor {...desk.pivot}>
           <Gadget x={PIVOT.w / 2 - 89} y={40} z={1} />
@@ -126,33 +126,33 @@ export const SceneBuried: React.FC<{ caption: string }> = ({ caption }) => {
           </div>
         </Monitor>
       </div>
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ──────────────────────────────────────────────────────────── 3. now it is in the way
 
-export const SceneOnTop: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneOnTop: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
 
   // Both halves of the line, in order: the window arrives and buries it, then it comes back
   // pinned on top. Narrating "it's gone -- pin it on top" over a shot that only ever shows
   // the second half asks the viewer to take the first half on trust.
-  const slide = interpolate(frame, [4, 28], [PIVOT.h, 0], {
+  const slide = interpolate(frame, [2, 20], [PIVOT.h, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: (t) => 1 - Math.pow(1 - t, 4),
   });
 
-  const pop = usePop(52, 140);
+  const pop = usePop(32, 150);
 
   // A small unsettled drift. It is on top of everything and it never quite belongs.
   const drift = Math.sin(frame / 9) * 2.5;
 
   return (
     <Bg>
-      <div style={push(frame, 1.08, 1.13, 130)}>
+      <div style={push(frame, 1.07, 1.105, 84)}>
         <Work />
         <Monitor {...desk.pivot} glow={pop > 0.05 ? C.warmGlow : undefined}>
           <Gadget x={PIVOT.w / 2 - 89} y={40} z={1} opacity={1 - pop} />
@@ -171,20 +171,20 @@ export const SceneOnTop: React.FC<{ caption: string }> = ({ caption }) => {
           </div>
         </Monitor>
       </div>
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ─────────────────────────────────────────────────────────────────── 4. the diagnosis
 
-export const SceneInsight: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneInsight: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
 
   return (
     <Bg>
       {[0, 1, 2, 3].map((i) => {
-        const t = ease(frame, i * 6, 20);
+        const t = ease(frame, i * 4, 13);
         return (
           <div key={i} style={{ opacity: t * 0.92, transform: `translate(${(1 - t) * 44}px, 0)` }}>
             <Win
@@ -201,30 +201,18 @@ export const SceneInsight: React.FC<{ caption: string }> = ({ caption }) => {
         );
       })}
 
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 104, textAlign: 'center' }}>
-        <span
-          style={{
-            fontFamily: F.display,
-            fontSize: 88,
-            fontWeight: 700,
-            letterSpacing: -3,
-            color: C.warm,
-            opacity: ease(frame, 26, 20),
-          }}
-        >
-          Windows overlap.
-        </span>
-      </div>
-
-      <Caption text={caption} />
+      {/* The line used to be printed twice — once here and once in the caption. With the
+          voiceover gone the headline *is* the line, so this scene only draws the picture. */}
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ──────────────────────────────────────────────────────────────────────── 5. the turn
 
-export const SceneTurn: React.FC<{ caption: string }> = ({ caption }) => {
-  const logo = usePop(0, 160);
+export const SceneTurn: React.FC<Beat> = ({ text, sub }) => {
+  const frame = useCurrentFrame();
+  const logo = usePop(0, 130);
 
   return (
     <Bg>
@@ -240,40 +228,54 @@ export const SceneTurn: React.FC<{ caption: string }> = ({ caption }) => {
           paddingBottom: 110,
         }}
       >
-        <Img
-          src={staticFile('shots/icon.png')}
-          style={{
-            width: 132,
-            height: 132,
-            opacity: logo,
-            transform: `scale(${0.7 + logo * 0.3})`,
-            filter: `drop-shadow(0 0 46px ${C.accentGlow})`,
-          }}
-        />
-        <div
-          style={{
-            fontFamily: F.display,
-            fontSize: 104,
-            fontWeight: 700,
-            letterSpacing: -3.4,
-            opacity: useIn(12, 22),
-          }}
-        >
-          So Monitorly <span style={{ color: C.accent }}>isn't one.</span>
+        {/*
+          The pivot of the whole film, and it was a small logo on an empty frame. A ring
+          leaves the mark and keeps going past it — the one moment the video is allowed to
+          be a little theatrical, because it is the sentence everything before it was for.
+        */}
+        <div style={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
+          {[0, 1].map((i) => {
+            const r = ease(frame, 4 + i * 9, 46);
+            return (
+              <div
+                key={i}
+                style={{
+                  position: 'absolute',
+                  width: 260,
+                  height: 260,
+                  borderRadius: '50%',
+                  border: `2px solid ${C.accent}`,
+                  opacity: (1 - r) * 0.42,
+                  transform: `scale(${0.55 + r * 1.5})`,
+                }}
+              />
+            );
+          })}
+
+          <Img
+            src={staticFile('shots/icon.png')}
+            style={{
+              width: 232,
+              height: 232,
+              opacity: logo,
+              transform: `scale(${0.66 + logo * 0.34})`,
+              filter: `drop-shadow(0 0 70px ${C.accentGlow})`,
+            }}
+          />
         </div>
       </div>
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ─────────────────────────────────────────────────────────────────── 6. the mechanism
 
-export const SceneMechanism: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneMechanism: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
 
   // The strip is carved out: the desktop shrinks and the band takes exactly what it gave up.
-  const carve = interpolate(frame, [10, 44], [0, 1], {
+  const carve = interpolate(frame, [4, 28], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: (t) => 1 - Math.pow(1 - t, 3),
@@ -303,45 +305,25 @@ export const SceneMechanism: React.FC<{ caption: string }> = ({ caption }) => {
         />
       </Monitor>
 
-      <div style={{ position: 'absolute', left: 210, top: 330, width: 460 }}>
-        <div
-          style={{
-            fontFamily: F.mono,
-            fontSize: 24,
-            color: C.accent,
-            letterSpacing: 1,
-            opacity: ease(frame, 14, 14),
-          }}
-        >
-          SHAppBarMessage
-        </div>
-        <div
-          style={{
-            fontFamily: F.text,
-            fontSize: 29,
-            color: C.inkDim,
-            marginTop: 14,
-            lineHeight: 1.4,
-            opacity: ease(frame, 22, 14),
-          }}
-        >
-          The same thing the taskbar registers itself as.
-        </div>
-      </div>
-
-      <Caption text={caption} />
+      {/*
+        There was an "SHAppBarMessage" callout here. It is the honest name of the API and it
+        means nothing whatsoever to the person this video is for — a Win32 message name in a
+        thirty-second explainer is showing off, not explaining. The comparison to the taskbar
+        does the same work in words anyone already knows, and it lives in the line now.
+      */}
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ────────────────────────────────────────────────────────────────────── 7. the payoff
 
-export const ScenePayoff: React.FC<{ caption: string }> = ({ caption }) => {
+export const ScenePayoff: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
   const bandH = bandFor(CLOSE.w);
 
   // A window maximizes -- and stops.
-  const grow = interpolate(frame, [8, 34], [0, 1], {
+  const grow = interpolate(frame, [4, 24], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: (t) => 1 - Math.pow(1 - t, 4),
@@ -353,7 +335,7 @@ export const ScenePayoff: React.FC<{ caption: string }> = ({ caption }) => {
   const wh = interpolate(grow, [0, 1], [260, CLOSE.h - bandH]);
 
   // Always evaluated. Gating the hook on `grow` would change the hook count between frames.
-  const thud = ease(frame, 36, 10) * (grow > 0.98 ? 1 : 0);
+  const thud = ease(frame, 26, 8) * (grow > 0.98 ? 1 : 0);
 
   return (
     <Bg>
@@ -386,7 +368,7 @@ export const ScenePayoff: React.FC<{ caption: string }> = ({ caption }) => {
               letterSpacing: -0.8,
               color: i === 0 ? C.ink : C.inkDim,
               marginBottom: 18,
-              opacity: ease(frame, 14 + i * 10, 14),
+              opacity: ease(frame, 8 + i * 7, 11),
             }}
           >
             {line}
@@ -394,14 +376,14 @@ export const ScenePayoff: React.FC<{ caption: string }> = ({ caption }) => {
         ))}
       </div>
 
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ──────────────────────────────────────────────────────────────────── 8. what is in it
 
-export const SceneContents: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneContents: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
   const t = useIn(0, 24);
 
@@ -476,20 +458,20 @@ export const SceneContents: React.FC<{ caption: string }> = ({ caption }) => {
           fontFamily: F.text,
           fontSize: 25,
           color: C.inkDim,
-          opacity: ease(frame, 42, 18),
+          opacity: ease(frame, 30, 13),
         }}
       >
         Temperatures · fan speeds · clock rates · disk · network
       </div>
 
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ─────────────────────────────────────────────────────────────────── 9. write your own
 
-export const SceneExtend: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneExtend: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
   const t = useIn(0, 22);
   const code = [
@@ -528,7 +510,7 @@ export const SceneExtend: React.FC<{ caption: string }> = ({ caption }) => {
         </div>
         <div style={{ padding: '34px 40px', fontFamily: F.mono, fontSize: 32, lineHeight: 1.75 }}>
           {code.map((line, i) => (
-            <div key={i} style={{ opacity: ease(frame, 14 + i * 8, 14) }}>
+            <div key={i} style={{ opacity: ease(frame, 8 + i * 6, 10) }}>
               <span style={{ color: C.accent }}>{line[0]}</span>
               <span style={{ color: C.ink }}>{line[1]}</span>
               <span style={{ color: C.inkDim }}>{line[2]}</span>
@@ -547,20 +529,20 @@ export const SceneExtend: React.FC<{ caption: string }> = ({ caption }) => {
           fontFamily: F.text,
           fontSize: 27,
           color: C.inkDim,
-          opacity: ease(frame, 40, 18),
+          opacity: ease(frame, 30, 13),
         }}
       >
         Ten of them ship with it. Copy the closest one.
       </div>
 
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ──────────────────────────────────────────────────────────────────────── 10. the close
 
-export const SceneClose: React.FC<{ caption: string }> = ({ caption }) => {
+export const SceneClose: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
   const t = useIn(0, 26);
   const bandH = bandFor(PIVOT.w);
@@ -569,7 +551,7 @@ export const SceneClose: React.FC<{ caption: string }> = ({ caption }) => {
     <Bg>
       {/* Pulls back out to the whole desk. The band has been the subject for three scenes;
           this is where it goes back to being one strip of one screen, which is the point. */}
-      <div style={{ opacity: t, ...push(frame, 1.1, 1.0, 90) }}>
+      <div style={{ opacity: t, ...push(frame, 1.105, 1.0, 70) }}>
         <Work />
         <Monitor {...desk.pivot} glow={C.accentGlow}>
           <Band height={bandH} />
@@ -579,17 +561,17 @@ export const SceneClose: React.FC<{ caption: string }> = ({ caption }) => {
         </Monitor>
       </div>
 
-      <Caption text={caption} />
+      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
 // ────────────────────────────────────────────────────────────────────────── 11. the ask
 
-export const SceneCta: React.FC<{ caption: string }> = ({ caption }) => {
-  const logo = usePop(0, 170);
-  const name = useIn(10, 20);
-  const url = useIn(24, 20);
+export const SceneCta: React.FC<Beat> = ({ text, sub }) => {
+  const logo = usePop(0, 130);
+  const name = useIn(5, 14);
+  const url = useIn(16, 16);
 
   return (
     <Bg>
@@ -634,12 +616,14 @@ export const SceneCta: React.FC<{ caption: string }> = ({ caption }) => {
           github.com/slmnsrf/monitorly
         </div>
       </div>
-      <Caption text={caption} />
+
+      {/* No headline here. The end card *is* the line — printing "Monitorly" across the
+          middle of the frame and again in the corner is the same word twice. */}
     </Bg>
   );
 };
 
-export const SCENES: Record<string, React.FC<{ caption: string }>> = {
+export const SCENES: Record<string, React.FC<Beat>> = {
   desks: SceneDesks,
   buried: SceneBuried,
   ontop: SceneOnTop,

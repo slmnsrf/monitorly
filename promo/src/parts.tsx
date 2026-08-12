@@ -39,47 +39,72 @@ export const Bg: React.FC<{ children?: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
+/** What every scene is handed: the line on screen, and an optional second line under it. */
+export type Beat = { text: string; sub?: string };
+
 /**
- * The line of narration, on screen as text.
+ * The line, set large and built a word at a time.
  *
- * Present in every scene rather than on a few: a README video is very often watched muted in
- * a browser tab, and a voice-over explainer with no words on screen is silence.
+ * There is no voiceover, so this is not a caption under a picture — it is the narration, and
+ * it has to carry the same weight the voice used to. Hence the size, and hence the staggered
+ * entrance: words arriving in sequence read at the pace of speech, which is what stops a
+ * silent film feeling like a slideshow with subtitles.
+ *
+ * Bottom left rather than centred. Centred text pins the eye to the middle of the frame,
+ * which is exactly where the picture is; off to one side, the two can be read together.
  */
-export const Caption: React.FC<{ text: string; delay?: number; align?: 'center' | 'left' }> = ({
-  text,
-  delay = 2,
-  align = 'center',
-}) => {
-  const t = useIn(delay, 20);
+export const Headline: React.FC<Beat & { delay?: number }> = ({ text, sub, delay = 1 }) => {
+  const frame = useCurrentFrame();
+  const words = text.split(' ');
 
   return (
-    <div
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        bottom: 78,
-        display: 'flex',
-        justifyContent: align === 'center' ? 'center' : 'flex-start',
-        paddingLeft: align === 'center' ? 0 : 150,
-        opacity: t,
-        transform: `translateY(${(1 - t) * 14}px)`,
-      }}
-    >
+    <div style={{ position: 'absolute', left: 118, right: 118, bottom: 92 }}>
       <div
         style={{
-          maxWidth: 1320,
-          textAlign: align,
-          fontFamily: F.text,
-          fontSize: 38,
-          lineHeight: 1.34,
-          letterSpacing: -0.2,
+          fontFamily: F.display,
+          fontSize: 64,
+          fontWeight: 700,
+          letterSpacing: -2.2,
+          lineHeight: 1.12,
           color: C.ink,
-          textShadow: '0 2px 24px rgba(0,0,0,0.75)',
+          textShadow: '0 4px 30px rgba(0,0,0,0.8)',
         }}
       >
-        {text}
+        {words.map((word, i) => {
+          const t = ease(frame, delay + i * 2, 11);
+          return (
+            <span
+              key={`${word}-${i}`}
+              style={{
+                display: 'inline-block',
+                marginRight: '0.26em',
+                opacity: t,
+                // Up and into place, with the last of the travel spent easing rather than
+                // arriving. A word that lands hard reads as a bounce, not as speech.
+                transform: `translateY(${(1 - t) * 22}px)`,
+              }}
+            >
+              {word}
+            </span>
+          );
+        })}
       </div>
+
+      {sub ? (
+        <div
+          style={{
+            marginTop: 14,
+            fontFamily: F.text,
+            fontSize: 32,
+            letterSpacing: -0.2,
+            color: C.inkDim,
+            opacity: ease(frame, delay + words.length * 2 + 3, 14),
+            textShadow: '0 2px 20px rgba(0,0,0,0.8)',
+          }}
+        >
+          {sub}
+        </div>
+      ) : null}
     </div>
   );
 };

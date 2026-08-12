@@ -13,9 +13,9 @@
 
 <br/>
 
-[<img src="assets/explainer-poster.png" width="720" alt="What Monitorly does, in 15 seconds" />](assets/monitorly-15s.mp4)
+[<img src="assets/explainer-poster.png" width="720" alt="What Monitorly does, in 30 seconds" />](assets/monitorly-30s.mp4)
 
-<sup>▶ <b><a href="assets/monitorly-15s.mp4">15 seconds</a></b> · <a href="assets/monitorly-30s.mp4">the longer version</a></sup>
+<sup>▶ <b><a href="assets/monitorly-30s.mp4">Watch the 30-second explainer</a></b></sup>
 
 <br/><br/>
 
