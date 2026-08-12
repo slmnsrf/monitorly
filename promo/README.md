@@ -35,6 +35,12 @@ npm run render                           # both cuts into out/
 
 Then copy the two files in `out/` over their counterparts in `../assets/`.
 
+**To make the video play inline on the README**, GitHub needs a user-content URL: drag
+`assets/monitorly-15s.mp4` into any GitHub issue comment, copy the
+`https://github.com/user-attachments/...` URL it produces, and put that bare URL on its own
+line where the poster image is. Do not submit the comment. A repo-relative path renders as a
+download link however it is marked up, which is why the README links a poster instead.
+
 `npm run studio` opens Remotion's editor, which is the fast way to work on a scene — it
 scrubs, so a timing problem is visible immediately rather than one render later.
 
