@@ -17,8 +17,35 @@
    * desktop pass through the gaps.
    */
   Cutout.interactive = function (card, onClick) {
-    card.addEventListener('mouseenter', () => card.classList.add('hot'));
-    card.addEventListener('mouseleave', () => card.classList.remove('hot', 'press'));
+    // Hover is held for a minimum dwell rather than dropped the instant a leave arrives.
+    //
+    // The host has no child window, so the pointer's whereabouts reach a widget only as
+    // messages the overlay chooses to forward, and it forwards a leave whenever its
+    // hit-test rects go stale for a tick. With the pointer sitting still on the tile that
+    // is a lie — nothing left, the host merely stopped being sure. Dropping the hover
+    // state on it makes a tile collapse under a motionless cursor.
+    //
+    // So a leave schedules the drop instead of performing it, and any pointer activity
+    // inside the dwell cancels it. A real departure still lands, three seconds later,
+    // which nobody notices; a spurious one is absorbed entirely.
+    const DWELL_MS = 3000;
+    let dropTimer = null;
+
+    const hold = () => {
+      clearTimeout(dropTimer);
+      dropTimer = null;
+      card.classList.add('hot');
+    };
+
+    card.addEventListener('mouseenter', hold);
+    card.addEventListener('mousemove', hold);
+
+    card.addEventListener('mouseleave', () => {
+      card.classList.remove('press');
+      clearTimeout(dropTimer);
+      dropTimer = setTimeout(() => card.classList.remove('hot'), DWELL_MS);
+    });
+
     card.addEventListener('mousedown', () => card.classList.add('press'));
     card.addEventListener('mouseup', () => card.classList.remove('press'));
     if (onClick) card.addEventListener('click', onClick);
