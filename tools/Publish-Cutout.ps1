@@ -177,8 +177,19 @@ if ($Msi) {
     $msiPath = Join-Path $root "dist\Cutout-1.0.0-x64.msi"
 
     Write-Host "Building $msiPath..."
-    & wix build $wxs -arch x64 -o $msiPath
-    if ($LASTEXITCODE -ne 0) { throw "wix build failed." }
+
+    # From the installer folder, because WiX resolves a SourceFile inside the .wxs against
+    # the *working directory* and not against the .wxs that contains it. Passing an absolute
+    # path to the .wxs is not enough — every "..\dist\Cutout\**" and "..\src\...\monitorly.ico"
+    # in it then points one level above wherever the caller happened to be standing, and the
+    # error names the icon rather than the working directory, which is a long way from the
+    # cause.
+    Push-Location (Split-Path $wxs -Parent)
+    try {
+        & wix build $wxs -arch x64 -o $msiPath
+        if ($LASTEXITCODE -ne 0) { throw "wix build failed." }
+    }
+    finally { Pop-Location }
 
     $size = (Get-Item $msiPath).Length / 1MB
     Write-Host ("  {0}  {1:N1} MB" -f (Split-Path $msiPath -Leaf), $size) -ForegroundColor Green
