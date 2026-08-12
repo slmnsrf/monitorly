@@ -68,6 +68,12 @@ public static class WidgetShell
         public string InstanceId => Binding.InstanceId;
     }
 
+    /// <summary>Space between cells, in CSS pixels. Written into the track's own style.</summary>
+    private const double GapPx = 8;
+
+    private static readonly System.Globalization.CultureInfo Invariant =
+        System.Globalization.CultureInfo.InvariantCulture;
+
     public static string BuildDocument(
         IReadOnlyList<Placement> placements,
         bool horizontal,
@@ -102,7 +108,9 @@ public static class WidgetShell
         sb.Append("""
             <style>
               html,body { margin:0; height:100%; background:transparent; overflow:hidden; }
-              #track { display:flex; height:100%; box-sizing:border-box; padding:8px; gap:8px; }
+              /* The gap is set inline from GapPx rather than here, because each cell's
+                 basis has to subtract its share of it and the two must be the same number. */
+              #track { display:flex; height:100%; box-sizing:border-box; padding:8px; }
               #track.h { flex-direction:row; }
               #track.v { flex-direction:column; }
               /* Where cells sit when their shares leave slack. */
@@ -112,15 +120,23 @@ public static class WidgetShell
               #track.a-stretch { justify-content:flex-start; }
               .cell { flex:1 1 0; min-width:0; min-height:0; position:relative; }
               /* A sized cell holds its share instead of taking an equal cut. The basis is
-                 set inline per cell; growing is off so a short row stays short. */
-              #track:not(.a-stretch) .cell.sized { flex-grow:0; flex-shrink:0; }
+                 set inline per cell; growing is off so a short row stays short.
+
+                 Shrinking is left on. Shares are hand-editable and adding up past a
+                 hundred is easy to do, and with shrinking off the overflow ran off the end
+                 of the band and was clipped by the body — so the cell you were editing
+                 vanished rather than got tighter. Flexbox shrinks in proportion to each
+                 basis, which is the same layout scaled down. */
+              #track:not(.a-stretch) .cell.sized { flex-grow:0; }
               .cell > iframe { position:absolute; inset:0; width:100%; height:100%;
                                border:0; background:transparent; overflow:hidden;
                                scrollbar-width:none; }
             </style></head><body>
             """);
 
-        sb.Append("<div id=\"track\" class=\"")
+        sb.Append("<div id=\"track\" style=\"gap:")
+          .Append(GapPx.ToString("0.##", Invariant))
+          .Append("px\" class=\"")
           .Append(horizontal ? "h" : "v")
           .Append(" a-").Append(NormaliseAlign(align))
           .Append("\">");
@@ -135,14 +151,24 @@ public static class WidgetShell
 
             if (p.Percent is { } share)
             {
-                // The gap between cells comes out of the track, not out of a cell's share,
-                // so the basis is the share of the whole band and the browser subtracts the
-                // gaps. Clamped because config is hand-editable and a negative or absurd
+                // Clamped because config is hand-editable and a negative or absurd
                 // percentage would otherwise collapse or overflow the whole row.
-                var basis = Math.Clamp(share, 1, 100)
-                    .ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                var clamped = Math.Clamp(share, 1, 100);
 
-                sb.Append(" style=\"flex-basis:").Append(basis).Append("%\"");
+                // Each cell pays for its part of the gaps between them.
+                //
+                // Gaps are added to the total by flexbox, not taken out of it, so five
+                // cells at twenty percent asked for the whole track *plus* four gaps and
+                // overran the band by thirty-two pixels. Deducting each cell's share of
+                // the gap total makes a hundred mean the whole band, which is what the
+                // settings window promises and what "distribute evenly" writes.
+                var owed = clamped / 100 * GapPx * Math.Max(0, placements.Count - 1);
+
+                sb.Append(" style=\"flex-basis:calc(")
+                  .Append(clamped.ToString("0.###", Invariant))
+                  .Append("% - ")
+                  .Append(owed.ToString("0.##", Invariant))
+                  .Append("px)\"");
             }
 
             sb.Append('>');

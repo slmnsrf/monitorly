@@ -111,7 +111,44 @@
     render();
   });
 
-  cutout.onThemeChange((theme) => CutoutKit.applyTheme(theme));
+  cutout.onThemeChange((theme) => {
+    CutoutKit.applyTheme(theme);
+    card.dataset.dark = darkBand(theme) ? '1' : '0';
+  });
+
+  /**
+   * Whether the band around this cell is dark, judged from the template's own ink.
+   *
+   * There is no "is this theme dark" flag to read, and there does not need to be — ink is
+   * chosen to be legible on the surface it sits on, so light ink means a dark band. That
+   * holds for a template nobody has written yet, which a list of known dark template ids
+   * would not.
+   */
+  function darkBand(theme) {
+    const ink = parse(theme && theme.ink);
+    if (!ink) return true;   // the band is dark unless something says otherwise
+
+    // Rec. 709 luma, near enough for a light-or-dark question.
+    return (0.2126 * ink[0] + 0.7152 * ink[1] + 0.0722 * ink[2]) > 140;
+  }
+
+  /** '#rrggbb', '#rgb' or a css rgb()/rgba() to [r,g,b]. Null for anything else. */
+  function parse(value) {
+    if (!value) return null;
+
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
+    if (hex) {
+      const h = hex[1].length === 3 ? hex[1].replace(/./g, (c) => c + c) : hex[1];
+      const n = parseInt(h, 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+
+    const parts = /^rgba?\(([^)]+)\)$/i.exec(value.trim());
+    if (!parts) return null;
+
+    const n = parts[1].split(',').map((p) => parseFloat(p));
+    return n.length >= 3 && n.every((v) => !isNaN(v)) ? [n[0], n[1], n[2]] : null;
+  }
 
   // Clickable, so the host's contextual menu and any bound action are reachable. The kit
   // reports the card's rect, which is what makes the band hit-testable here at all.

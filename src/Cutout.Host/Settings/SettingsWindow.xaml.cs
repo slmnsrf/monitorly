@@ -463,8 +463,8 @@ public partial class SettingsWindow : Window
         {
             Style = (Style)FindResource("Muted"),
             Margin = new Thickness(0, 0, 0, 16),
-            Text = "How many cells the band is divided into, and how much of it each one takes. " +
-                   "Shares do not have to add up to 100 — what is left stays empty."
+            Text = "How many cells the band is divided into, what goes in each one, and how much " +
+                   "of the band it takes. Shares do not have to reach 100 — what is left stays bare."
         });
 
         // ---- cell count
@@ -486,77 +486,166 @@ public partial class SettingsWindow : Window
             }),
             width: 72)));
 
-        // ---- per-cell shares
-        var header = new DockPanel { Margin = new Thickness(0, 18, 0, 6), LastChildFill = false };
-        var title = new TextBlock { Text = "SHARE OF THE BAND", Style = (Style)FindResource("Eyebrow") };
-        DockPanel.SetDock(title, Dock.Left);
-        header.Children.Add(title);
-
-        var even = new Button { Content = "Distribute evenly", Padding = new Thickness(10, 4, 10, 4), FontSize = 11.5 };
-        even.Click += (_, _) => DistributeEvenly();
-        DockPanel.SetDock(even, Dock.Right);
-        header.Children.Add(even);
-        stack.Children.Add(header);
-
         if (panel.Widgets.Count == 0)
         {
             stack.Children.Add(new TextBlock
             {
                 Style = (Style)FindResource("Muted"),
-                Text = "This panel has no cells. Add one above, then give it a value on Widgets."
+                Margin = new Thickness(0, 6, 0, 0),
+                Text = "This panel has no cells. Choose a number above and each one appears here."
             });
             return card;
         }
 
-        var total = panel.Widgets.Sum(w => w.Percent ?? 0);
-        foreach (var widget in panel.Widgets)
-            stack.Children.Add(BuildCellRow(panel, widget));
+        // ---- the band, drawn to scale
+        var shares = BandShares.Effective([.. panel.Widgets.Select(w => w.Percent)], panel.Align);
 
+        var preview = new BandPreview { Margin = new Thickness(0, 8, 0, 7) };
+        preview.Show(panel, [.. panel.Widgets.Select(w => DescribeCell(w).Face)], Resources);
+        stack.Children.Add(preview);
+
+        var vertical = panel.Edge is "left" or "right";
         stack.Children.Add(new TextBlock
         {
             Style = (Style)FindResource("Muted"),
-            Margin = new Thickness(0, 10, 0, 0),
-            Text = total <= 0
-                ? "No shares set — every cell takes an equal part of the band."
-                : total > 100.5
-                    ? $"{total:0.#}% allocated. Over 100 means the cells are squeezed to fit."
-                    : $"{total:0.#}% allocated, {100 - total:0.#}% left bare."
+            FontSize = 11,
+            Margin = new Thickness(0, 0, 0, 18),
+            Text = vertical
+                ? "The band unrolled — the left end here is the top of the screen."
+                : "The band as it sits on the screen."
         });
 
+        // ---- the cells, one row each under a heading that names every column
+        var heading = CellGrid();
+        heading.Children.Add(Heading("Shows", 1));
+        heading.Children.Add(Heading("Draws as", 2));
+        heading.Children.Add(Heading("Share", 3, TextAlignment.Right));
+        heading.Children.Add(Heading("Frame", 4, TextAlignment.Center));
+        stack.Children.Add(heading);
+
+        stack.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)FindResource("RuleSoft"),
+            Margin = new Thickness(0, 0, 0, 9)
+        });
+
+        for (var i = 0; i < panel.Widgets.Count; i++)
+            stack.Children.Add(BuildCellRow(panel.Widgets[i], i + 1, shares[i]));
+
+        // ---- what it all adds up to
+        var claimed = panel.Widgets.Sum(w => w.Percent ?? 0);
+        var covered = BandShares.Covered([.. panel.Widgets.Select(w => w.Percent)], panel.Align);
+
+        var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0), LastChildFill = false };
+
+        var even = new Button
+        {
+            Content = "Distribute evenly",
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 11.5
+        };
+        even.Click += (_, _) => DistributeEvenly();
+        DockPanel.SetDock(even, Dock.Right);
+        footer.Children.Add(even);
+
+        var summary = new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 430,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Text = claimed > 100.5
+                ? $"The shares add up to {claimed:0.#} %, so every cell is scaled down to fit the band."
+                : covered >= 99.5
+                    ? "The cells fill the band."
+                    : $"{covered:0.#} % of the band is used. The remaining {100 - covered:0.#} % stays bare."
+        };
+        DockPanel.SetDock(summary, Dock.Left);
+        footer.Children.Add(summary);
+
+        stack.Children.Add(footer);
         return card;
     }
 
-    /// <summary>One cell: what is in it, how wide it is, and whether it is framed.</summary>
-    private UIElement BuildCellRow(PanelConfig panel, WidgetInstance widget)
-    {
-        widget.Inputs.TryGetValue("value", out var address);
-        var info = address is not null ? _host.Hub?.DescribeIfBuilt(address) : null;
+    /// <summary>
+    /// Column widths for the cell table, defined once.
+    ///
+    /// The heading and the rows read from the same array because the previous version had
+    /// them in different panels entirely — the one label that existed, "SHARE OF THE BAND",
+    /// was docked left while the shares themselves sat in the fourth column, so it ended up
+    /// printed over the cell names and appeared to title those instead.
+    /// </summary>
+    private static readonly GridLength[] CellColumns =
+    [
+        new(26),                    // which cell
+        new(1, GridUnitType.Star),  // shows
+        new(142),                   // draws as
+        new(96),                    // share
+        new(58)                     // frame
+    ];
 
-        var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+    private static Grid CellGrid()
+    {
+        var grid = new Grid();
+        foreach (var width in CellColumns)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+
+        return grid;
+    }
+
+    private UIElement Heading(string text, int column, TextAlignment align = TextAlignment.Left)
+    {
+        var block = new TextBlock
+        {
+            Text = text.ToUpperInvariant(),
+            Style = (Style)FindResource("Eyebrow"),
+            TextAlignment = align,
+            Margin = new Thickness(align == TextAlignment.Left ? 4 : 0, 0, 0, 5)
+        };
+
+        Grid.SetColumn(block, column);
+        return block;
+    }
+
+    /// <summary>One cell: which one it is, what is in it, how big it is, and whether it is framed.</summary>
+    /// <param name="effective">
+    /// What this cell actually gets once blank shares and any overflow are settled. Shown as
+    /// a ghost in the box when the share is blank, so an empty field still says how wide the
+    /// cell will be rather than leaving the user to work it out.
+    /// </param>
+    private UIElement BuildCellRow(WidgetInstance widget, int ordinal, double effective)
+    {
+        var grid = CellGrid();
+        grid.Margin = new Thickness(0, 0, 0, 7);
+
+        // ---- which cell this is, matching its segment in the preview above
+        var chip = BandPreview.Chip(ordinal, Resources);
+        chip.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(chip, 0);
+        grid.Children.Add(chip);
 
         // What this cell shows, chosen here rather than on another screen. Assigning
         // content used to mean selecting a cell, walking to Widgets, walking to Data,
         // and coming back — four screens to answer one question about one cell.
-        var (face, subtitle) = Describe(widget, info, address);
+        var (face, detail, address) = DescribeCell(widget);
 
         var picker = new ValuePicker(
             _host.Hub?.CatalogIfBuilt?.Values.ToList() ?? [],
             a => _host.Hub?.Get(a),
-            AnimationPresets,
+            Animations.All,
             [.. Kits.All.Select(k => (Kit: k, InUse: k.IsOnPanel(ActivePanel)))],
-            face, subtitle, Resources)
+            face, detail, Resources)
         {
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+            ToolTip = address is null ? null : $"Reads {address}"
         };
 
         var cellId = widget.InstanceId;
         picker.Chosen += (_, content) => ApplyCellContent(cellId, content);
 
-        Grid.SetColumn(picker, 0);
+        Grid.SetColumn(picker, 1);
         grid.Children.Add(picker);
 
         // How it draws it — only for cells showing a reading. Weather, media and
@@ -571,10 +660,9 @@ public partial class SettingsWindow : Window
         {
             var method = new ComboBox
             {
-                Width = 118,
                 Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "How this value is drawn."
+                ToolTip = "How this value is drawn on the band."
             };
 
             foreach (var w in presentations)
@@ -601,8 +689,26 @@ public partial class SettingsWindow : Window
                 RefreshWidgetList();
             };
 
-            Grid.SetColumn(method, 1);
+            Grid.SetColumn(method, 2);
             grid.Children.Add(method);
+        }
+        else
+        {
+            // Weather, pictures and the ambient animations are their own presentation, so
+            // the choice would be a menu of one. An em dash says the column does not apply
+            // here rather than leaving a hole the eye reads as a missing control.
+            var none = new TextBlock
+            {
+                Text = "—",
+                Style = (Style)FindResource("Mono"),
+                Foreground = (Brush)FindResource("InkFaint"),
+                Margin = new Thickness(14, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "This one draws itself — there is nothing to choose."
+            };
+
+            Grid.SetColumn(none, 2);
+            grid.Children.Add(none);
         }
 
         // Applied on Enter or when focus leaves, never per keystroke: every apply
@@ -611,12 +717,50 @@ public partial class SettingsWindow : Window
         var share = new TextBox
         {
             Text = widget.Percent is { } p ? p.ToString("0.#") : "",
-            Width = 62,
+            Width = 64,
+            // Tighter than the window's standard field. At the shared padding a two-digit
+            // share had its second digit clipped, which turned 24 into "2." on screen.
+            Padding = new Thickness(8, 7, 8, 7),
             TextAlignment = TextAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 6, 0),
-            ToolTip = "Percent of the band. Leave blank for an equal share of what is left."
+            ToolTip = "This cell's share of the band. Leave it blank to take an equal cut of " +
+                      "whatever the sized cells have not claimed."
         };
+
+        // A blank box still has an answer — the cell is some width — so it shows the width
+        // it will get, greyed. Blank used to read as "no size", which is not a thing a cell
+        // can be.
+        var ghost = new TextBlock
+        {
+            Text = $"{effective:0.#}",
+            Foreground = (Brush)FindResource("InkFaint"),
+            FontSize = 12.5,
+            Margin = new Thickness(0, 0, 9, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            IsHitTestVisible = false,
+            Visibility = widget.Percent is null ? Visibility.Visible : Visibility.Collapsed
+        };
+
+        share.TextChanged += (_, _) =>
+            ghost.Visibility = share.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var sharePair = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        sharePair.Children.Add(new Grid { Children = { share, ghost }, Width = 64 });
+        sharePair.Children.Add(new TextBlock
+        {
+            Text = "%",
+            Style = (Style)FindResource("Mono"),
+            Foreground = (Brush)FindResource("InkDim"),
+            Margin = new Thickness(5, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
 
         var id = widget.InstanceId;
         void Commit()
@@ -656,63 +800,90 @@ public partial class SettingsWindow : Window
             Commit();
         };
 
-        Grid.SetColumn(share, 2);
-        grid.Children.Add(share);
+        Grid.SetColumn(sharePair, 3);
+        grid.Children.Add(sharePair);
 
+        // The column heading carries the word, so the switch does not repeat it.
         var border = new CheckBox
         {
-            Content = new TextBlock { Text = "Frame", FontSize = 11.5 },
             IsChecked = widget.Border,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Draw this cell's outline and background."
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ToolTip = "Draw this cell's outline and background. Off suits a picture or an " +
+                      "animation, which a frame cuts out of the band rather than sits in it."
         };
 
         border.Checked += (_, _) => SetBorder(id, true);
         border.Unchecked += (_, _) => SetBorder(id, false);
 
-        Grid.SetColumn(border, 3);
+        Grid.SetColumn(border, 4);
         grid.Children.Add(border);
 
         return grid;
     }
 
-    private static readonly string[] AnimationPresets =
-        ["aurora", "starfield", "waves", "ember", "grid",
-         "tide", "breathe", "dust", "dunes", "ripple", "swirl"];
-
     private static WidgetInstance? Find(PanelConfig panel, string instanceId) =>
         panel.Widgets.FirstOrDefault(w =>
             string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>How a cell describes itself on its picker button.</summary>
-    private static (string Face, string Subtitle) Describe(
-        WidgetInstance widget, AddressInfo? info, string? address) => widget.WidgetId.ToLowerInvariant() switch
+    /// <summary>
+    /// What a cell calls itself, and one line about it.
+    ///
+    /// Named after the thing rather than after the wiring. A cell built from the CPU kit
+    /// reads five addresses and used to be titled after whichever one happened to be bound
+    /// to <c>value</c> — "CPU Load", over the raw text <c>system:cpu.load</c>. That names a
+    /// binding, not a cell, and it is the wrong answer to "what is in this one".
+    ///
+    /// The address is not lost; it moves to the row's tooltip, which is where a debugging
+    /// fact belongs.
+    /// </summary>
+    private (string Face, string Detail, string? Address) DescribeCell(WidgetInstance widget)
     {
-        "media" => (widget.GetString("mode") switch
+        widget.Inputs.TryGetValue("value", out var address);
+
+        if (Kits.Match(widget) is { } kit) return (kit.Name, kit.ShortSummary(), address);
+
+        switch (widget.WidgetId.ToLowerInvariant())
         {
-            "gif" => "GIF",
-            "video" => "Video",
-            _ => "Image/s"
-        }, MediaSubtitle(widget)),
+            case "media":
+                return (widget.GetString("mode") switch
+                {
+                    "gif" => "GIF",
+                    "video" => "Video",
+                    _ => "Pictures"
+                }, MediaDetail(widget), null);
 
-        "animation" => ("Animation", widget.GetString("preset") ?? "aurora"),
+            case "animation":
+                var preset = Animations.Find(widget.GetString("preset"));
+                return (preset.Name, preset.Detail, null);
+        }
 
-        _ => address is null
-            ? ("Nothing yet", "click to choose")
-            : (info?.DisplayName ?? address, address)
-    };
+        if (address is null) return ("Empty", "Click to choose what goes in this cell", null);
 
-    private static string MediaSubtitle(WidgetInstance widget)
+        var info = _host.Hub?.DescribeIfBuilt(address);
+        if (info is null) return (address, "Nothing on this machine produces this value", address);
+
+        // Why a cell is blank is the most useful thing this line can say, and the moment
+        // someone wonders is the moment they are looking at the cell.
+        var detail = info.Available
+            ? info.Category
+            : info.UnavailableReason ?? $"{info.Category} — not available";
+
+        return (info.DisplayName, detail, address);
+    }
+
+    private static string MediaDetail(WidgetInstance widget)
     {
         if (!widget.Settings.TryGetValue("sources", out var raw) ||
-            raw.ValueKind != System.Text.Json.JsonValueKind.Array) return "no file chosen";
+            raw.ValueKind != System.Text.Json.JsonValueKind.Array) return "No file chosen yet";
 
         var count = raw.GetArrayLength();
         return count switch
         {
-            0 => "no file chosen",
-            1 => raw[0].GetString() ?? "1 file",
-            _ => $"{count} files, rotating"
+            0 => "No file chosen yet",
+            1 => System.IO.Path.GetFileName(raw[0].GetString() ?? "") is { Length: > 0 } name
+                ? name : "One file",
+            _ => $"{count} pictures, shown in turn"
         };
     }
 

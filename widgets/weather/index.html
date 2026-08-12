@@ -8,7 +8,10 @@
   the scene per condition would restart every animation on each poll and make a drizzle→rain
   step look like a page reload; cross-fading keeps the clouds where they were.
 -->
-<div class="card weather" id="card" data-cond="clear" data-day="1">
+<!-- data-dark starts at 1 because every band is dark until a template says otherwise, and
+     the wrong guess here is a full-brightness noon sky flashing up before the first theme
+     arrives. -->
+<div class="card weather" id="card" data-cond="clear" data-day="1" data-dark="1">
 
   <svg class="sky" viewBox="0 0 120 90" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs>

@@ -81,6 +81,63 @@
   --wx-scrim: rgba(10, 14, 24, .48);
 }
 
+/* -------------------------------------------------------- daylight, on a dark band */
+
+/*
+  The same daylight, at the band's brightness.
+
+  The rule above — daylight is painted bright whatever the template says — is right about
+  what the scene has to communicate and wrong about how much light it may spend doing it. A
+  noon sky is the brightest thing on the desktop by a wide margin, and on a dark band it
+  stops being a weather report and becomes a lamp: the eye goes to it before anything else,
+  every time it crosses the band, all day.
+
+  So daylight keeps its hue and its gradient, keeps the sun and its turning rays, keeps the
+  clouds lighter than the sky behind them — every signal that says "day" — and gives up only
+  the absolute brightness, which said nothing on its own. The result reads as late afternoon
+  rather than noon, and no one mistakes it for night: night has no sun, has stars, and is
+  translucent enough to show the desktop through.
+
+  Ink goes back to the template's, because a dark sky no longer needs the dark-on-light
+  inversion the bright one did.
+*/
+/* Storm is left out entirely: it is already dark at noon, and dimming a scene built to look
+   like bad weather would take it past dark into unreadable. */
+.weather[data-dark="1"][data-day="1"]:not([data-cond="storm"]) {
+  --wx-cloud-hi: #b4c3d6;
+  --wx-cloud-lo: #74839a;
+  --wx-rain: #6fa4d6;
+  --wx-fog: #8b97a8;
+
+  --wx-ink: var(--cutout-ink, #eef2f8);
+  --wx-ink-dim: var(--cutout-ink-dim, #93a0b4);
+  --wx-scrim: rgba(6, 10, 18, .42);
+}
+
+.weather[data-dark="1"][data-day="1"][data-cond="clear"]  { --wx-sky-a: #14324f; --wx-sky-b: #2f6d95; }
+.weather[data-dark="1"][data-day="1"][data-cond="partly"] { --wx-sky-a: #193a58; --wx-sky-b: #35759d; }
+.weather[data-dark="1"][data-day="1"][data-cond="cloudy"] { --wx-sky-a: #242d3a; --wx-sky-b: #47556a; }
+.weather[data-dark="1"][data-day="1"][data-cond="rain"]   { --wx-sky-a: #1c2937; --wx-sky-b: #394c63; }
+.weather[data-dark="1"][data-day="1"][data-cond="snow"]   { --wx-sky-a: #2c3748; --wx-sky-b: #57677e; }
+
+/* Fog needs its bank to stay visible against the sky, which is the whole reason the bright
+   version lightened both. Dimmed together, so the contrast between them survives. */
+.weather[data-dark="1"][data-day="1"][data-cond="fog"] {
+  --wx-fog: #c4cbd4;
+  --wx-sky-a: #2a3038;
+  --wx-sky-b: #4c545e;
+}
+.weather[data-dark="1"][data-day="1"][data-cond="fog"] .fog rect { opacity: .48; }
+
+/* The sun is the daytime signal now that the sky is not, so it keeps its full warmth and
+   only its glow comes down — a bloom sized for a bright sky reads as a flare on a dark one. */
+.weather[data-dark="1"][data-day="1"] .orb .glow { animation-name: wx-breathe-dim; }
+@keyframes wx-breathe-dim { 0%,100% { opacity: .32; } 50% { opacity: .6; } }
+
+/* A near-white hairline belonged to the bright card. On a dark one it outlines the cell
+   more sharply than any other cell on the band. */
+.weather[data-dark="1"][data-day="1"] { border-color: rgba(255, 255, 255, .13); }
+
 /* ------------------------------------------------------------------ night skies */
 
 .weather[data-day="0"] {

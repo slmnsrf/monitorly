@@ -4,9 +4,12 @@ using Cutout.Shell;
 namespace Cutout.Config;
 
 /// <summary>
-/// The config written on first run. Deliberately conservative: it binds only to the
-/// driverless <c>system</c> provider, so a fresh install shows live data with no
-/// elevation, no kernel driver and no network access.
+/// The config written on first run.
+///
+/// Everything here works unelevated with no kernel driver. Some of what the CPU kit binds
+/// does not — package temperature and fan duty are ring0 readings — and those cells show a
+/// dash with the reason in Settings rather than being left out, because a sensor that is
+/// missing and a sensor that was never wired up should not look the same.
 /// </summary>
 public static class DefaultConfig
 {
@@ -36,31 +39,25 @@ public static class DefaultConfig
                     ClickThrough = false,
                     RoundedCorners = true,
                     FullscreenPolicy = FullscreenPolicy.ReassertTopmost,
+                    // Four ready-made cells and something to look at.
+                    //
+                    // Built from the kits rather than assembled here, so a fresh install and
+                    // the picker's "ready-made cells" list cannot describe the same part two
+                    // different ways. Written by hand, the default CPU cell had load and
+                    // temperature but no clock and no fan on hover, while choosing "CPU" from
+                    // the picker gave all four — the same name for two different cells.
                     Widgets =
                     [
-                        Weather("weather", "WEATHER"),
+                        FromKit("weather", "weather", 20),
+                        FromKit("cpu", "cpu", 20),
+                        FromKit("gpu", "gpu", 20),
+                        FromKit("memory", "memory", 20),
 
-                        // Utilization is the reading; temperature rides along in the
-                        // corner. Two tiles for CPU load and CPU temperature said the
-                        // same thing in twice the space, and the pair is always read
-                        // together anyway — a core at 100% is only interesting alongside
-                        // what it is costing in heat.
-                        Usage("cpu", "CPU", "system:cpu.load", "sensor:cpu.core-tctl-tdie.temperature"),
-
-                        // GPU sensors need no driver and no elevation (ADR 0001), and
-                        // sensor:gpu aliases the discrete card rather than an iGPU.
-                        Usage("gpu", "GPU", "sensor:gpu.gpu-core.load", "sensor:gpu.gpu-core.temperature"),
-
-                        // Used against capacity, not a bare percentage: "24 / 32 GB" tells
-                        // you both how much is gone and how much there was, and the second
-                        // half is what makes the first mean anything.
-                        UsedOfTotal("memory", "MEMORY",
-                            "system:memory.usedGb", "system:memory.installedGb", "GB"),
-
-                        // Motherboard fan RPM needs ring0 access, so on an unelevated
-                        // install with no sensor service there is nothing to read. Marked
-                        // to disappear rather than sit there empty.
-                        Fan("cpu-fan", "CPU FAN", "sensor:mobo.cpu-fan.fan"),
+                        // The band does not have to be entirely instruments. A slow ambient
+                        // cell at the end gives the eye somewhere to rest, and it is the one
+                        // thing here that keeps working when every sensor on the machine is
+                        // unreadable.
+                        Ambient("ambient", "starfield", 20)
                     ]
                 }
             ],
@@ -126,62 +123,37 @@ public static class DefaultConfig
         }
     };
 
-    private static WidgetInstance Weather(string instanceId, string label) => new()
+    /// <summary>
+    /// One of the ready-made cells from <see cref="Settings.Kits"/>, at a given share.
+    ///
+    /// A kit binds every reading about one part — the CPU cell reads load, temperature,
+    /// clock, fan duty and pump duty — which is exactly the knowledge a first run should
+    /// not require its user to have.
+    /// </summary>
+    private static WidgetInstance FromKit(string kitId, string instanceId, double percent)
     {
-        WidgetId = "weather",
-        InstanceId = instanceId,
-        Inputs =
-        {
-            ["value"] = "http:weather.temp",
-            ["code"] = "http:weather.code",
-            ["isDay"] = "http:weather.isDay",
-            ["feels"] = "http:weather.feels",
-            ["wind"] = "http:weather.wind",
-            ["humidity"] = "http:weather.humidity",
-            ["high"] = "http:weather.high",
-            ["low"] = "http:weather.low"
-        },
-        Settings = { ["label"] = Str(label), ["detail"] = Str("feels") }
-    };
+        var cell = new WidgetInstance { InstanceId = instanceId, Percent = percent };
 
-    private static WidgetInstance Usage(
-        string instanceId, string label, string load, string temperature) => new()
-    {
-        WidgetId = "usage",
-        InstanceId = instanceId,
-        Inputs = { ["value"] = load, ["temp"] = temperature },
-        Settings =
-        {
-            ["label"] = Str(label),
-            ["unit"] = Str("%"),
-            ["min"] = Num(0),
-            ["max"] = Num(100),
-            ["tempWarn"] = Num(70),
-            ["tempCritical"] = Num(80)
-        }
-    };
+        Settings.Kits.All
+            .First(k => string.Equals(k.Id, kitId, StringComparison.Ordinal))
+            .ApplyTo(cell);
 
-    private static WidgetInstance UsedOfTotal(
-        string instanceId, string label, string used, string total, string unit) => new()
-    {
-        WidgetId = "readout",
-        InstanceId = instanceId,
-        Inputs = { ["value"] = used, ["total"] = total },
-        Settings = { ["label"] = Str(label), ["unit"] = Str(unit) }
-    };
+        return cell;
+    }
 
-    private static WidgetInstance Fan(string instanceId, string label, string address) => new()
+    /// <summary>
+    /// An ambient animation. Unframed on purpose: a border cuts the picture out of the band
+    /// rather than letting it sit in it.
+    /// </summary>
+    private static WidgetInstance Ambient(string instanceId, string preset, double percent) => new()
     {
-        WidgetId = "readout",
+        WidgetId = "animation",
         InstanceId = instanceId,
-        Inputs = { ["value"] = address },
-        HideIfUnavailable = true,
-        Settings = { ["label"] = Str(label), ["unit"] = Str("RPM") }
+        Percent = percent,
+        Border = false,
+        Settings = { ["preset"] = Str(preset) }
     };
 
     private static JsonElement Str(string v) =>
-        JsonSerializer.SerializeToElement(v, CutoutConfig.JsonOptions);
-
-    private static JsonElement Num(double v) =>
         JsonSerializer.SerializeToElement(v, CutoutConfig.JsonOptions);
 }

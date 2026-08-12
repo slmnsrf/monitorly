@@ -73,7 +73,7 @@ public sealed class ValuePicker : Button
     public ValuePicker(
         IReadOnlyCollection<AddressInfo> catalog,
         Func<string, ProviderValue?> read,
-        IReadOnlyList<string> animationPresets,
+        IReadOnlyList<AmbientPreset> animationPresets,
         IReadOnlyList<(WidgetKit Kit, bool InUse)> kits,
         string face,
         string subtitle,
@@ -123,7 +123,7 @@ public sealed class ValuePicker : Button
         }
 
         foreach (var preset in animationPresets)
-            _presets.Add(new Row(preset, char.ToUpperInvariant(preset[0]) + preset[1..], "", preset, false));
+            _presets.Add(new Row(preset.Id, preset.Name, preset.Detail, preset.Id, false));
 
         BuildPopup();
 
@@ -134,21 +134,33 @@ public sealed class ValuePicker : Button
         };
     }
 
+    /// <summary>
+    /// The name of what is in the cell, and a plain sentence about it.
+    ///
+    /// The second line used to be the raw address — <c>http:weather.temp</c> under the word
+    /// "Temp" — which named the wiring rather than the cell. The address is still one
+    /// hover away, on the tooltip; it is a debugging fact, not the answer to "what is this".
+    /// </summary>
     private static UIElement BuildFace(string title, string subtitle, ResourceDictionary tokens)
     {
         var stack = new StackPanel();
         stack.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 12.5,
+            FontSize = 13,
             Foreground = tokens["Ink"] as Brush,
             TextTrimming = TextTrimming.CharacterEllipsis
         });
+
+        if (string.IsNullOrEmpty(subtitle)) return stack;
+
         stack.Children.Add(new TextBlock
         {
             Text = subtitle,
-            Style = tokens["Mono"] as Style,
-            FontSize = 10,
+            FontFamily = tokens["FontText"] as FontFamily,
+            FontSize = 11,
+            Foreground = tokens["InkDim"] as Brush,
+            Margin = new Thickness(0, 2, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
@@ -182,10 +194,10 @@ public sealed class ValuePicker : Button
         foreach (var (kind, label) in new[]
                  {
                      (CellKind.Value, "Value"),
-                     (CellKind.Images, "Image/s"),
+                     (CellKind.Images, "Pictures"),
                      (CellKind.Gif, "GIF"),
                      (CellKind.Video, "Video"),
-                     (CellKind.Animation, "Animation")
+                     (CellKind.Animation, "Ambient")
                  })
         {
             var segment = new RadioButton

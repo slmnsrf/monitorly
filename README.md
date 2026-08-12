@@ -216,7 +216,11 @@ Stated up front rather than buried:
 
 - The HTML renderer is not accessible; it falls back to the native renderer when a screen
   reader is running
-- HWiNFO is deliberately unimplemented
+- Monitorly runs happily alongside HWiNFO, but cannot read its sensors. HWiNFO's shared
+  memory is a packed C struct and the official SDK is unreachable, so the only layouts
+  available are reverse-engineered — and a binary struct read at the wrong offsets does not
+  fail loudly, it reports plausible temperatures. AIDA64 is supported instead because
+  FinalWire publish their format
 - Binaries ship unsigned unless you sign them yourself
 - Hover detail on a tile can drop while the pointer is still over it — under investigation
 

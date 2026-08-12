@@ -115,19 +115,44 @@ public static class Kits
     ];
 
     /// <summary>
-    /// Whether a panel already carries this kit.
+    /// The kit a cell was built from, or null if it was not built from one.
     ///
-    /// Matched on the address its main input reads rather than on the instance id, because
-    /// the id is only a name and the user is free to change it. Two cells showing the same
-    /// part is not an error, but it is almost never what someone means to do, so the
-    /// picker offers it as already taken rather than silently allowing a duplicate.
+    /// Matched on what the cell reads and how it draws it, not on the instance id: the id
+    /// is only a name and the user is free to change it. Both halves are needed — a bare
+    /// meter bound to <c>system:cpu.load</c> is a perfectly good cell but it is not the CPU
+    /// kit, and calling it "CPU" would promise the temperature and clock that a meter has
+    /// nowhere to put.
+    ///
+    /// Deliberately not stamped into the cell's settings. A mark saved in config goes stale
+    /// the moment someone edits the file by hand, and then the name on screen describes a
+    /// cell that no longer exists; derived from the binding it cannot disagree with itself.
     /// </summary>
-    public static bool IsOnPanel(this WidgetKit kit, PanelConfig? panel)
+    public static WidgetKit? Match(WidgetInstance? cell)
     {
-        if (panel is null || !kit.Inputs.TryGetValue("value", out var address)) return false;
+        if (cell is null || !cell.Inputs.TryGetValue("value", out var bound)) return null;
 
-        return panel.Widgets.Any(w =>
-            w.Inputs.TryGetValue("value", out var bound) &&
-            string.Equals(bound, address, StringComparison.OrdinalIgnoreCase));
+        return All.FirstOrDefault(k =>
+            string.Equals(k.WidgetId, cell.WidgetId, StringComparison.OrdinalIgnoreCase) &&
+            k.Inputs.TryGetValue("value", out var address) &&
+            string.Equals(address, bound, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Whether a panel already carries this kit. Two cells showing the same part is not an
+    /// error, but it is almost never what someone means to do, so the picker offers it as
+    /// already taken rather than silently allowing a duplicate.
+    /// </summary>
+    public static bool IsOnPanel(this WidgetKit kit, PanelConfig? panel) =>
+        panel is not null && panel.Widgets.Any(w =>
+            string.Equals(Match(w)?.Id, kit.Id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The first sentence of the summary, for places with one line to spend. Kept as a
+    /// prefix of the full text rather than a second string so the two cannot drift apart.
+    /// </summary>
+    public static string ShortSummary(this WidgetKit kit)
+    {
+        var stop = kit.Summary.IndexOf(". ", StringComparison.Ordinal);
+        return stop < 0 ? kit.Summary : kit.Summary[..stop];
     }
 }
