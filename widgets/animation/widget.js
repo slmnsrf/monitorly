@@ -11,7 +11,6 @@
 const card = document.getElementById('card');
 const canvas = document.getElementById('sky');
 const ctx = canvas.getContext('2d');
-const labelEl = document.getElementById('label');
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -185,24 +184,6 @@ const PRESETS = {
       ctx.fillStyle = sweep;
       ctx.fillRect(0, 0, w, h);
     }
-  },
-
-  /* Rings expanding from the centre and fading out. */
-  pulse: {
-    count: 4,
-    spawn: (i, n) => ({ offset: i / n }),
-    draw: (t) => {
-      const max = Math.hypot(w, h) / 2;
-      ctx.lineWidth = 1.4;
-
-      for (const p of particles) {
-        const phase = (t * 0.22 + p.offset) % 1;
-        ctx.strokeStyle = paint(accent, (1 - phase) * 0.45);
-        ctx.beginPath();
-        ctx.arc(w / 2, h / 2, phase * max, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
   }
 };
 
@@ -227,7 +208,6 @@ CutoutKit.bindSettings(cfg => {
   preset = PRESETS[cfg.preset] ? cfg.preset : 'aurora';
   speed = clamp(Number(cfg.speed ?? 1) || 1, 0.1, 4);
   density = clamp(Number(cfg.density ?? 1) || 1, 0.2, 3);
-  labelEl.textContent = (cfg.label || '').toUpperCase();
   seed();
 });
 
