@@ -19,7 +19,7 @@ const HOLD: Record<string, number> = {
   buried: 0.35,
   mechanism: 0.3,
   payoff: 0.5,
-  cta: 1.3,
+  cta: 0.95,
 
   hook: 0.4,
   ontop: 0.45,
@@ -37,8 +37,11 @@ const HOLD: Record<string, number> = {
 const SFX: Record<string, { file: string; at: number; volume: number }[]> = {
   // Two frames before the window starts moving: a sound that arrives with the movement reads
   // as late, because the ear is quicker than the eye.
-  buried: [{ file: 'audio/whoosh.mp3', at: 44, volume: 0.5 }],
-  ontop: [{ file: 'audio/whoosh.mp3', at: 2, volume: 0.34 }],
+  buried: [{ file: 'audio/whoosh.mp3', at: 38, volume: 0.5 }],
+  ontop: [
+    { file: 'audio/whoosh.mp3', at: 2, volume: 0.42 },
+    { file: 'audio/thunk.mp3', at: 51, volume: 0.34 },
+  ],
   mechanism: [{ file: 'audio/reveal.mp3', at: 6, volume: 0.42 }],
   payoff: [{ file: 'audio/thunk.mp3', at: 29, volume: 0.6 }],
   cta: [{ file: 'audio/chime.mp3', at: 2, volume: 0.4 }],

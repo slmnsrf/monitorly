@@ -1,55 +1,55 @@
 {
   "cut": "long",
-  "total": 27.43,
+  "total": 25.47,
   "lines": [
     {
       "id": "hook",
       "scene": "desks",
       "text": "You put a system monitor on your second screen.",
       "file": "vo/long/hook.mp3",
-      "seconds": 2.769
+      "seconds": 2.455
     },
     {
       "id": "ontop",
       "scene": "ontop",
-      "text": "Then you open a window and it's gone. Pin it on top, and now it's in the way.",
+      "text": "Then you open a window and it's gone. Pin it on top, and it's in the way.",
       "file": "vo/long/ontop.mp3",
-      "seconds": 4.571
+      "seconds": 4.545
     },
     {
       "id": "insight",
       "scene": "insight",
-      "text": "That isn't a flaw in the app. Windows overlap. That's what a window is.",
+      "text": "That isn't a flaw. Overlapping is what windows are for.",
       "file": "vo/long/insight.mp3",
-      "seconds": 4.624
+      "seconds": 3.579
     },
     {
       "id": "mechanism",
       "scene": "mechanism",
-      "text": "So Monitorly isn't one. It reserves a strip of the screen, the way the taskbar does.",
+      "text": "So Monitorly isn't a window. It reserves a strip, like the taskbar.",
       "file": "vo/long/mechanism.mp3",
-      "seconds": 4.989
+      "seconds": 4.624
     },
     {
       "id": "payoff",
       "scene": "payoff",
-      "text": "Maximize something. It stops at the band. Nothing covers it.",
+      "text": "Maximize something. It stops at the band.",
       "file": "vo/long/payoff.mp3",
-      "seconds": 3.788
+      "seconds": 3.108
     },
     {
       "id": "contents",
       "scene": "contents",
-      "text": "Processor, graphics, memory, network, weather. Real sensors.",
+      "text": "Processor, graphics, memory, network, weather.",
       "file": "vo/long/contents.mp3",
-      "seconds": 3.97
+      "seconds": 3.657
     },
     {
       "id": "cta",
       "scene": "cta",
       "text": "Free. Open source. No administrator.",
       "file": "vo/long/cta.mp3",
-      "seconds": 2.717
+      "seconds": 3.5
     }
   ]
 }

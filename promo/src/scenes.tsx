@@ -1,27 +1,46 @@
 import React from 'react';
 import { Img, interpolate, staticFile, useCurrentFrame } from 'remotion';
 import { C, F } from './theme';
-import { Bg, Callout, Caption, Gadget, Monitor, Win, ease, useIn, usePop } from './parts';
+import { Bg, Caption, Gadget, Monitor, Win, ease, useIn, usePop } from './parts';
 
 /**
- * One desk, drawn the same way every time it appears.
+ * The desk: two landscape screens and a pivot.
  *
- * The geometry is shared rather than per-scene so the monitors do not shift between cuts —
- * the whole argument is that one strip of one screen stays exactly where it is, and a desk
- * that jumps a few pixels every scene undermines it before the narration gets going.
+ * Not a generic pair of monitors. The band lives on a portrait screen turned on its side,
+ * which is both what the app is for and what makes the argument legible — a strip across the
+ * top of a tall screen is obviously a strip, where the same strip on a wide screen looks like
+ * a toolbar. The two landscape screens are there to be the work: the thing you are actually
+ * doing, that the band is not allowed to interrupt.
+ *
+ * Screen bottoms share a baseline, because real monitors sit on a real desk. The geometry is
+ * defined once and never moves between scenes — the whole claim is that one strip of one
+ * screen stays exactly where it is, and a desk that drifts a few pixels per cut argues
+ * against it before the narration gets going.
  */
-const MAIN = { x: 205, y: 205, w: 880, h: 548 };
-const SIDE = { x: 1160, y: 250, w: 545, h: 470 };
+const BASE = 620;
 
-/** Height of the band inside the side monitor, at the screenshot's own aspect ratio. */
-const BAND_H = Math.round((SIDE.w * 160) / 1080);
+const LEFT = { w: 500, h: 313, x: 162 };
+const MAIN = { w: 700, h: 437, x: 710 };
+const PIVOT = { w: 300, h: 530, x: 1458 };
+
+const desk = {
+  left: { ...LEFT, y: BASE - LEFT.h },
+  main: { ...MAIN, y: BASE - MAIN.h },
+  pivot: { ...PIVOT, y: BASE - PIVOT.h },
+};
+
+/** The pivot screen alone, filling the frame, for the two scenes that are about the band. */
+const CLOSE = { x: 1120, y: 90, w: 470, h: 830 };
+
+/** The band's height for a screen of this width, at the screenshot's own aspect ratio. */
+const bandFor = (width: number) => Math.round((width * 160) / 1080);
 
 /**
- * The real band, drawn at the top of whichever monitor it is placed in.
+ * The real band, drawn across the top of whichever screen it is placed in.
  *
- * The height is passed in rather than fixed, because the monitor is not the same size in
- * every scene — and a band drawn at one height while the desktop below it starts at another
- * leaves a strip of nothing between them, which is precisely the seam the app does not have.
+ * The height is passed in rather than fixed, because the screen is not the same size in every
+ * scene — and a band drawn at one height while the desktop below it starts at another leaves a
+ * strip of nothing between them, which is precisely the seam the app does not have.
  */
 const Band: React.FC<{ height: number; opacity?: number }> = ({ height, opacity = 1 }) => (
   <Img
@@ -30,24 +49,50 @@ const Band: React.FC<{ height: number; opacity?: number }> = ({ height, opacity 
   />
 );
 
-/** The band's height for a monitor of this width, at the screenshot's own aspect ratio. */
-const bandFor = (width: number) => Math.round((width * 160) / 1080);
+/** What is on the two landscape screens, and never changes: the work. */
+const Work: React.FC = () => (
+  <>
+    <Monitor {...desk.left}>
+      <Win x={22} y={22} w={LEFT.w - 44} h={LEFT.h - 44} title="reference" lines={7} />
+    </Monitor>
+    <Monitor {...desk.main}>
+      <Win x={26} y={26} w={MAIN.w - 52} h={MAIN.h - 52} title="whatever you were doing" lines={9} />
+    </Monitor>
+  </>
+);
+
+/**
+ * A slow push toward the pivot screen across a scene.
+ *
+ * Vox-ish, and it earns its place: the desk has three screens and the video is only about one
+ * of them, so the frame closes in on the one that matters instead of leaving the viewer to
+ * find it. Scaled about the pivot screen's centre so nothing appears to slide.
+ */
+const push = (frame: number, from: number, to: number, over = 120) => {
+  const k = interpolate(frame, [0, over], [from, to], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: (t) => 1 - Math.pow(1 - t, 2.6),
+  });
+
+  const cx = desk.pivot.x + PIVOT.w / 2;
+  const cy = desk.pivot.y + PIVOT.h / 2;
+  return { transform: `scale(${k})`, transformOrigin: `${cx}px ${cy}px` };
+};
 
 // ───────────────────────────────────────────────────────────────────── 1. the setup
 
 export const SceneDesks: React.FC<{ caption: string }> = ({ caption }) => {
-  const desk = useIn(0, 26);
-  const gadget = usePop(30);
+  const frame = useCurrentFrame();
+  const arrive = useIn(0, 26);
+  const gadget = usePop(22);
 
   return (
     <Bg>
-      <div style={{ opacity: desk, transform: `translateY(${(1 - desk) * 18}px)` }}>
-        <Monitor {...MAIN}>
-          <Win x={34} y={34} w={MAIN.w - 68} h={MAIN.h - 68} title="whatever you were doing" lines={9} />
-        </Monitor>
-
-        <Monitor {...SIDE}>
-          <Gadget x={SIDE.w - 206} y={26} opacity={gadget} scale={0.86 + gadget * 0.14} />
+      <div style={{ opacity: arrive, ...push(frame, 1, 1.05, 150) }}>
+        <Work />
+        <Monitor {...desk.pivot}>
+          <Gadget x={PIVOT.w / 2 - 89} y={40} opacity={gadget} scale={0.86 + gadget * 0.14} />
         </Monitor>
       </div>
       <Caption text={caption} />
@@ -59,10 +104,10 @@ export const SceneDesks: React.FC<{ caption: string }> = ({ caption }) => {
 
 export const SceneBuried: React.FC<{ caption: string }> = ({ caption }) => {
   const frame = useCurrentFrame();
+
   // Late, and deliberately. The gadget has to be seen before it is buried, or the shot is
-  // just a window arriving — and this is the only beat in a fifteen-second cut that gets to
-  // state the problem at all.
-  const slide = interpolate(frame, [46, 72], [SIDE.w, 0], {
+  // just a window arriving.
+  const slide = interpolate(frame, [40, 66], [PIVOT.h, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: (t) => 1 - Math.pow(1 - t, 4),
@@ -70,19 +115,17 @@ export const SceneBuried: React.FC<{ caption: string }> = ({ caption }) => {
 
   return (
     <Bg>
-      <Monitor {...MAIN}>
-        <Win x={34} y={34} w={MAIN.w - 68} h={MAIN.h - 68} title="whatever you were doing" lines={9} />
-      </Monitor>
-
-      <Monitor {...SIDE}>
-        <Gadget x={SIDE.w - 206} y={26} z={1} />
-        {/* The window that covers it. Full-bleed, because this is what actually happens:
-            nobody opens a small window on the monitor they were using to watch something. */}
-        <div style={{ position: 'absolute', inset: 0, transform: `translateX(${slide}px)`, zIndex: 4 }}>
-          <Win x={0} y={0} w={SIDE.w} h={SIDE.h} title="anything else" lines={9} shadow />
-        </div>
-      </Monitor>
-
+      <div style={push(frame, 1.05, 1.1, 120)}>
+        <Work />
+        <Monitor {...desk.pivot}>
+          <Gadget x={PIVOT.w / 2 - 89} y={40} z={1} />
+          {/* Full-bleed, because that is what happens: nobody opens a small window on the
+              screen they were using to watch something. */}
+          <div style={{ position: 'absolute', inset: 0, transform: `translateY(${slide}px)`, zIndex: 4 }}>
+            <Win x={0} y={0} w={PIVOT.w} h={PIVOT.h} title="anything else" lines={12} shadow />
+          </div>
+        </Monitor>
+      </div>
       <Caption text={caption} />
     </Bg>
   );
@@ -92,24 +135,42 @@ export const SceneBuried: React.FC<{ caption: string }> = ({ caption }) => {
 
 export const SceneOnTop: React.FC<{ caption: string }> = ({ caption }) => {
   const frame = useCurrentFrame();
-  const pop = usePop(4, 140);
+
+  // Both halves of the line, in order: the window arrives and buries it, then it comes back
+  // pinned on top. Narrating "it's gone -- pin it on top" over a shot that only ever shows
+  // the second half asks the viewer to take the first half on trust.
+  const slide = interpolate(frame, [4, 28], [PIVOT.h, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: (t) => 1 - Math.pow(1 - t, 4),
+  });
+
+  const pop = usePop(52, 140);
 
   // A small unsettled drift. It is on top of everything and it never quite belongs.
   const drift = Math.sin(frame / 9) * 2.5;
 
   return (
     <Bg>
-      <Monitor {...MAIN}>
-        <Win x={34} y={34} w={MAIN.w - 68} h={MAIN.h - 68} title="whatever you were doing" lines={9} />
-      </Monitor>
-
-      <Monitor {...SIDE} glow={C.warmGlow}>
-        <Win x={0} y={0} w={SIDE.w} h={SIDE.h} title="anything else" lines={9} />
-        <div style={{ position: 'absolute', inset: 0, zIndex: 9, transform: `translateY(${drift}px) scale(${0.9 + pop * 0.1})` }}>
-          <Gadget x={SIDE.w - 210} y={116} z={9} lit opacity={pop} />
-        </div>
-      </Monitor>
-
+      <div style={push(frame, 1.08, 1.13, 130)}>
+        <Work />
+        <Monitor {...desk.pivot} glow={pop > 0.05 ? C.warmGlow : undefined}>
+          <Gadget x={PIVOT.w / 2 - 89} y={40} z={1} opacity={1 - pop} />
+          <div style={{ position: 'absolute', inset: 0, transform: `translateY(${slide}px)`, zIndex: 4 }}>
+            <Win x={0} y={0} w={PIVOT.w} h={PIVOT.h} title="anything else" lines={12} shadow />
+          </div>
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              zIndex: 9,
+              transform: `translateY(${drift}px) scale(${0.9 + pop * 0.1})`,
+            }}
+          >
+            <Gadget x={PIVOT.w / 2 - 89} y={186} z={9} lit opacity={pop} />
+          </div>
+        </Monitor>
+      </div>
       <Caption text={caption} />
     </Bg>
   );
@@ -123,18 +184,14 @@ export const SceneInsight: React.FC<{ caption: string }> = ({ caption }) => {
   return (
     <Bg>
       {[0, 1, 2, 3].map((i) => {
-        const t = interpolate(frame - i * 6, [0, 20], [0, 1], {
-          extrapolateLeft: 'clamp',
-          extrapolateRight: 'clamp',
-          easing: (x) => 1 - Math.pow(1 - x, 3),
-        });
+        const t = ease(frame, i * 6, 20);
         return (
-          <div key={i} style={{ opacity: t * 0.92, transform: `translate(${(1 - t) * 40}px, 0)` }}>
+          <div key={i} style={{ opacity: t * 0.92, transform: `translate(${(1 - t) * 44}px, 0)` }}>
             <Win
-              x={560 + i * 78}
-              y={210 + i * 62}
-              w={640}
-              h={340}
+              x={520 + i * 84}
+              y={236 + i * 60}
+              w={660}
+              h={330}
               tint={i === 3 ? '#1D2230' : C.surface}
               title={['inbox', 'browser', 'editor', 'the monitor you wanted'][i]}
               lines={6}
@@ -144,15 +201,15 @@ export const SceneInsight: React.FC<{ caption: string }> = ({ caption }) => {
         );
       })}
 
-      <div style={{ position: 'absolute', left: 0, right: 0, top: 96, textAlign: 'center' }}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 104, textAlign: 'center' }}>
         <span
           style={{
             fontFamily: F.display,
-            fontSize: 84,
+            fontSize: 88,
             fontWeight: 700,
             letterSpacing: -3,
             color: C.warm,
-            opacity: useIn(30, 20),
+            opacity: ease(frame, 26, 20),
           }}
         >
           Windows overlap.
@@ -215,22 +272,21 @@ export const SceneTurn: React.FC<{ caption: string }> = ({ caption }) => {
 export const SceneMechanism: React.FC<{ caption: string }> = ({ caption }) => {
   const frame = useCurrentFrame();
 
-  // The strip is carved out: the desktop area shrinks and the band takes what it gave up.
-  const carve = interpolate(frame, [10, 42], [0, 1], {
+  // The strip is carved out: the desktop shrinks and the band takes exactly what it gave up.
+  const carve = interpolate(frame, [10, 44], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: (t) => 1 - Math.pow(1 - t, 3),
   });
 
-  const big = { x: 620, y: 190, w: 900, h: 620 };
-  const bandH = Math.round((big.w * 160) / 1080) * carve;
+  const bandH = bandFor(CLOSE.w) * carve;
 
   return (
     <Bg>
-      <Monitor {...big} glow={carve > 0.4 ? C.accentGlow : undefined}>
+      <Monitor {...CLOSE} glow={carve > 0.4 ? C.accentGlow : undefined}>
         <Band height={bandH} opacity={carve} />
         <div style={{ position: 'absolute', top: bandH, left: 0, right: 0, bottom: 0 }}>
-          <Win x={26} y={26} w={big.w - 52} h={big.h - bandH - 52} title="desktop" lines={8} />
+          <Win x={20} y={20} w={CLOSE.w - 40} h={CLOSE.h - bandH - 40} title="desktop" lines={14} />
         </div>
 
         {/* Where the desktop now ends. */}
@@ -247,14 +303,14 @@ export const SceneMechanism: React.FC<{ caption: string }> = ({ caption }) => {
         />
       </Monitor>
 
-      <div style={{ position: 'absolute', left: 150, top: 300, width: 400 }}>
+      <div style={{ position: 'absolute', left: 210, top: 330, width: 460 }}>
         <div
           style={{
             fontFamily: F.mono,
-            fontSize: 22,
+            fontSize: 24,
             color: C.accent,
             letterSpacing: 1,
-            opacity: useIn(24, 16),
+            opacity: ease(frame, 14, 14),
           }}
         >
           SHAppBarMessage
@@ -262,11 +318,11 @@ export const SceneMechanism: React.FC<{ caption: string }> = ({ caption }) => {
         <div
           style={{
             fontFamily: F.text,
-            fontSize: 26,
+            fontSize: 29,
             color: C.inkDim,
-            marginTop: 12,
+            marginTop: 14,
             lineHeight: 1.4,
-            opacity: useIn(32, 16),
+            opacity: ease(frame, 22, 14),
           }}
         >
           The same thing the taskbar registers itself as.
@@ -282,8 +338,7 @@ export const SceneMechanism: React.FC<{ caption: string }> = ({ caption }) => {
 
 export const ScenePayoff: React.FC<{ caption: string }> = ({ caption }) => {
   const frame = useCurrentFrame();
-  const big = { x: 620, y: 190, w: 900, h: 620 };
-  const bandH = Math.round((big.w * 160) / 1080);
+  const bandH = bandFor(CLOSE.w);
 
   // A window maximizes -- and stops.
   const grow = interpolate(frame, [8, 34], [0, 1], {
@@ -292,20 +347,19 @@ export const ScenePayoff: React.FC<{ caption: string }> = ({ caption }) => {
     easing: (t) => 1 - Math.pow(1 - t, 4),
   });
 
-  const wx = interpolate(grow, [0, 1], [180, 0]);
-  const wy = interpolate(grow, [0, 1], [300, bandH]);
-  const ww = interpolate(grow, [0, 1], [420, big.w]);
-  const wh = interpolate(grow, [0, 1], [260, big.h - bandH]);
+  const wx = interpolate(grow, [0, 1], [110, 0]);
+  const wy = interpolate(grow, [0, 1], [430, bandH]);
+  const ww = interpolate(grow, [0, 1], [250, CLOSE.w]);
+  const wh = interpolate(grow, [0, 1], [260, CLOSE.h - bandH]);
 
-  // Always evaluated. Gating the hook on `grow` changed the hook count between frames, which
-  // is exactly the kind of thing React refuses at render time rather than tolerating.
+  // Always evaluated. Gating the hook on `grow` would change the hook count between frames.
   const thud = ease(frame, 36, 10) * (grow > 0.98 ? 1 : 0);
 
   return (
     <Bg>
-      <Monitor {...big} glow={C.accentGlow}>
+      <Monitor {...CLOSE} glow={C.accentGlow}>
         <Band height={bandH} />
-        <Win x={wx} y={wy} w={ww} h={wh} title="maximized" lines={10} z={2} />
+        <Win x={wx} y={wy} w={ww} h={wh} title="maximized" lines={14} z={2} />
         {/* The line it stopped at, flashed once on arrival. */}
         <div
           style={{
@@ -321,18 +375,18 @@ export const ScenePayoff: React.FC<{ caption: string }> = ({ caption }) => {
         />
       </Monitor>
 
-      <div style={{ position: 'absolute', left: 150, top: 330, width: 400 }}>
+      <div style={{ position: 'absolute', left: 210, top: 350, width: 460 }}>
         {['Nothing covers it.', 'Nothing has to move.', 'It never takes focus.'].map((line, i) => (
           <div
             key={line}
             style={{
               fontFamily: F.display,
-              fontSize: 34,
+              fontSize: 38,
               fontWeight: 600,
               letterSpacing: -0.8,
               color: i === 0 ? C.ink : C.inkDim,
-              marginBottom: 16,
-              opacity: ease(frame, 20 + i * 12, 16),
+              marginBottom: 18,
+              opacity: ease(frame, 14 + i * 10, 14),
             }}
           >
             {line}
@@ -374,23 +428,20 @@ export const SceneContents: React.FC<{ caption: string }> = ({ caption }) => {
         />
       </div>
 
-      {/* Labels over the cells they name, each dropping a tick onto the band.
-          Positioned from the cell's own share of the band's width rather than by eye, so a
-          label always lands over the thing it is labelling. */}
+      {/* Labels over the cells they name, each dropping a tick onto the band. Positioned from
+          the cell's own share of the band's width rather than by eye. */}
       {(
         [
-          [0.115, 'Live weather', 14],
-          [0.33, 'Processor', 22],
-          [0.51, 'Graphics', 29],
-          [0.69, 'Memory', 36],
-          [0.885, 'Ambient', 43],
+          [0.115, 'Live weather', 12],
+          [0.33, 'Processor', 19],
+          [0.51, 'Graphics', 25],
+          [0.69, 'Memory', 31],
+          [0.885, 'Ambient', 37],
         ] as const
       ).map(([at, label, delay]) => {
-        const t = ease(frame, delay, 16);
-        const x = 110 + 1700 * at;
-
+        const a = ease(frame, delay, 16);
         return (
-          <div key={label} style={{ position: 'absolute', left: x, top: 160, opacity: t }}>
+          <div key={label} style={{ position: 'absolute', left: 110 + 1700 * at, top: 160, opacity: a }}>
             <div
               style={{
                 transform: 'translateX(-50%)',
@@ -406,7 +457,7 @@ export const SceneContents: React.FC<{ caption: string }> = ({ caption }) => {
             <div
               style={{
                 width: 2,
-                height: 62 * t,
+                height: 62 * a,
                 margin: '10px auto 0',
                 background: `linear-gradient(${C.accent}, ${C.accentGlow})`,
               }}
@@ -425,7 +476,7 @@ export const SceneContents: React.FC<{ caption: string }> = ({ caption }) => {
           fontFamily: F.text,
           fontSize: 25,
           color: C.inkDim,
-          opacity: ease(frame, 48, 18),
+          opacity: ease(frame, 42, 18),
         }}
       >
         Temperatures · fan speeds · clock rates · disk · network
@@ -496,7 +547,7 @@ export const SceneExtend: React.FC<{ caption: string }> = ({ caption }) => {
           fontFamily: F.text,
           fontSize: 27,
           color: C.inkDim,
-          opacity: useIn(40, 18),
+          opacity: ease(frame, 40, 18),
         }}
       >
         Ten of them ship with it. Copy the closest one.
@@ -510,19 +561,20 @@ export const SceneExtend: React.FC<{ caption: string }> = ({ caption }) => {
 // ──────────────────────────────────────────────────────────────────────── 10. the close
 
 export const SceneClose: React.FC<{ caption: string }> = ({ caption }) => {
+  const frame = useCurrentFrame();
   const t = useIn(0, 26);
+  const bandH = bandFor(PIVOT.w);
 
   return (
     <Bg>
-      <div style={{ opacity: t }}>
-        <Monitor {...MAIN}>
-          <Win x={30} y={30} w={MAIN.w - 60} h={MAIN.h - 60} title="whatever you were doing" lines={9} />
-        </Monitor>
-
-        <Monitor {...SIDE} glow={C.accentGlow}>
-          <Band height={BAND_H} />
-          <div style={{ position: 'absolute', top: BAND_H, left: 0, right: 0, bottom: 0 }}>
-            <Win x={18} y={18} w={SIDE.w - 36} h={SIDE.h - BAND_H - 36} title="and this" lines={7} />
+      {/* Pulls back out to the whole desk. The band has been the subject for three scenes;
+          this is where it goes back to being one strip of one screen, which is the point. */}
+      <div style={{ opacity: t, ...push(frame, 1.1, 1.0, 90) }}>
+        <Work />
+        <Monitor {...desk.pivot} glow={C.accentGlow}>
+          <Band height={bandH} />
+          <div style={{ position: 'absolute', top: bandH, left: 0, right: 0, bottom: 0 }}>
+            <Win x={14} y={14} w={PIVOT.w - 28} h={PIVOT.h - bandH - 28} title="and this" lines={11} />
           </div>
         </Monitor>
       </div>
@@ -575,26 +627,10 @@ export const SceneCta: React.FC<{ caption: string }> = ({ caption }) => {
         >
           Monitorly
         </div>
-        <div
-          style={{
-            fontFamily: F.text,
-            fontSize: 30,
-            color: C.inkDim,
-            opacity: url,
-            letterSpacing: 0.4,
-          }}
-        >
+        <div style={{ fontFamily: F.text, fontSize: 30, color: C.inkDim, opacity: url, letterSpacing: 0.4 }}>
           Free · open source · never asks for administrator
         </div>
-        <div
-          style={{
-            marginTop: 10,
-            fontFamily: F.mono,
-            fontSize: 30,
-            color: C.accent,
-            opacity: url,
-          }}
-        >
+        <div style={{ marginTop: 10, fontFamily: F.mono, fontSize: 30, color: C.accent, opacity: url }}>
           github.com/slmnsrf/monitorly
         </div>
       </div>

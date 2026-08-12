@@ -4,10 +4,12 @@
   "voice": {
     "id": "JBFqnCBsd6RMkjVDRZzb",
     "name": "George",
-    "model": "eleven_multilingual_v2",
+    "model": "eleven_v3",
     "stability": 0.45,
     "similarity_boost": 0.8,
-    "style": 0.15
+    "style": 0.15,
+    "//speed": "v3 reads noticeably slower than v2 -- the same thirty-second script came back at thirty-seven. A small nudge is worth more than cutting another sentence.",
+    "speed": 1.06
   },
 
   "music": {
@@ -51,12 +53,12 @@
         {
           "id": "mechanism",
           "scene": "mechanism",
-          "text": "Monitorly reserves a strip of the screen instead."
+          "text": "Monitorly reserves a strip instead."
         },
         {
           "id": "payoff",
           "scene": "payoff",
-          "text": "Windows maximize around it. Nothing ever covers it."
+          "text": "Windows maximize around it. Nothing covers it."
         },
         {
           "id": "cta",
@@ -77,27 +79,27 @@
         {
           "id": "ontop",
           "scene": "ontop",
-          "text": "Then you open a window and it's gone. Pin it on top, and now it's in the way."
+          "text": "Then you open a window and it's gone. Pin it on top, and it's in the way."
         },
         {
           "id": "insight",
           "scene": "insight",
-          "text": "That isn't a flaw in the app. Windows overlap. That's what a window is."
+          "text": "That isn't a flaw. Overlapping is what windows are for."
         },
         {
           "id": "mechanism",
           "scene": "mechanism",
-          "text": "So Monitorly isn't one. It reserves a strip of the screen, the way the taskbar does."
+          "text": "So Monitorly isn't a window. It reserves a strip, like the taskbar."
         },
         {
           "id": "payoff",
           "scene": "payoff",
-          "text": "Maximize something. It stops at the band. Nothing covers it."
+          "text": "Maximize something. It stops at the band."
         },
         {
           "id": "contents",
           "scene": "contents",
-          "text": "Processor, graphics, memory, network, weather. Real sensors."
+          "text": "Processor, graphics, memory, network, weather."
         },
         {
           "id": "cta",

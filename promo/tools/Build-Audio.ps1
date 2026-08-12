@@ -103,6 +103,7 @@ if ($Only -in 'all', 'voice') {
                         stability         = $script.voice.stability
                         similarity_boost  = $script.voice.similarity_boost
                         style             = $script.voice.style
+                        speed             = $script.voice.speed
                         use_speaker_boost = $true
                     }
                 }
