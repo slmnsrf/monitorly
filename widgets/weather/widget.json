@@ -38,9 +38,16 @@
       "type": "boolean",
       "default": true,
       "description": "Motion in the sky. Turn off to save a little GPU on a laptop."
+    },
+
+    "clock": {
+      "type": "string",
+      "default": "24",
+      "enum": ["24", "12"],
+      "description": "Whether the time reads 20:07 or 8:07 PM. Anything else is read as 24."
     }
   },
 
-  "permissions": ["interactive"],
+  "permissions": [],
   "variants": ["full", "compact", "minimal"]
 }

@@ -31,7 +31,27 @@
 */
 .weather {
   --wx-sun: #ffd074;
-  --wx-moon: #dfe7f5;
+
+  /*
+    The moon, as five tones of one rock rather than one flat grey.
+
+    Ivory rather than blue-white. The old #dfe7f5 was the colour of the sky it hangs in,
+    which is why the disc read as a hole in the card rather than as a thing lit by the sun —
+    and moonlight is sunlight, so it belongs on the warm side of white. Against a night sky
+    that is blue by construction, a faintly warm disc is the only thing on the cell that is
+    not, and that is what makes it look lit.
+
+    The two shadow tones are opaque, and the only opaque coats the moon has: see .moon-dark.
+  */
+  /* Held a little under the flat #dfe7f5 this used to be, in luma, so that gaining a
+     highlight does not also gain brightness: a full moon is a forty-pixel disc on a band
+     that is never off screen, and at pure white it stops being the nicest thing there and
+     becomes the only thing there. */
+  --wx-moon-hi: #efebdf;          /* where the sun is highest on it */
+  --wx-moon: #d6d2c5;             /* the sunlit disc, and the colour of the glow */
+  --wx-moon-lo: #a3a095;          /* the sunlit limb, turning away */
+  --wx-moon-shadow-hi: #2b2d38;   /* the unlit side, facing us */
+  --wx-moon-shadow: #171b26;      /* and its limb, turning away too */
   --wx-cloud-hi: #97a6bd;
   --wx-cloud-lo: #5f6d84;
   --wx-rain: #7fb6e8;
@@ -152,14 +172,26 @@
 .weather[data-day="0"][data-cond="fog"]    { --wx-sky-a: rgba(38, 42, 52, .60); --wx-sky-b: rgba(60, 66, 78, .46); }
 .weather[data-day="0"][data-cond="storm"]  { --wx-sky-a: rgba(10, 14, 28, .66); --wx-sky-b: rgba(28, 36, 58, .48); }
 
+/*
+  The two halves of the scene: one behind the sun and the moon, one in front of them.
+
+  Same box, same viewBox, same slice, so they are one picture — the split is only there
+  because the sun and the moon cannot live in either of them (see the note on .orbit) and
+  something has to be on each side of them. Nothing else about the scene changes at the
+  seam: a raindrop still falls out of the cloud it belongs to.
+*/
 .sky {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  /* The sky itself, behind the readings. Opaque by day so the card reads as daylight
-     regardless of the template; translucent at night so the desktop still shows through
-     and the band keeps the glassy look the rest of the panel has. */
+  pointer-events: none;
+}
+
+/* The sky itself, behind everything. Opaque by day so the card reads as daylight regardless
+   of the template; translucent at night so the desktop still shows through and the band
+   keeps the glassy look the rest of the panel has. */
+.sky-back {
   background: linear-gradient(to bottom, var(--wx-sky-a), var(--wx-sky-b));
   transition: background .8s ease;
 }
@@ -233,15 +265,21 @@
 }
 
 /*
-  Slow on purpose, and slower than the step that drives it.
+  The glide: how long the card takes to reach wherever the script last said the sky is.
 
-  The script recomputes once a minute, which over a fourteen-hour day moves the sun by well
-  under a pixel — invisible either way. The transition is here so that the one moment it is
-  not invisible, the fade across the horizon at sunset, is a fade and not a sequence of
-  small decisions. It is off until the first placement has landed.
+  Set by the script, because it has to track the rate the script is running at. Away from a
+  crossing that is once a minute, and twenty seconds of glide inside it means the card
+  arrives and then sits still — right for a scene that moves a tenth of a pixel a minute.
+  Through the changeover the script runs every few seconds and the glide comes down with it,
+  because a transition longer than the interval feeding it never finishes: every sample
+  restarts it from wherever the last one had got to, and the card ends up permanently
+  several seconds behind the sky it is drawing. That lag was most of what made the old
+  sunset feel like mush.
+
+  It is off entirely until the first placement has landed — see .settled above.
 */
 .weather.settled .orbit .track {
-  transition: transform 20s linear, opacity 20s linear;
+  transition: transform var(--glide, 20s) linear, opacity var(--glide, 20s) linear;
 }
 
 .orbit .orb {
@@ -277,25 +315,61 @@
 .sun-art .rays {
   animation: wx-spin 28s linear infinite;
   opacity: calc(1 - var(--warm, 0) * .82);
-  transition: opacity 25s linear;
+  transition: opacity var(--glide, 20s) linear;
 }
 
-.moon-art .moon-lit { fill: var(--wx-moon); }
-.moon-art .moon-earth { fill: var(--wx-moon); opacity: .18; }
+/*
+  Three coats on one disc, and only the middle one carries any alpha.
 
-/* Storm and fog hide the orb entirely — a bright sun in a thunderstorm reads as a bug.
-   Overcast, rain and snow keep it faint, so it sits behind the cloud rather than vanishing
-   and the scene still says which half of the day it is.
+  .moon-dark is the body. Fully opaque at every stop of its gradient, so nothing behind the
+  disc — stars above all — is ever visible through it, at any phase. .moon-earth is
+  earthshine laid over that solid ground rather than being the ground itself, which is what
+  it used to be and why the whole unlit limb was see-through. .moon-lit is the sunlit part,
+  opaque, softened at the terminator and clipped back to the limb.
 
-   This is a second opacity, on the art rather than the track, so the two multiply: the
-   script says whether the body is up, the condition says how much of it gets through the
-   weather, and neither has to know about the other. */
-.weather[data-cond="storm"] .orb,
-.weather[data-cond="fog"] .orb { opacity: 0; }
+  The halo outside the limb is deliberately left translucent. That one is light in the air
+  around the moon rather than the moon, and the sky belongs behind it.
+*/
+.moon-art .moon-dark { fill: url(#moonShadow); }
+.moon-art .moon-earth { fill: url(#moonEarth); }
+.moon-art .moon-lit { fill: url(#moonSun); }
 
-.weather[data-cond="cloudy"] .orb { opacity: .30; }
-.weather[data-cond="rain"] .orb,
-.weather[data-cond="snow"] .orb { opacity: .42; }
+/*
+  Nothing dims a body any more.
+
+  There used to be a second opacity here, on the art rather than the track: the orb went to
+  .30 when it clouded over, .42 in rain, and off entirely in fog and storm. It was a fake of
+  occlusion by something that was being drawn *behind* the thing it was supposed to be
+  occluding — so the moon dimmed and brightened as banks drifted past behind it, with nothing
+  visible in front of it to explain why. From the viewer's side that has no cause, and
+  anything on this card without a visible cause reads as a fault.
+
+  The clouds are in front now and carry real alpha, so the effect is the real one: a body
+  behind a thin edge glows through it, a body behind the dense middle is buried, and the
+  transition between the two is the cloud moving. The compositor does what the curve was
+  imitating, and the curve is gone — leaving both would have applied it twice.
+
+  What survives is a rule about *glare*, which is a different claim. A disc seen through
+  thick cloud is still a disc; what thick cloud takes away is the corona around it and the
+  rays off it, because those are the body's light scattering in clear air and in fog or a
+  storm the air is not clear. That is an optical fact about the medium rather than a dimmer
+  on the object, and it is the only reason left for the weather to touch how a body is drawn.
+*/
+.weather[data-cond="fog"] .sun-art .rays,
+.weather[data-cond="storm"] .sun-art .rays,
+.weather[data-cond="fog"] .sun-art .glow,
+.weather[data-cond="storm"] .sun-art .glow,
+.weather[data-cond="fog"] .moon-art .halo,
+.weather[data-cond="storm"] .moon-art .halo {
+  opacity: 0;
+  animation: none;
+
+  /* At the rate a condition changes, not at the rate the sky moves. These fade because the
+     weather changed, and the weather cross-fades in under a second; inheriting the glide
+     from the rule above left a storm showing a full set of rays for the first twenty
+     seconds after it arrived, which is most of the time anyone would be looking. */
+  transition: opacity .8s ease;
+}
 
 @keyframes wx-spin    { to { transform: rotate(360deg); } }
 @keyframes wx-breathe { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
@@ -321,7 +395,7 @@
   inset: 0;
   pointer-events: none;
   opacity: var(--warm, 0);
-  transition: opacity 25s linear;
+  transition: opacity var(--glide, 20s) linear;
 }
 
 .sky-warm {
@@ -341,10 +415,40 @@
               transparent 72%);
 }
 
-/* Without a real sunset time there is no moment for either of these to be about, and a
-   permanent orange wash would just look like a broken theme. */
+/*
+  The dark beat, as a third wash.
+
+  Same argument as the two above: the sky's colours are a set of discrete states chosen by
+  condition and by day-or-night, and "the forty seconds between the sun setting and the moon
+  rising" is not one of them and must not become a variant of every one of them. An overlay
+  whose only variable is its opacity composes over all of them at once.
+
+  Under the sky rather than over it, which is the whole reason it is the first element in
+  the document. The night sky is translucent on purpose — that is what keeps the band glassy
+  after dark and lets the desktop show through — so "dark" cannot be achieved by adding more
+  of it. This takes the desktop away instead: at full strength the cell is opaque, its
+  gradient flattens into it, and the starfield in the SVG above is left standing on real
+  black. Painted over the top it would have put the stars out, which is the one thing a
+  moonless night should not do.
+
+  A deep blue rather than black. The band composites over whatever is on the desktop, and a
+  black rectangle in the middle of it reads as a hole punched in the panel rather than as a
+  sky.
+*/
+.sky-deep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #04060e;
+  opacity: var(--deep, 0);
+  transition: opacity var(--glide, 20s) linear;
+}
+
+/* Without a real sunset time there is no moment for any of these to be about, and a
+   permanent orange wash — or a permanently dark card — would just look like a broken theme. */
 .weather[data-track="0"] .sky-warm,
-.weather[data-track="0"] .sky-glow { opacity: 0 !important; }
+.weather[data-track="0"] .sky-glow,
+.weather[data-track="0"] .sky-deep { opacity: 0 !important; }
 
 /*
   The sun's own colour warms with them. A late sun that stayed the same lemon yellow it is
@@ -362,9 +466,27 @@
 
 /* ---------------------------------------------------------------------- clouds */
 
+/*
+  How much sky a bank hides, now that a bank can hide the sun.
+
+  The gradient already thins each cloud towards its own edges; this is the second half of it
+  — how solid the deck is as a whole — and it is the only knob the conditions turn. Partly
+  cloudy is a thin deck with plenty of gaps for a body to come through; a storm is nearly
+  closed, which is why the sun is a faint warm patch in one rather than an orb with rays.
+
+  Held under one throughout, deliberately. A fully opaque bank would put a hard edge across
+  the sun as it drifted, and the whole point of the reordering is that a cloud crossing a
+  body is a soft event.
+*/
 .clouds path { fill: url(#cloudFill); }
-.clouds .back  { opacity: .55; }
-.clouds .front { opacity: .9; }
+.clouds .back  { opacity: .62; }
+.clouds .front { opacity: .92; }
+
+.weather[data-cond="partly"] .clouds .back  { opacity: .42; }
+.weather[data-cond="partly"] .clouds .front { opacity: .72; }
+
+.weather[data-cond="storm"] .clouds .back  { opacity: .88; }
+.weather[data-cond="storm"] .clouds .front { opacity: 1; }
 
 .weather[data-cond="partly"] .clouds,
 .weather[data-cond="cloudy"] .clouds,
@@ -432,6 +554,39 @@
   100% { opacity: 0; transform: translate(7px, 30px); }
 }
 
+/* ---------------------------------------------------------------------- haze */
+
+/*
+  Fog and storm, as a medium rather than as a rule about one object.
+
+  In front of the whole scene, so everything behind it goes at once — sky, stars, cloud and
+  whichever body is up. That is what replaced switching the sun off in fog: you cannot see
+  the sun in fog because there is fog in the way, and the honest way to draw that is to put
+  fog in the way. What comes out is a pale disc in a white-out rather than a sun that has
+  been deleted, which is both truer and, on a card that also draws fog bars, the only version
+  that agrees with itself.
+
+  Light in daylight and dark at night, because that is what a lit medium does — fog at noon
+  is a white-out and fog at midnight is not.
+*/
+.sky-haze {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--wx-haze, #b9c1cb);
+  opacity: var(--wx-haze-o, 0);
+  transition: opacity .8s ease, background .8s ease;
+}
+
+.weather[data-cond="fog"]   { --wx-haze-o: .34; --wx-haze: #39414f; }
+.weather[data-cond="storm"] { --wx-haze-o: .22; --wx-haze: #171c29; }
+
+.weather[data-day="1"][data-cond="fog"] { --wx-haze-o: .46; --wx-haze: #d3dae1; }
+/* Same fog, at the band's brightness — see the daylight-on-a-dark-band note above. A
+   white-out is the brightest thing weather can be, and at full strength on a dark band it
+   made the weather cell a lamp among four dark ones. */
+.weather[data-dark="1"][data-day="1"][data-cond="fog"] { --wx-haze-o: .26; --wx-haze: #6a747f; }
+
 /* ------------------------------------------------------------------------- fog */
 
 .fog rect { fill: var(--wx-fog); opacity: .28; }
@@ -479,8 +634,20 @@
 /* ------------------------------------------------------------------------ stars */
 
 .stars circle { fill: #fff; }
+
+/*
+  Out with the light, not with the sun.
+
+  Tied to the warmth rather than to the horizon crossing, which costs nothing and is worth
+  more than it sounds. The stars used to arrive the instant the sun touched the horizon,
+  fading up over the shared layer transition into a sky that was still full-strength orange
+  — a starfield at dusk, an hour before it. Multiplied by what is left of the daylight they
+  come out exactly as the light drains: the warmth falls to zero over the length of the
+  sun's exit, so the last star arrives at the first instant of the dark beat. At dawn they
+  go out again over the sun's rise, for the same reason and with no separate arithmetic.
+*/
 .weather[data-day="0"][data-cond="clear"]  .stars,
-.weather[data-day="0"][data-cond="partly"] .stars { opacity: .85; }
+.weather[data-day="0"][data-cond="partly"] .stars { opacity: calc(.85 * (1 - var(--warm, 0))); }
 .weather[data-day="0"] .stars circle {
   animation: wx-twinkle 4s ease-in-out infinite;
   animation-delay: var(--d);
@@ -517,12 +684,60 @@
 .weather .label,
 .weather .value,
 .weather .wx-cond,
+.weather .wx-clock,
+.weather .wx-meridiem,
 .weather .wx-detail { transition: color 1.6s ease; }
 
 .weather .label { color: var(--wx-ink-dim); }
 .weather .value { color: var(--wx-ink); }
 
 .wx-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+
+/*
+  The clock, in the top-left corner.
+
+  Out of the flow entirely, pinned to the card's own corner rather than stacked with the
+  readings — see the note in the markup. Absolute positioning resolves against .wx-body's
+  padding box, which is the whole cell, so these two numbers are the cell's own inset and not
+  the text column's.
+
+  Tabular figures, which is not a nicety on a band that is never off screen: proportional
+  digits reflow the whole line every time a 1 becomes a 2, and a clock does that sixty times
+  an hour forever. Fixed width, and a minute ticking over moves nothing but the glyph that
+  changed.
+
+  Dimmer than the temperature and lighter in weight. It is the third thing on the card and it
+  has to be legible without ever being the first thing seen — the eye should land on the
+  number in the middle, find the condition under it, and only then notice the time is there.
+
+  The meridiem is treated exactly as the unit beside the temperature is: smaller, dimmer,
+  tucked against what it qualifies. In twenty-four hour it is empty and takes no space.
+*/
+.wx-clock {
+  position: absolute;
+  top: 9px;
+  left: 11px;
+  z-index: 1;
+
+  font-size: 15px;
+  font-weight: 300;
+  line-height: 1;
+  color: var(--wx-ink);
+  opacity: .82;
+  font-family: var(--cutout-font-num);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: .3px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.wx-meridiem:not(:empty) {
+  font-size: 9px;
+  color: var(--wx-ink-dim);
+  margin-left: 3px;
+  letter-spacing: .3px;
+}
 
 .wx-cond {
   font-size: 9px;
@@ -533,9 +748,12 @@
   opacity: .9;
 }
 
+/* The headline. Bigger than the rest of the band's readings on purpose: this cell has one
+   number and four pieces of surrounding text, where the machine cells have two numbers each
+   competing, so it can afford the size and needs it to stay the first thing seen. */
 .wx-read { display: flex; align-items: baseline; gap: 1px; }
-.wx-read .value { font-size: 26px; }
-.wx-read .unit { font-size: 11px; color: var(--wx-ink-dim); }
+.wx-read .value { font-size: 31px; letter-spacing: -.3px; }
+.wx-read .unit { font-size: 12px; color: var(--wx-ink-dim); }
 
 .wx-detail {
   font-size: 10px;
@@ -553,12 +771,16 @@
 .weather[data-day="1"][data-cond="storm"] { border-color: var(--cutout-edge); }
 
 /* Compact and minimal drop text before they drop the sky: the animation is the part that
-   still communicates at 60px, and a truncated word is worse than no word. */
+   still communicates at 60px, and a truncated word is worse than no word. The clock outlives
+   the condition — it is a reading rather than a description — and goes at minimal, where
+   there is no room for anything but the temperature. */
 .card.compact .wx-cond,
 .card.compact .wx-detail { display: none; }
-.card.compact .wx-read .value { font-size: 20px; }
+.card.compact .wx-read .value { font-size: 22px; }
+.card.compact .wx-clock { font-size: 12px; top: 7px; }
 
 .card.minimal .wx-top,
+.card.minimal .wx-clock,
 .card.minimal .wx-detail { display: none; }
 .card.minimal .wx-read .value { font-size: 17px; }
 .card.minimal .wx-read .unit { display: none; }

@@ -4,24 +4,53 @@
 <link rel="stylesheet" href="weather.css">
 
 <!--
-  The sky is one SVG, always present, with each condition's layer faded in and out. Building
-  the scene per condition would restart every animation on each poll and make a drizzle→rain
-  step look like a page reload; cross-fading keeps the clouds where they were.
+  The sky is a stack, and the stack is in the order you are actually looking through:
+
+      the dark          how much of the desktop the cell lets past at all
+      the sky           its gradient, and the stars in it
+      the horizon glow  the sun's light in the air, under the sun
+      the sun, the moon
+      the clouds        in *front* of the bodies, and translucent
+      rain, snow, fog, lightning
+      the haze          fog and storm, between the viewer and everything
+      the warm wash     dusk over the whole scene, clouds included
+
+  Getting that order right is what removed a fake. The clouds used to be behind the sun and
+  the moon, so "cloudy" was drawn by turning the *body* down — the moon dimmed with nothing
+  in front of it, which from the viewer's side has no cause and reads as a fault. Now the
+  cloud is in front and has real alpha, so a moon behind a thin edge glows through it and a
+  moon behind the dense middle is buried, for free, because the compositor does what the
+  brightness curve was imitating. Nothing dims a body any more.
+
+  It is two SVGs rather than one only because the sun and the moon cannot live inside either
+  of them — see the note above the orbit. Both carry the same viewBox and the same slice, so
+  the scene is still one scene and a cloud still lines up with the rain under it.
+
+  Every layer is always present and fades in and out by condition. Building the scene per
+  condition would restart every animation on each poll and make a drizzle→rain step look
+  like a page reload; cross-fading keeps the clouds where they were.
 -->
 <!-- data-dark starts at 1 because every band is dark until a template says otherwise, and
      the wrong guess here is a full-brightness noon sky flashing up before the first theme
      arrives. -->
 <div class="card weather" id="card" data-cond="clear" data-day="1" data-dark="1" data-track="0">
 
-  <svg class="sky" viewBox="0 0 120 90" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs>
-      <linearGradient id="cloudFill" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%"   stop-color="var(--wx-cloud-hi)"/>
-        <stop offset="100%" stop-color="var(--wx-cloud-lo)"/>
-      </linearGradient>
-    </defs>
+  <!--
+    The dark beat between the sun going down and the moon coming up.
 
-    <!-- Stars: only lit at night, and only when the sky is not overcast. -->
+    First in the document, so it paints under everything: the night sky above it is
+    deliberately translucent — that is what keeps the band glassy after dark — and the stars
+    are inside that same SVG. Laid over the top this would have deepened the sky by putting
+    out the stars, which is the opposite of a night with no moon in it. Underneath, it takes
+    the desktop out from behind the cell and lets the starfield stand on real black.
+  -->
+  <div class="sky-deep" aria-hidden="true"></div>
+
+  <!-- ======================================================= behind the bodies -->
+  <svg class="sky sky-back" viewBox="0 0 120 90" preserveAspectRatio="xMidYMid slice"
+       aria-hidden="true">
+    <!-- Stars: only lit at night, and only when the sky is not overcast. Behind the moon,
+         which is opaque and occludes them, and behind the clouds, which veil them. -->
     <g class="layer stars">
       <circle cx="18" cy="18" r="1.0" style="--d:0s"/>
       <circle cx="42" cy="11" r="0.7" style="--d:.9s"/>
@@ -30,73 +59,11 @@
       <circle cx="104" cy="27" r="1.0" style="--d:3.1s"/>
       <circle cx="31" cy="31" r="0.6" style="--d:3.8s"/>
     </g>
-
-    <!--
-      Weather lives in the right half. The readings are left-aligned over this scene, and a
-      first pass drew cloud banks across the full width at mid-height — directly behind the
-      temperature, which became unreadable the moment it clouded over. Keeping the sky to
-      the right of centre means the two never compete, and it still reads as one scene
-      because the drift carries across.
-
-      Two banks at different speeds: parallax for the cost of one extra path.
-    -->
-    <g class="layer clouds">
-      <g class="bank back">
-        <path d="M52 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
-        <path d="M104 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
-      </g>
-      <g class="bank front">
-        <path d="M46 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
-        <path d="M110 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
-      </g>
-    </g>
-
-    <!-- Precipitation, falling from those clouds. Rain and snow share the space; only one
-         is ever opaque, so a rain→snow change dissolves rather than stacking. -->
-    <g class="layer precip">
-      <g class="rain">
-        <line x1="58" y1="54" x2="54" y2="66" style="--d:0s"/>
-        <line x1="70" y1="52" x2="66" y2="64" style="--d:.22s"/>
-        <line x1="82" y1="55" x2="78" y2="67" style="--d:.44s"/>
-        <line x1="94" y1="53" x2="90" y2="65" style="--d:.11s"/>
-        <line x1="106" y1="55" x2="102" y2="67" style="--d:.33s"/>
-        <line x1="116" y1="52" x2="112" y2="64" style="--d:.55s"/>
-      </g>
-      <g class="snow">
-        <circle cx="60" cy="56" r="1.6" style="--d:0s"/>
-        <circle cx="74" cy="54" r="1.3" style="--d:1.1s"/>
-        <circle cx="88" cy="57" r="1.7" style="--d:2.2s"/>
-        <circle cx="102" cy="54" r="1.3" style="--d:.6s"/>
-        <circle cx="114" cy="56" r="1.6" style="--d:1.7s"/>
-      </g>
-    </g>
-
-    <!-- Fog: soft bars that drift in opposite directions. -->
-    <g class="layer fog">
-      <rect x="-20" y="56" width="160" height="5" rx="2.5" style="--d:0s"/>
-      <rect x="-20" y="66" width="160" height="5" rx="2.5" style="--d:-3s"/>
-      <rect x="-20" y="76" width="160" height="5" rx="2.5" style="--d:-6s"/>
-    </g>
-
-    <!-- Lightning: a flash of the whole sky plus a bolt, on a long irregular cycle. -->
-    <g class="layer storm">
-      <rect class="flash" x="0" y="0" width="120" height="90"/>
-      <path class="bolt" d="M58 54 l-8 16 h7 l-5 14 l14 -18 h-7 l6 -12 z"/>
-    </g>
-
-    <!-- The scrim that keeps the readings legible is CSS, on .wx-body: it has to invert
-         between the dark night sky and the bright day one, which a custom property does in
-         one place. -->
   </svg>
 
-  <!--
-    Dusk and dawn: a warm wash over the whole scene and a glow sitting on the horizon under
-    wherever the sun is. Both are plain elements with an opacity the script drives, so they
-    compose over any condition and any template rather than needing a variant of each.
-  -->
-  <div class="sky-warm" aria-hidden="true"></div>
+  <!-- The horizon glow, under the sun and behind it: light in the air rather than a thing
+       in the sky, so the sun is drawn over it and keeps its own colour. -->
   <div class="sky-glow" aria-hidden="true"></div>
-
   <!--
     The sun and the moon, deliberately outside the sky SVG.
 
@@ -153,31 +120,231 @@
     <div class="track moon" id="moonTrack">
       <svg class="orb moon-art" viewBox="0 0 48 48">
         <defs>
-          <!-- A ring, not a bloom. The first version ran from the centre outwards, which
-               laid a fifth of an opacity over the whole disc — including the unlit part,
-               where it flattened the very contrast the terminator is there to draw. Held
-               at zero out to the limb, it lights the sky around the moon and leaves the
-               moon itself alone. -->
+          <!--
+            The glow: a ring hugging the limb, not a bloom.
+
+            The first version ran from the centre outwards, which laid a fifth of an opacity
+            over the whole disc — including the unlit part, where it flattened the very
+            contrast the terminator is there to draw. The second held at zero out to 42% and
+            then peaked at 47%, which left a band of untouched sky between the limb and the
+            light: a dark keyline that made the moon look like a sticker laid on the card.
+
+            Now it is zero right up to the limb, at its brightest the instant it clears it,
+            and effectively gone by two radii out. Light around the moon, and it stops before
+            it reaches anything else.
+          -->
           <radialGradient id="moonGlow">
-            <stop offset="0%"   stop-color="var(--wx-moon)" stop-opacity="0"/>
-            <stop offset="42%"  stop-color="var(--wx-moon)" stop-opacity="0"/>
-            <stop offset="47%"  stop-color="var(--wx-moon)" stop-opacity=".20"/>
-            <stop offset="100%" stop-color="var(--wx-moon)" stop-opacity="0"/>
+            <stop offset="0%"     stop-color="var(--wx-moon)" stop-opacity="0"/>
+            <stop offset="41.6%"  stop-color="var(--wx-moon)" stop-opacity="0"/>
+            <stop offset="43.5%"  stop-color="var(--wx-moon)" stop-opacity=".15"/>
+            <stop offset="62%"    stop-color="var(--wx-moon)" stop-opacity=".05"/>
+            <stop offset="86%"    stop-color="var(--wx-moon)" stop-opacity="0"/>
           </radialGradient>
+
+          <!-- The body in shadow. Opaque at every stop — this is the coat that occludes the
+               starfield — and lit slightly off centre so the disc reads as a sphere rather
+               than a coin. -->
+          <radialGradient id="moonShadow" cx="43%" cy="37%" r="76%">
+            <stop offset="0%"   stop-color="var(--wx-moon-shadow-hi)"/>
+            <stop offset="100%" stop-color="var(--wx-moon-shadow)"/>
+          </radialGradient>
+
+          <!-- Earthshine, strongest across the middle of the disc and gone by the limb, so
+               the unlit side falls away at its edges the way the lit side does. -->
+          <radialGradient id="moonEarth" cx="46%" cy="41%" r="64%">
+            <stop offset="0%"   stop-color="var(--wx-moon)" stop-opacity=".17"/>
+            <stop offset="100%" stop-color="var(--wx-moon)" stop-opacity=".03"/>
+          </radialGradient>
+
+          <!-- Limb darkening on the sunlit part: brightest where the sun is overhead on it,
+               falling to a duller grey at the edge of the disc. In user units, so it does
+               not stretch with the phase the way a bounding-box gradient would — the lit
+               path is a sliver at a crescent and nearly the whole disc at a gibbous, and the
+               light on the rock does not change shape with it. -->
+          <radialGradient id="moonSun" gradientUnits="userSpaceOnUse" cx="27.5" cy="20" r="15">
+            <stop offset="0%"   stop-color="var(--wx-moon-hi)"/>
+            <stop offset="62%"  stop-color="var(--wx-moon)"/>
+            <stop offset="100%" stop-color="var(--wx-moon-lo)"/>
+          </radialGradient>
+
+          <!--
+            The terminator, softened.
+
+            The line between lit and unlit on a real moon is a gradient a few degrees wide,
+            and drawn as a hard vector edge it is the one thing that gives this away as two
+            shapes rather than one lit sphere. A small blur fixes it — and would also blur
+            the outer limb, which must stay crisp, so the blurred path is clipped back to
+            the disc. What survives is soft on the inside and sharp at the edge.
+
+            The region is in user units rather than a fraction of the path's own box: near
+            new moon that box is a sliver a fraction of a unit wide, and a percentage region
+            would collapse with it and clip the blur away exactly when it is most visible.
+          -->
+          <filter id="moonSoft" filterUnits="userSpaceOnUse" x="10" y="10" width="28" height="28">
+            <feGaussianBlur stdDeviation=".62"/>
+          </filter>
+
+          <clipPath id="moonDisc"><circle cx="24" cy="24" r="10"/></clipPath>
         </defs>
+
         <circle class="halo" cx="24" cy="24" r="24" fill="url(#moonGlow)"/>
+
         <g id="moonBody">
-          <!-- Earthshine, and the only thing there is to see at new moon, which is a
-               fortnight of every month. A crescent on its own also reads as a stray mark;
-               the faint whole disc behind it is what makes it read as a moon. -->
+          <!--
+            The body itself: opaque, and drawn first.
+
+            The moon is rock. Whatever is behind it — the stars especially — is behind
+            *rock*, and none of it may show through. Earthshine used to be the only disc
+            here, at .18 flat opacity, so the whole unlit limb was a wash the starfield came
+            straight through; at new moon, when earthshine is the entire moon, the disc was a
+            faint smudge with stars inside it.
+
+            Every coat above this one is drawn within the same r=10 circle — the sunlit path
+            is bounded by the disc's own limb at one side and a narrower ellipse at the other
+            — so this one disc occludes all of it at every phase, with nothing to keep in
+            step.
+
+            Warm-dark grey rather than black: black would be a hole punched in a band that
+            composites over the desktop, which reads as damage rather than as a moon.
+          -->
+          <circle class="moon-dark" cx="24" cy="24" r="10"/>
           <circle class="moon-earth" cx="24" cy="24" r="10"/>
-          <path class="moon-lit" id="moonLit"/>
+
+          <g clip-path="url(#moonDisc)">
+            <path class="moon-lit" id="moonLit" filter="url(#moonSoft)"/>
+          </g>
         </g>
       </svg>
     </div>
   </div>
 
+  <!-- ======================================================== in front of them -->
+  <svg class="sky sky-front" viewBox="0 0 120 90" preserveAspectRatio="xMidYMid slice"
+       aria-hidden="true">
+    <defs>
+      <!--
+        One cloud, lit from above and thinning at its edges.
+
+        Radial rather than the flat top-to-bottom ramp this used to be, and carrying alpha
+        as well as colour, which is the whole reason a body can now be *behind* a cloud
+        rather than merely dimmed by one. The centre is dense enough to bury a moon; the
+        edges are thin enough that a bright limb glows through them. A cloud at one flat
+        opacity is a grey sheet, and a body behind a grey sheet still reads as a body with
+        something wrong with it.
+
+        Centred above the middle so the ramp is a light top and a soft, darker underside —
+        the shading the linear version was there for, and free.
+      -->
+      <radialGradient id="cloudFill" cx="46%" cy="32%" r="80%">
+        <stop offset="0%"   stop-color="var(--wx-cloud-hi)" stop-opacity=".97"/>
+        <stop offset="44%"  stop-color="var(--wx-cloud-hi)" stop-opacity=".88"/>
+        <stop offset="76%"  stop-color="var(--wx-cloud-lo)" stop-opacity=".56"/>
+        <stop offset="100%" stop-color="var(--wx-cloud-lo)" stop-opacity=".18"/>
+      </radialGradient>
+    </defs>
+
+    <!--
+      Weather lives in the right half. The readings are left-aligned over this scene, and a
+      first pass drew cloud banks across the full width at mid-height — directly behind the
+      temperature, which became unreadable the moment it clouded over. Keeping the sky to
+      the right of centre means the two never compete, and it still reads as one scene
+      because the drift carries across.
+
+      Two banks at different speeds: parallax for the cost of one extra path. Each is drawn
+      twice, one tile apart, so the drift loops without a seam — which matters more now that
+      they cross the sun and the moon: a cloud that popped at the edge would pop over the
+      one thing on the card the eye is already on.
+    -->
+    <g class="layer clouds">
+      <g class="bank back">
+        <path d="M52 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
+        <path d="M104 36 q6-8 14-5 q4-10 15-7 q7 1 9 8 q9-2 11 7 z"/>
+      </g>
+      <g class="bank front">
+        <path d="M46 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
+        <path d="M110 48 q8-11 19-7 q5-13 20-9 q10 2 12 11 q12-3 15 10 z"/>
+      </g>
+    </g>
+
+    <!-- Precipitation, falling from those clouds. Rain and snow share the space; only one
+         is ever opaque, so a rain→snow change dissolves rather than stacking. -->
+    <g class="layer precip">
+      <g class="rain">
+        <line x1="58" y1="54" x2="54" y2="66" style="--d:0s"/>
+        <line x1="70" y1="52" x2="66" y2="64" style="--d:.22s"/>
+        <line x1="82" y1="55" x2="78" y2="67" style="--d:.44s"/>
+        <line x1="94" y1="53" x2="90" y2="65" style="--d:.11s"/>
+        <line x1="106" y1="55" x2="102" y2="67" style="--d:.33s"/>
+        <line x1="116" y1="52" x2="112" y2="64" style="--d:.55s"/>
+      </g>
+      <g class="snow">
+        <circle cx="60" cy="56" r="1.6" style="--d:0s"/>
+        <circle cx="74" cy="54" r="1.3" style="--d:1.1s"/>
+        <circle cx="88" cy="57" r="1.7" style="--d:2.2s"/>
+        <circle cx="102" cy="54" r="1.3" style="--d:.6s"/>
+        <circle cx="114" cy="56" r="1.6" style="--d:1.7s"/>
+      </g>
+    </g>
+
+    <!-- Fog: soft bars that drift in opposite directions. -->
+    <g class="layer fog">
+      <rect x="-20" y="56" width="160" height="5" rx="2.5" style="--d:0s"/>
+      <rect x="-20" y="66" width="160" height="5" rx="2.5" style="--d:-3s"/>
+      <rect x="-20" y="76" width="160" height="5" rx="2.5" style="--d:-6s"/>
+    </g>
+
+    <!-- Lightning: a flash of the whole sky plus a bolt, on a long irregular cycle. -->
+    <g class="layer storm">
+      <rect class="flash" x="0" y="0" width="120" height="90"/>
+      <path class="bolt" d="M58 54 l-8 16 h7 l-5 14 l14 -18 h-7 l6 -12 z"/>
+    </g>
+
+    <!-- The scrim that keeps the readings legible is CSS, on .wx-body: it has to invert
+         between the dark night sky and the bright day one, which a custom property does in
+         one place. -->
+  </svg>
+
+  <!--
+    Haze: fog and storm, as a medium between the viewer and the whole scene.
+
+    This is what replaced turning the sun off in fog. A sun you cannot see in fog is real, but
+    it is real *because there is fog in the way*, and the way to draw that is to put fog in
+    the way. Everything behind it goes at once — sky, stars, clouds, the body — which is what
+    a medium does and what an opacity on one element could never be.
+  -->
+  <div class="sky-haze" aria-hidden="true"></div>
+
+  <!--
+    Dusk and dawn: a warm wash over the whole scene, clouds included.
+
+    In front of the clouds on purpose. Behind them the banks stayed grey through the most
+    orange twenty minutes of the day, which is precisely backwards — cloud is the thing a
+    sunset is most visible *on*. It is over the sun too, which costs nothing worth keeping:
+    the sun at that moment is supposed to be the colour of the light it is casting.
+
+    A plain element with an opacity the script drives, so it composes over every condition
+    and every template rather than needing a variant of each.
+  -->
+  <div class="sky-warm" aria-hidden="true"></div>
+
   <div class="wx-body">
+    <!--
+      The time, in the corner, out of the stack entirely.
+
+      It started on the label's row, which put it directly over the temperature and made the
+      two numbers compete — the headline of the cell with a second number a line above it,
+      six pixels away. A gap would not have fixed that; two readings stacked on one axis read
+      as a pair whatever the spacing.
+
+      So it is pinned to the card instead of flowing with the readings, which makes it a
+      different kind of thing on the card rather than a smaller one: a dateline in the corner
+      the way a document carries one. The corner is also the one region of this cell nothing
+      else can ever occupy — the readings are centred vertically and leave it empty, and the
+      sun and moon are clamped to the right-hand half and cannot reach it at any hour.
+    -->
+    <div class="wx-clock"><span id="time">--:--</span><span
+         class="wx-meridiem" id="meridiem"></span></div>
+
     <div class="wx-top">
       <span class="label" id="label">Weather</span>
       <span class="wx-cond" id="cond">—</span>

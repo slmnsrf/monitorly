@@ -614,13 +614,23 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// Where the weather is for. Absent entirely when no source carries coordinates.
+    /// Everything about the weather that is not a property of a cell's box: where the
+    /// forecast is for, and how the cell reads the time. Absent entirely when there is
+    /// neither a source carrying coordinates nor a weather cell on this panel.
     ///
     /// The location lives in a URL — that is what an HTTP source is — so before this the
     /// only way to change it was to hand-edit a query string in config.json and know which
     /// of the two numbers was which. The seeded coordinates were never a guess at where
     /// anyone was; they were the coordinates of the machine this was written on, which is
     /// how a fresh install ended up reporting the weather in Istanbul.
+    ///
+    /// The clock is here for the same reason and not because the two are related. A widget
+    /// setting has nowhere else to be: <c>widget.json</c>'s <c>settings</c> block is
+    /// documentation and nothing generates a form from it, and the cell's own row is a
+    /// table of properties every cell has — what it shows, how it draws it, how wide it is,
+    /// whether it is framed. A choice that exists for exactly one kind of cell cannot be a
+    /// column there. So it sits on the one card that is already about this kind of cell,
+    /// and appears only when such a cell exists.
     /// </summary>
     private Border? BuildWeatherCard()
     {
@@ -628,19 +638,24 @@ public partial class SettingsWindow : Window
             .Where(s => WeatherLocation.IsMovable(s.Value))
             .ToList();
 
-        if (sources.Count == 0) return null;
+        var clocks = ActivePanel?.Widgets.Where(WeatherClock.Applies).ToList() ?? [];
+
+        if (sources.Count == 0 && clocks.Count == 0) return null;
 
         var card = NewCard();
         var stack = (StackPanel)card.Child;
 
-        stack.Children.Add(new TextBlock { Text = "Weather location", Style = (Style)FindResource("Section") });
+        stack.Children.Add(new TextBlock { Text = "Weather", Style = (Style)FindResource("Section") });
         stack.Children.Add(new TextBlock
         {
             Style = (Style)FindResource("Muted"),
             Margin = new Thickness(0, 0, 0, 14),
-            Text = sources.Count == 1
-                ? "Where the forecast is for. Right-clicking the weather cell above does the same thing."
-                : "Every source that takes coordinates. Right-clicking a cell above changes the one it reads."
+            Text = sources.Count switch
+            {
+                0 => "How the weather cell reads.",
+                1 => "Where the forecast is for. Right-clicking the weather cell above does the same thing.",
+                _ => "Every source that takes coordinates. Right-clicking a cell above changes the one it reads."
+            }
         });
 
         foreach (var (name, source) in sources)
@@ -673,6 +688,35 @@ public partial class SettingsWindow : Window
 
             row.Children.Add(text);
             stack.Children.Add(row);
+        }
+
+        // ---- how the cell reads the time
+        if (clocks.Count > 0 && sources.Count > 0)
+            stack.Children.Add(new Border
+            {
+                Height = 1,
+                Background = (Brush)FindResource("RuleSoft"),
+                Margin = new Thickness(0, 6, 0, 12)
+            });
+
+        foreach (var cell in clocks)
+        {
+            var cellId = cell.InstanceId;
+
+            // One weather cell is the normal case and the word "clock" is the whole of what
+            // needs saying. Two of them — the weather here and the weather where someone
+            // lives — need telling apart, and the cell's own name is what the rows above
+            // call them.
+            var label = clocks.Count == 1 ? "Clock" : NameOf(cellId);
+
+            stack.Children.Add(Row(label, Segments(
+                [("24-hour", WeatherClock.TwentyFour), ("12-hour", WeatherClock.Twelve)],
+                WeatherClock.Read(cell),
+                value => EditPanel(
+                    $"{NameOf(cellId)} shows a {value}-hour clock.",
+                    panel => Find(panel, cellId) is { } live &&
+                             WeatherClock.Write(live, value as string)),
+                84)));
         }
 
         return card;

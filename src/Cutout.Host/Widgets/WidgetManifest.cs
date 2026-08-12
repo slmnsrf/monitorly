@@ -20,7 +20,22 @@ public sealed class WidgetManifest
     /// <summary>Data the widget expects, by name. The host resolves and pushes them.</summary>
     public Dictionary<string, WidgetInput> Inputs { get; set; } = [];
 
-    /// <summary>User-editable settings; drives the auto-generated settings form.</summary>
+    /// <summary>
+    /// User-editable settings, as documentation.
+    ///
+    /// <b>Nothing reads this.</b> It used to claim it drove an auto-generated settings
+    /// form; there is no such form and there never was. Settings reach a cell one of three
+    /// ways, all of them naming their keys explicitly: a <see cref="Settings.WidgetKit"/>
+    /// applied when the cell is added, a control on the cell's row in the settings window,
+    /// and the user's own <c>config.json</c>. Defaults declared here are not applied
+    /// either — see <c>WidgetPanelHost.SettingsJsonFor</c>, which merges the instance's own
+    /// settings with resolved address metadata and nothing else — so a widget supplies its
+    /// own default for a key that is absent, in its own script.
+    ///
+    /// It is still worth declaring: it is where a widget author says what their widget can
+    /// be told, and a false comment on the type that parses untrusted input is worse than
+    /// no comment at all.
+    /// </summary>
     public Dictionary<string, WidgetSetting> Settings { get; set; } = [];
 
     /// <summary>

@@ -14,6 +14,8 @@
   const elCond = document.getElementById('cond');
   const elLbl  = document.getElementById('label');
   const elDet  = document.getElementById('detail');
+  const elTime = document.getElementById('time');
+  const elMer  = document.getElementById('meridiem');
 
   const sunTrack  = document.getElementById('sunTrack');
   const moonTrack = document.getElementById('moonTrack');
@@ -65,23 +67,62 @@
 
   const DAY_MS = 86400000;
 
-  /**
-   * How long a body takes to fade in above the horizon, or out below it.
-   *
-   * Wall clock rather than a fraction of the day, so dusk is the same twenty-five minutes
-   * in December as in June. The real thing is not, quite — twilight is longer in winter and
-   * much longer near the poles — but a fraction would make a short winter day's sunset a
-   * quarter of the length of a summer one, which is the more visible error by far.
-   */
-  const LINGER_MS = 25 * 60000;
+  /*
+    The changeover, in three movements.
+
+    The first version had the sun and the moon each linger twenty-five minutes at their own
+    horizon, overlapping for the whole of it, with the palette dissolving somewhere in the
+    middle — so at any moment near sunset there were two bodies in the sky, an hour of
+    orange, and no instant you could point at and say *that* is when the day ended. Slow and
+    indistinct, which is exactly what it looked like.
+
+    It is one piece of theatre now, and it is sequential:
+
+      exit    the sun, already at the horizon, sinks below it and goes out with the light
+      dark    nothing in the sky but stars, and the card at its deepest
+      entry   the moon rises out of the same horizon the sun left by, and fades up as it comes
+
+    Sunrise is the same three movements played backwards: the moon sets, the dark holds, the
+    sun climbs out of the horizon the moon went down at.
+
+    The durations are wall clock and short. Three minutes for the whole thing is long enough
+    that each movement reads as a movement rather than a cut, and short enough that the card
+    is not mid-gesture for a quarter of an hour. The exit is the quicker half deliberately —
+    a departure is abrupt and an arrival is not.
+
+    Nothing here may be zero: every one of them is a divisor below.
+  */
+  const EXIT_MS  = 70000;
+  const DARK_MS  = 35000;
+  const ENTRY_MS = 85000;
+  const EVENT_MS = EXIT_MS + DARK_MS + ENTRY_MS;
 
   /**
-   * And how far either side of a crossing the light is still warm: a golden hour, because
-   * that is roughly what it is called and roughly how long it lasts.
+   * How far below the horizon a body goes before it is out of sight, on the same scale as
+   * <c>alt</c>: 1 is the top of the arc.
    *
-   * Forty-five minutes was the first attempt and it was visibly wrong on the real band —
-   * half an hour before sunset the card was still drawing a flat noon sun on a blue sky,
-   * which is not what was outside the window at the time.
+   * Sized so the orb is clear of the bottom of the widest cell this band takes, which is
+   * about 0.9. It matters less than it looks, because the fade reaches zero at the same
+   * moment — but a body that were still faintly visible while parked just under the edge
+   * would sit there for the whole dark beat, which is the one thing the beat cannot have.
+   */
+  const DIP = 0.95;
+
+  /**
+   * How long before a crossing the light starts to warm: a golden hour, because that is
+   * roughly what it is called and roughly how long it lasts.
+   *
+   * One-sided now, and that is the point. It used to be symmetric, so the sky was still
+   * fifty-eight minutes' worth of orange a minute after the sun had gone — there was no
+   * darkness for the moon to rise into, because full-strength dusk was still being painted
+   * over everything. The hour of warming *towards* the crossing is kept exactly as it was:
+   * it is what makes an approaching sunset noticeable at all. What happens after the sun
+   * touches the horizon is now the sun's own business, and it takes the light down with it
+   * over the length of its exit.
+   *
+   * Forty-five minutes was the first attempt at the approach and it was visibly wrong on the
+   * real band — half an hour before sunset the card was still drawing a flat noon sun on a
+   * blue sky, which is not what was outside the window at the time.
    */
   const WARM_MS = 60 * 60000;
 
@@ -117,26 +158,94 @@
     return length > 0 ? Math.max(0, Math.min(1, (now - from) / length)) : 0;
   }
 
+  /** Smoothstep: 0 to 1 with both ends flat, so a move begins and ends without a jerk. */
+  const smooth = (t) => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+
+  /*
+    The arc, in fractions of the cell.
+
+    x stays right of centre because the readings are left-aligned over this scene: a sun
+    that crossed them would make the temperature unreadable for a few hours every afternoon.
+    That costs nothing, because the height is what carries the time of day — the horizontal
+    sweep is only there so that two moments at the same altitude, one in the morning and one
+    in the afternoon, are not the same picture.
+
+    The sun runs x0 to x1 across the day and the moon runs x1 back to x0 across the night,
+    which is what makes the changeover one gesture rather than two: the sun goes down at x1
+    and the moon comes up at x1, the moon goes down at x0 and the sun comes up at x0. It is
+    also the direction the horizon glow has always run at night (see `glow` below), and what
+    a body does — under the tile and round.
+  */
+  const ARC = { x0: 0.50, x1: 0.86, horizon: 0.76, apex: 0.22 };
+
   /**
-   * One body's progress across the span it crosses, and how much of it is showing.
+   * The changeover's three durations for one particular night.
    *
-   * `t` is 0 at the horizon it rises from and 1 at the one it sets behind, and it is
-   * deliberately allowed past 1: sin(pi t) turns negative there, which puts the body below
-   * the horizon by itself, with no special case anywhere for having set.
+   * Scaled, because the constants are wall clock and a night is not. At sixty degrees north
+   * in June the sun is down for well under an hour, and a fixed three-minute exit, dark and
+   * entry taken off both ends of that would leave the moon a negative amount of night to
+   * cross — which reads as no moon at all on the one night of the year someone might look
+   * for it. Held to a third of the night, so the moon always gets the middle two thirds and
+   * the shape of the thing survives all the way to the pole.
    */
-  function body(now, from, to) {
+  function beats(night) {
+    const k = Math.max(0, Math.min(1, night / (3 * EVENT_MS)));
+    return { entry: ENTRY_MS * k, dark: DARK_MS * k, exit: EXIT_MS * k, span: EVENT_MS * k };
+  }
+
+  /**
+   * One body riding one arc: where it is, and how much of it is showing.
+   *
+   * `from` and `to` are the instants it sits *on* the horizon at either end, and it is
+   * `entry` early and `exit` late either side of them, out of sight below the arc's own
+   * ends. Position and presence are separate on purpose. Inside the span the body is fully
+   * present and its height is sin(pi u), the arc as it always was; outside it the arc is
+   * clamped at its end — so the sun that has just set stays at x1 rather than sliding on —
+   * and a smoothstep drives it down past DIP while a square law takes the opacity out.
+   *
+   * The square law is what makes the exit read as sinking rather than dissolving: it holds
+   * most of the brightness for the first half of the move, when the body is still visibly
+   * above where it was, and takes the rest quickly once it is going under.
+   */
+  function ride(now, from, to, xFrom, xTo, beat) {
     const length = to - from;
-    if (!(length > 0)) return { visible: 0, t: 0, alt: 0 };
+    if (!(length > 0)) return { visible: 0, x: xFrom, alt: -DIP };
 
-    const since = now - from;      // above the near horizon
-    const past  = now - to;        // and below the far one
+    const u = Math.max(0, Math.min(1, (now - from) / length));
 
-    const visible = (since < 0 || past > LINGER_MS) ? 0 : Math.max(0, Math.min(
-      Math.min(1, since / LINGER_MS),
-      past <= 0 ? 1 : 1 - past / LINGER_MS));
+    // How far outside the span we are, as a fraction of the move that takes us out of it.
+    const early = now < from ? (beat.entry > 0 ? (from - now) / beat.entry : 1) : 0;
+    const late  = now > to   ? (beat.exit  > 0 ? (now - to)   / beat.exit  : 1) : 0;
+    const off = Math.min(1, Math.max(early, late));
 
-    const t = since / length;
-    return { visible, t, alt: Math.sin(Math.PI * t) };
+    return {
+      x: xFrom + (xTo - xFrom) * u,
+      alt: Math.sin(Math.PI * u) - DIP * smooth(off),
+      visible: Math.max(0, 1 - off * off)
+    };
+  }
+
+  /**
+   * How warm the light is about one crossing.
+   *
+   * Asymmetric, because the choreography is. On the daylight side of the crossing the
+   * warmth builds over an hour, eased rather than linear — linear spent most of the golden
+   * hour looking like nothing at all and then arrived in a rush over the last few minutes,
+   * where a quarter sine is more than half warm by halfway through, which is much closer to
+   * what the light does. On the night side it is gone in the length of the sun's own move,
+   * so that the dark beat starts with no warmth left in the sky at all.
+   *
+   * Both reach exactly 1 at the crossing, from either side.
+   */
+  function warmth(now, crossing, sunrise, beat) {
+    // Positive while the sun is on the daylight side of this particular crossing.
+    const day = sunrise ? now - crossing : crossing - now;
+
+    if (day >= 0)
+      return day >= WARM_MS ? 0 : Math.sin((Math.PI / 2) * (1 - day / WARM_MS));
+
+    const move = sunrise ? beat.entry : beat.exit;
+    return move > 0 ? 1 - smooth(-day / move) : 0;
   }
 
   /**
@@ -190,10 +299,13 @@
       const t = ((((now - rise) % DAY_MS) + DAY_MS) % DAY_MS) / DAY_MS;
       return {
         daylight: false,
-        sun: { visible: 0, t: 1, alt: -1 },
-        moon: { visible: 1, t: t, alt: Math.sin(Math.PI * t) },
+        sun: { visible: 0, x: ARC.x1, alt: -DIP },
+        moon: { visible: 1, x: ARC.x1 + (ARC.x0 - ARC.x1) * t, alt: Math.sin(Math.PI * t) },
         warm: 0,
-        glow: 0.5
+        glow: 0.5,
+        deep: 0,
+        nearest: Infinity,
+        event: EVENT_MS
       };
     }
 
@@ -203,24 +315,79 @@
     const prevSet = set - DAY_MS;
     const nextR = (nextRise != null && nextRise > set) ? nextRise : rise + DAY_MS;
 
-    // Each body owns the span it crosses and keeps going a little past the far end of it,
-    // which is what makes the sun sink after sunset instead of being switched off at the
-    // horizon, and leaves the moon still setting for a while after dawn.
-    const sun = now < rise ? body(now, prevRise, prevSet) : body(now, rise, set);
-    const moon = now < set ? body(now, prevSet, rise) : body(now, set, nextR);
+    // Scaled off the shorter of the two nights this day sits between. They differ by a
+    // minute or two anywhere anyone lives, and by everything near the pole; taking the
+    // shorter means the durations never outgrow the night they have to happen inside,
+    // whichever of the two the clock is currently in.
+    const beat = beats(Math.min(rise - prevSet, nextR - set));
 
-    // The warmth is about how close the sun is to *a* crossing, not about which span we are
-    // in. The last of the light after sunset and the first of it before sunrise are the
-    // same colour, because they are the same event seen from either side of it.
+    /*
+      The sun owns the daylight span, and steps out of it at both ends: up out of the
+      horizon over the entry before sunrise, down under it over the exit after sunset.
+
+      Three spans, not two, and the third one is the whole of tomorrow's sunrise. The sun
+      that climbs out of the horizon before dawn belongs to tomorrow's day, and the response
+      carries tomorrow's sunrise but not tomorrow's sunset — so the day after this one is
+      taken to be as long as this one, which is out by the minute or two the day has changed
+      by and is never seen, because the only part of that span used is the instant at its
+      start. Without it the sun was still on *today's* span at dawn, which had ended at
+      sunset, so it stayed out of sight until the block rolled forward at the moment of
+      sunrise and then appeared, whole, in a single tick. The dark beat before dawn was two
+      minutes long instead of forty seconds and ended with the sun switching on.
+
+      The handovers are put inside the dark beat rather than at the edge of the entry. The
+      sun is at the far end of its arc when a span ends and the near end when the next one
+      begins, which is a jump — invisible, since it is invisible at both, but the card
+      transitions the position it is given, and starting that transition at the same instant
+      the sun starts fading up would drag a faint sun across the whole cell as it arrived.
+      Moved back by the length of the beat it happens with nothing on screen, and has long
+      finished by the time there is.
+    */
+    const nextSet = nextR + dayLength;
+    const handover = beat.entry + beat.dark;
+
+    const sun = now < rise - handover
+      ? ride(now, prevRise, prevSet, ARC.x0, ARC.x1, beat)
+      : now < nextR - handover
+        ? ride(now, rise, set, ARC.x0, ARC.x1, beat)
+        : ride(now, nextR, nextSet, ARC.x0, ARC.x1, beat);
+
+    /*
+      The moon owns what is left of the night once the sun's exit, the dark beat and the
+      moon's own rise have been taken off the front — and the same three off the back, in
+      the other order. That inset is the whole of the choreography: it is what puts an empty
+      sky between the two bodies instead of overlapping them, and it needs no clock of its
+      own, because both events are defined off the sunset and sunrise that bracket the
+      night.
+
+      Right to left, against the sun. It rises at x1, where the sun set, and sets at x0,
+      where the sun will rise.
+    */
+    const inset = beat.exit + beat.dark + beat.entry;
+    const moon = now < set
+      ? ride(now, prevSet + inset, rise - inset, ARC.x1, ARC.x0, beat)
+      : ride(now, set + inset, nextR - inset, ARC.x1, ARC.x0, beat);
+
+    // The warmth belongs to whichever crossing is nearest, not to the span we are in: the
+    // last of the light after sunset and the first of it before sunrise are the same
+    // colour, because they are the same event seen from either side of it.
+    let warm = 0;
     let nearest = Infinity;
-    for (const crossing of [prevSet, rise, set, nextR])
+    for (const [crossing, sunrise] of [[prevSet, false], [rise, true], [set, false], [nextR, true]]) {
+      warm = Math.max(warm, warmth(now, crossing, sunrise, beat));
       nearest = Math.min(nearest, Math.abs(now - crossing));
+    }
 
-    // Eased rather than linear. Linear spent most of the golden hour looking like nothing
-    // at all and then arrived in a rush over the last few minutes; a quarter sine is more
-    // than half warm by halfway through, which is much closer to what the light does, and
-    // it still reaches exactly 1 at the crossing and exactly 0 at the far end.
-    const warm = nearest >= WARM_MS ? 0 : Math.sin((Math.PI / 2) * (1 - nearest / WARM_MS));
+    /*
+      How deep the card is, which is the dark beat itself.
+
+      Not a fourth interval to keep in step with the other three — it is derived from them.
+      Exactly one body is up at any ordinary moment of any ordinary day, so one minus the
+      two of them is zero all day and all night, rises as the sun goes out, sits at one
+      through the beat with nothing in the sky, and falls again as the moon comes up. The
+      envelope cannot drift out of time with the movements because it *is* the movements.
+    */
+    const deep = Math.max(0, Math.min(1, 1 - sun.visible - moon.visible));
 
     const daylight = now >= rise && now < set;
 
@@ -244,7 +411,9 @@
       ? span(now, rise, set)
       : 1 - (now < rise ? span(now, prevSet, rise) : span(now, set, nextR));
 
-    return { daylight, sun, moon, warm, glow };
+    // `nearest` and `event` are not drawn. They are how the caller knows whether anything
+    // is happening, and therefore how often it has to ask again — see the note on the tick.
+    return { daylight, sun, moon, warm, glow, deep, nearest, event: beat.span };
   }
 
   const SYNODIC_MS = 29.530588853 * DAY_MS;
@@ -315,20 +484,9 @@
     }
   }
 
-  /*
-    The arc, in fractions of the cell.
-
-    x stays right of centre because the readings are left-aligned over this scene: a sun
-    that crossed them would make the temperature unreadable for a few hours every afternoon.
-    That costs nothing, because the height is what carries the time of day — the horizontal
-    sweep is only there so that two moments at the same altitude, one in the morning and one
-    in the afternoon, are not the same picture.
-  */
-  const ARC = { x0: 0.50, x1: 0.86, horizon: 0.76, apex: 0.22 };
-
-  /** Puts one body on its track. */
+  /** Puts one body on its track. `x` and `alt` are already in the arc's own terms. */
   function place(track, at) {
-    const x = ARC.x0 + (ARC.x1 - ARC.x0) * Math.max(0, Math.min(1.1, at.t));
+    const x = Math.max(0, Math.min(1, at.x));
     const y = ARC.horizon - (ARC.horizon - ARC.apex) * at.alt;
 
     track.style.setProperty('--x', (x * 100).toFixed(2) + '%');
@@ -373,24 +531,40 @@
    * is_day too, and yesterday's sunrise slid forward a day is nearer the truth than either.
    */
   function trackSky() {
-    // Without the location's offset, the viewer's own. Right whenever the machine and the
-    // weather are in the same zone, which is the common case and the only one a config too
-    // old to carry an offset can have been written for.
-    const offsetMs = 1000 * (state.utcOffset != null && isFinite(Number(state.utcOffset))
-      ? Number(state.utcOffset)
-      : -new Date().getTimezoneOffset() * 60);
-
-    const utcNow = Date.now();
+    const shift = offsetMs();
     const now = sky(
-      utcNow + offsetMs,
-      instant(state.sunrise, offsetMs),
-      instant(state.sunset, offsetMs),
-      instant(state.sunriseNext, offsetMs));
+      Date.now() + shift,
+      instant(state.sunrise, shift),
+      instant(state.sunset, shift),
+      instant(state.sunriseNext, shift));
 
     if (!now) return false;
 
     card.dataset.track = '1';
     card.dataset.day = now.daylight ? '1' : '0';
+
+    /*
+      How often to look again, and how long the card has to get there.
+
+      Away from a crossing the sky is a still picture: over a fourteen-hour day the sun
+      crosses a third of the cell, which on a 260px tile is a tenth of a pixel a minute. A
+      minute between samples is far below anything anyone could see, and a twenty-second
+      glide inside it lets the card settle and then sit still, which is what a card that is
+      on screen permanently should mostly be doing.
+
+      Through the changeover it is not a still picture — the sun covers a third of the cell
+      in seventy seconds — and sampling that once a minute would land each movement up to a
+      minute late and draw it in two steps. So the tick tightens to a few seconds while a
+      crossing is within reach, and the glide comes down to match it: a transition longer
+      than the interval that feeds it is permanent lag, which is the mush this was supposed
+      to remove.
+
+      Both switch over six or seven minutes out from the crossing, where the sun is still
+      moving at its daytime tenth of a pixel and there is nothing to see change.
+    */
+    const busy = now.nearest <= now.event + 2 * 60000;
+    tempo = busy ? FAST_MS : SLOW_MS;
+    card.style.setProperty('--glide', (busy ? FAST_MS : GLIDE_MS) / 1000 + 's');
 
     place(sunTrack, now.sun);
     place(moonTrack, now.moon);
@@ -398,7 +572,22 @@
     const glowX = ARC.x0 + (ARC.x1 - ARC.x0) * now.glow;
     card.style.setProperty('--sun-x', (glowX * 100).toFixed(2) + '%');
     card.style.setProperty('--warm', now.warm.toFixed(3));
+    card.style.setProperty('--deep', now.deep.toFixed(3));
     return true;
+  }
+
+  /**
+   * The location's offset from UTC in milliseconds, or the viewer's own where the source
+   * cannot say.
+   *
+   * The fallback is right whenever the machine and the weather are in the same zone, which
+   * is the common case and the only one a config too old to carry an offset can have been
+   * written for.
+   */
+  function offsetMs() {
+    return 1000 * (state.utcOffset != null && isFinite(Number(state.utcOffset))
+      ? Number(state.utcOffset)
+      : -new Date().getTimezoneOffset() * 60);
   }
 
   /**
@@ -417,9 +606,43 @@
     const day = state.isDay == null || Number(state.isDay) === 1;
     card.dataset.day = day ? '1' : '0';
 
-    place(sunTrack, { t: 0.55, alt: 0.85, visible: day ? 1 : 0 });
-    place(moonTrack, { t: 0.55, alt: 0.85, visible: day ? 0 : 1 });
+    place(sunTrack, { x: 0.68, alt: 0.85, visible: day ? 1 : 0 });
+    place(moonTrack, { x: 0.68, alt: 0.85, visible: day ? 0 : 1 });
     card.style.setProperty('--warm', '0');
+    card.style.setProperty('--deep', '0');
+
+    // Nothing here moves, so nothing here needs asking about often.
+    tempo = SLOW_MS;
+    card.style.setProperty('--glide', GLIDE_MS / 1000 + 's');
+  }
+
+  /**
+   * The time, where the weather is.
+   *
+   * The location's clock rather than the machine's, because it is the clock the rest of the
+   * card is already keeping: the sun on this cell is at the height it is at *there*, and a
+   * number beside it reading half past four while the sky behind it is plainly at sunset
+   * would make the two halves of one cell disagree. Where the machine and the weather are
+   * in the same zone — which is nearly always — the two are the same reading anyway.
+   *
+   * Built by shifting `now` by the location's offset and then reading the UTC fields, which
+   * is the same trick `instant` uses on the sunrise strings and for the same reason: the
+   * viewer's own zone must not get a vote.
+   *
+   * Twenty-four hour unless the setting says otherwise, so an absent setting, an unknown
+   * value and a config that predates the clock entirely all land on the default.
+   */
+  function drawClock() {
+    const local = new Date(Date.now() + offsetMs());
+    const h = local.getUTCHours();
+    const m = local.getUTCMinutes();
+    const half = String(s.clock ?? '24') === '12';
+
+    const shown = half ? (h % 12 === 0 ? 12 : h % 12) : h;
+    const pad = (n) => (n < 10 ? '0' : '') + n;
+
+    elTime.textContent = (half ? String(shown) : pad(shown)) + ':' + pad(m);
+    elMer.textContent = half ? (h < 12 ? 'AM' : 'PM') : '';
   }
 
   function render() {
@@ -429,21 +652,41 @@
     drawMoon(Date.now());
     if (!trackSky()) untrackedSky();
 
+    drawClock();
     elCond.textContent = text;
     elTemp.textContent = state.value == null ? '—' : CutoutKit.format(state.value);
     elDet.textContent = detailText();
   }
 
   /*
-    A minute is as often as any of this needs recomputing.
+    The tick.
 
-    Over a fourteen-hour day the sun crosses a third of the cell, which on a 260px tile is
-    about a tenth of a pixel a minute — so the step is well below anything anyone could see,
-    and the transition on the track covers even that. The only moment it matters at all is
-    the fade across the horizon, and twenty-five minutes of it in one-minute steps is
-    twenty-five imperceptible ones.
+    Two rates, chosen by `trackSky` from how near the sky is to a crossing, and a third
+    constraint on top of both: the clock. A minute that changed up to fifty-nine seconds
+    late would be the most obviously wrong thing on the band, so every wait is cut short at
+    the next minute boundary of the clock actually being displayed — which is why the offset
+    is applied before the remainder is taken, for the handful of zones that are not a whole
+    number of hours from UTC.
+
+    A chain of timeouts rather than an interval, because the rate changes; and the delay is
+    recomputed from the clock each time rather than accumulated, so it cannot drift.
   */
-  setInterval(render, 60000);
+  const FAST_MS = 3200;
+  const SLOW_MS = 60000;
+  const GLIDE_MS = 20000;
+
+  let tempo = SLOW_MS;
+  let timer = null;
+
+  function schedule() {
+    clearTimeout(timer);
+
+    const local = Date.now() + offsetMs();
+    const toMinute = 60000 - (((local % 60000) + 60000) % 60000);
+
+    timer = setTimeout(() => { render(); schedule(); },
+      Math.max(250, Math.min(tempo, toMinute)));
+  }
 
   /*
     Values arrive keyed by the input name declared in the manifest, so one push can carry
@@ -472,6 +715,10 @@
     elLbl.textContent = s.label ?? 'Weather';
     elUnit.textContent = s.unit ?? '°C';
     card.classList.toggle('still', s.animate === false);
+
+    // Renders rather than rescheduling: changing the clock between 24 and 12 hour has to
+    // show on the card at once, and the tick it is already waiting on is at most a minute
+    // away and is measured from the clock, not from this.
     render();
   });
 
@@ -514,9 +761,24 @@
     return n.length >= 3 && n.every((v) => !isNaN(v)) ? [n[0], n[1], n[2]] : null;
   }
 
-  // Clickable, so the host's contextual menu and any bound action are reachable. The kit
-  // reports the card's rect, which is what makes the band hit-testable here at all.
-  CutoutKit.interactive(card);
+  /*
+    Deliberately not interactive.
+
+    This cell is a display. There is nothing on it to press, nothing it does on a click,
+    and nothing it reveals on hover — so it must not light up, must not take the cursor,
+    and must not swallow a click aimed at the desktop behind the band.
+
+    That is one call, not a set of suppressions. `CutoutKit.interactive` is what adds the
+    hover and press classes the shared stylesheet draws, and it is also what calls
+    `cutout.reportLayout` — and a reported rect is the only thing that makes the overlay
+    hit-testable over this cell at all. Without it the host never captures the pointer
+    here, so there is no hover state to suppress and no press state to override. The
+    manifest asks for no `interactive` capability either, so the widget could not report a
+    rect even if some future edit tried to.
+
+    Changing where the weather is lives in the settings window, on the cell's own row,
+    which is where every other property of every other cell is changed.
+  */
 
   render();
 
@@ -532,5 +794,9 @@
   setTimeout(() => {
     render();
     card.classList.add('settled');
+
+    // Started only once the card is settled, so the first thing the loop ever does is
+    // measure a real interval from a correct picture.
+    schedule();
   }, 250);
 })();

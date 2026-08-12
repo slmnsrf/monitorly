@@ -339,15 +339,31 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     /// native tiles do. Nothing is invented: if the catalog has no metadata for the address,
     /// the widget gets what the user wrote and nothing more.
     /// </summary>
-    private static string SettingsJsonFor(
+    internal static string SettingsJsonFor(
         Config.WidgetInstance instance,
         IReadOnlyDictionary<string, ResolvedMetadata>? metadata)
     {
         var merged = new Dictionary<string, JsonElement>(instance.Settings, StringComparer.OrdinalIgnoreCase);
 
+        /*
+          Nothing is invented, and a blank is not an answer.
+
+          An address the catalog knows nothing about resolves to an empty unit rather than a
+          null one, and an empty string is a value: it lands in the payload, the widget's own
+          `?? '°C'` never fires, and the temperature loses its degree sign. The widget was
+          right and the host overrode it with nothing at all.
+
+          So a whitespace-only string counts as absent, exactly as null does. The rule this
+          method promises — explicit settings win, this only supplies what is missing — is
+          unchanged; what changes is that "" stops counting as something to supply. A widget
+          that genuinely wants no unit says so in its own config, where an empty string is
+          deliberate rather than a gap in a catalog.
+        */
         void Fill(string key, object? value)
         {
             if (value is null || merged.ContainsKey(key)) return;
+            if (value is string text && string.IsNullOrWhiteSpace(text)) return;
+
             merged[key] = JsonSerializer.SerializeToElement(value);
         }
 
