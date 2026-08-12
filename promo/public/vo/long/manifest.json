@@ -1,0 +1,55 @@
+{
+  "cut": "long",
+  "total": 27.43,
+  "lines": [
+    {
+      "id": "hook",
+      "scene": "desks",
+      "text": "You put a system monitor on your second screen.",
+      "file": "vo/long/hook.mp3",
+      "seconds": 2.769
+    },
+    {
+      "id": "ontop",
+      "scene": "ontop",
+      "text": "Then you open a window and it's gone. Pin it on top, and now it's in the way.",
+      "file": "vo/long/ontop.mp3",
+      "seconds": 4.571
+    },
+    {
+      "id": "insight",
+      "scene": "insight",
+      "text": "That isn't a flaw in the app. Windows overlap. That's what a window is.",
+      "file": "vo/long/insight.mp3",
+      "seconds": 4.624
+    },
+    {
+      "id": "mechanism",
+      "scene": "mechanism",
+      "text": "So Monitorly isn't one. It reserves a strip of the screen, the way the taskbar does.",
+      "file": "vo/long/mechanism.mp3",
+      "seconds": 4.989
+    },
+    {
+      "id": "payoff",
+      "scene": "payoff",
+      "text": "Maximize something. It stops at the band. Nothing covers it.",
+      "file": "vo/long/payoff.mp3",
+      "seconds": 3.788
+    },
+    {
+      "id": "contents",
+      "scene": "contents",
+      "text": "Processor, graphics, memory, network, weather. Real sensors.",
+      "file": "vo/long/contents.mp3",
+      "seconds": 3.97
+    },
+    {
+      "id": "cta",
+      "scene": "cta",
+      "text": "Free. Open source. No administrator.",
+      "file": "vo/long/cta.mp3",
+      "seconds": 2.717
+    }
+  ]
+}

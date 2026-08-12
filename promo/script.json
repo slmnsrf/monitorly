@@ -1,0 +1,110 @@
+{
+  "//": "Everything the video says and hears. Each line becomes its own audio file so the cut follows the narration rather than a guess at how long a sentence takes; re-word a line, re-run tools/Build-Audio.ps1, and the timings move with it.",
+
+  "voice": {
+    "id": "JBFqnCBsd6RMkjVDRZzb",
+    "name": "George",
+    "model": "eleven_multilingual_v2",
+    "stability": 0.45,
+    "similarity_boost": 0.8,
+    "style": 0.15
+  },
+
+  "music": {
+    "//": "One bed per cut rather than one looped: a fifteen-second piece that ends is worth more than thirty seconds of the same piece faded out halfway.",
+    "prompt": "Calm minimal ambient technology underscore. Soft warm synth pad, gentle low pulse, spacious, unhurried, hopeful but understated. No vocals, no drums, no melody that draws attention. Sits under a narrator.",
+    "lengthMs": { "short": 18000, "long": 34000 }
+  },
+
+  "sfx": [
+    {
+      "id": "whoosh",
+      "seconds": 1.0,
+      "prompt": "A quick soft whoosh of a window sliding across a screen. Clean, short, close, no music, no reverb tail."
+    },
+    {
+      "id": "thunk",
+      "seconds": 1.2,
+      "prompt": "A soft deep interface thunk. A panel snapping into place and stopping. Single hit, low, clean, short decay."
+    },
+    {
+      "id": "reveal",
+      "seconds": 1.8,
+      "prompt": "A gentle rising interface swell as something is revealed. Soft synth riser, warm, ends cleanly, no impact."
+    },
+    {
+      "id": "chime",
+      "seconds": 2.6,
+      "prompt": "A soft warm bell chime. A single note for a product logo. Gentle, premium, long natural decay."
+    }
+  ],
+
+  "cuts": {
+    "short": {
+      "//": "Fifteen seconds, which buys about thirty-five words: one problem, one answer, one proof, the name.",
+      "lines": [
+        {
+          "id": "buried",
+          "scene": "buried",
+          "text": "You put a system monitor on your second screen. The first window buries it."
+        },
+        {
+          "id": "mechanism",
+          "scene": "mechanism",
+          "text": "Monitorly reserves a strip of the screen instead."
+        },
+        {
+          "id": "payoff",
+          "scene": "payoff",
+          "text": "Windows maximize around it. Nothing ever covers it."
+        },
+        {
+          "id": "cta",
+          "scene": "cta",
+          "text": "Free. Open source. No administrator."
+        }
+      ]
+    },
+
+    "long": {
+      "//": "Thirty seconds. Room for why the obvious fix does not work, and for what is actually in the band.",
+      "lines": [
+        {
+          "id": "hook",
+          "scene": "desks",
+          "text": "You put a system monitor on your second screen."
+        },
+        {
+          "id": "ontop",
+          "scene": "ontop",
+          "text": "Then you open a window and it's gone. Pin it on top, and now it's in the way."
+        },
+        {
+          "id": "insight",
+          "scene": "insight",
+          "text": "That isn't a flaw in the app. Windows overlap. That's what a window is."
+        },
+        {
+          "id": "mechanism",
+          "scene": "mechanism",
+          "text": "So Monitorly isn't one. It reserves a strip of the screen, the way the taskbar does."
+        },
+        {
+          "id": "payoff",
+          "scene": "payoff",
+          "text": "Maximize something. It stops at the band. Nothing covers it."
+        },
+        {
+          "id": "contents",
+          "scene": "contents",
+          "text": "Processor, graphics, memory, network, weather. Real sensors."
+        },
+        {
+          "id": "cta",
+          "scene": "cta",
+          "text": "Free. Open source. No administrator."
+        }
+      ]
+    }
+  }
+}

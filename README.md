@@ -20,19 +20,23 @@ stays out of Alt+Tab and the taskbar.
 
 <!-- ─────────────────────────────────────────────────────────────────────────
      DEMO VIDEO
-     Drop the file in and replace this block. GitHub plays .mp4 and .webm
-     inline when the URL points at a release asset or a user-content upload;
-     a raw path in the repo renders as a download link instead.
+
+     GitHub only plays a video inline when the URL is a user-content upload or
+     a release asset. A repo-relative path renders as a download link however
+     it is marked up, so the poster below links to the file rather than
+     pretending to embed it.
+
+     To make it play inline: drag assets/monitorly-15s.mp4 into any GitHub
+     issue comment, copy the https://github.com/user-attachments/... URL it
+     produces, and replace this block with that bare URL on its own line.
+     Do not submit the comment.
+
+     Both cuts are built from promo/ — see promo/README.md.
      ───────────────────────────────────────────────────────────────────── -->
 
-<table>
-<tr><td align="center" width="860">
-<br/>
-<h3>Demo video coming soon</h3>
-<p><i>A 30-second look at the band, the widgets and the settings window.</i></p>
-<br/><br/>
-</td></tr>
-</table>
+[<img src="assets/explainer-poster.png" width="760" alt="Watch the explainer" />](assets/monitorly-15s.mp4)
+
+<sup><b>▶ 15 seconds</b> ([watch](assets/monitorly-15s.mp4)) · <b>the longer cut</b> ([30 seconds](assets/monitorly-30s.mp4))</sup>
 
 <br/>
 

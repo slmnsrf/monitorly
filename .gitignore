@@ -7,3 +7,8 @@ dist/
 artifacts/
 TestResults/
 .firecrawl/
+
+# Remotion: dependencies and render output. The finished video is committed to assets/.
+promo/node_modules/
+promo/out/
+

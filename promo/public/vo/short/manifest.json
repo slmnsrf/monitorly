@@ -1,0 +1,34 @@
+{
+  "cut": "short",
+  "total": 13.58,
+  "lines": [
+    {
+      "id": "buried",
+      "scene": "buried",
+      "text": "You put a system monitor on your second screen. The first window buries it.",
+      "file": "vo/short/buried.mp3",
+      "seconds": 4.65
+    },
+    {
+      "id": "mechanism",
+      "scene": "mechanism",
+      "text": "Monitorly reserves a strip of the screen instead.",
+      "file": "vo/short/mechanism.mp3",
+      "seconds": 3.135
+    },
+    {
+      "id": "payoff",
+      "scene": "payoff",
+      "text": "Windows maximize around it. Nothing ever covers it.",
+      "file": "vo/short/payoff.mp3",
+      "seconds": 3.187
+    },
+    {
+      "id": "cta",
+      "scene": "cta",
+      "text": "Free. Open source. No administrator.",
+      "file": "vo/short/cta.mp3",
+      "seconds": 2.612
+    }
+  ]
+}
