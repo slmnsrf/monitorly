@@ -82,20 +82,31 @@ public sealed class WidgetContentServer
     /// <summary>Wires interception, navigation and new-window policy onto a WebView2.</summary>
     public void Attach(CoreWebView2 webView)
     {
-        // Widget documents are served by folder mapping, not by synthesised responses.
+        // The mapping registers the origin; the interception below serves it.
         //
-        // WebResourceRequested fires for an iframe's document request and a response can
-        // be produced for it, but the frame never commits it: FrameNavigationStarting
-        // fires, the response is created, and NavigationCompleted never arrives. Verified
-        // by bisection — a minimal 179-byte document behaves identically, and the exact
-        // same server commits fine for a top-level navigation. Folder mapping is the
-        // documented path for frames and does work.
+        // Both mechanisms are attached to the same hosts on purpose, and which one actually
+        // answers matters, because only one of them can carry a header. This comment used to
+        // say the mapping served widget documents and that the CSP therefore arrived as a
+        // meta tag in a document the host generated. Neither half is true, and it is worth
+        // being exact rather than leaving a security control described by a comment that
+        // contradicts the code fifty lines below it:
         //
-        // The cost is real and is compensated below: a mapped response carries no headers,
-        // so the CSP cannot be delivered as one. It is injected as a meta tag by the host
-        // into a generated entry document instead, which is weaker in principle (a widget
-        // author controls their own markup) but is backed by the interception that still
-        // applies to every subresource, plus the navigation and new-window policy.
+        //   - OnWebResourceRequested synthesises every widget response from disk, and that
+        //     is the only place the widget runtime is injected. AddScriptToExecuteOnDocument-
+        //     Created does not reach these frames — instrumenting it produced neither a
+        //     success nor a failure from inside one. So if the mapping were serving the
+        //     document, no widget would have a `cutout` object and none of them would work.
+        //     They do work, which settles it.
+        //   - Being synthesised, the document carries real headers, and the CSP below is one
+        //     of them. `connect-src 'none'` is therefore genuinely enforced by the engine on
+        //     the document, which is what the WebSocket refusal in the handler is defence in
+        //     depth *for* rather than a substitute for.
+        //
+        // The earlier note was written during a bisection where frames did not commit a
+        // synthesised response. Whatever caused that, it is not the behaviour now.
+        //
+        // The mapping is still required: it is what makes the synthetic origin resolvable at
+        // all, so the frame has somewhere to navigate to before interception can answer.
         foreach (var binding in _byHost.Values)
         {
             // DenyCors, not Deny. The shell framing a widget is itself a cross-origin
