@@ -513,6 +513,7 @@ internal static class Win32
     public const int WM_NCHITTEST = 0x0084;
     public const int WM_SETCURSOR = 0x0020;
     public const int WM_MOUSEACTIVATE = 0x0021;
+    public const int WM_MOUSEMOVE = 0x0200;
     public const int WM_SYSCOMMAND = 0x0112;
     public const int WM_WINDOWPOSCHANGED = 0x0047;
     public const int WM_DISPLAYCHANGE = 0x007E;

@@ -274,6 +274,10 @@ public sealed class WidgetOverlay : IAsyncDisposable
         }
 
         var over = HitTest(_host.InteractiveRects, client.X, client.Y);
+
+        // Captured before the call: entering a widget is exactly the transition from
+        // click-through to hit-testable, and afterwards there is no way to tell.
+        var wasClickThrough = _clickThrough;
         SetClickThrough(over is null);
 
         if (over?.InstanceId != _hoveredInstance)
@@ -283,6 +287,25 @@ public sealed class WidgetOverlay : IAsyncDisposable
             if (_hoveredInstance is not null && over is null) _host.SendMouseLeave();
             _hoveredInstance = over?.InstanceId;
         }
+
+        // Tell the page the pointer arrived, which nothing ever did.
+        //
+        // Hover reached the widgets only as a side effect of the overlay ceasing to be
+        // click-through, after which real WM_MOUSEMOVE messages started landing on the
+        // window. That works when the pointer moves in from outside, and fails whenever
+        // hit-testing is turned off and back on beneath a pointer that is already still:
+        // the rects go stale for a tick — a geometry bump, or a widget re-reporting its
+        // layout — the window goes transparent, and when it becomes hit-testable again no
+        // message ever arrives, because the mouse has not moved. The page keeps whatever
+        // state it was left in and hover stays dead until the user jiggles the mouse.
+        //
+        // Which is precisely the reported symptom: hover, then a second or so later the
+        // tile drops back to its resting state with the cursor still sitting on it.
+        //
+        // One synthesised move on the entering edge fixes it, and only on that edge: a
+        // move every tick would fight the user's own input and re-trigger click handlers.
+        if (over is not null && wasClickThrough)
+            _host.SendMouse(Win32.WM_MOUSEMOVE, 0, (nint)((client.Y << 16) | (client.X & 0xFFFF)));
     }
 
     /// <summary>
