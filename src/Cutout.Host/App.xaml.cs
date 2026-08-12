@@ -169,6 +169,21 @@ public partial class App : Application
         _singleInstance = new Mutex(true, @"Local\Cutout.Host.SingleInstance", out var isFirst);
         if (!isFirst)
         {
+            // Hand the intent to the instance that is already running rather than refusing.
+            //
+            // Launching an app that is already open means "show me it", and for something
+            // that lives in the tray the thing to show is Settings. Telling the user to go
+            // and find a tray icon is an answer to a question nobody asked — worse, the
+            // dialog opens on the primary display, which is the one place a panel app should
+            // never put something the user has to dismiss.
+            if (Signal(ShowSettingsEvent))
+            {
+                Shutdown(0);
+                return;
+            }
+
+            // Only if the running instance cannot be reached, which should not happen: the
+            // mutex it holds and the event it waits on are created together.
             MessageBox.Show(
                 "Monitorly is already running. Check the system tray.",
                 "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -190,6 +205,75 @@ public partial class App : Application
             OpenSettingsOnStart = args.Contains("--settings", StringComparer.OrdinalIgnoreCase)
         };
         _host.Start();
+
+        ListenForSecondLaunch();
+    }
+
+    /// <summary>
+    /// Named in the Local namespace, so it is per-session: two users logged in at once each
+    /// get their own panel and neither can reach the other's.
+    /// </summary>
+    private const string ShowSettingsEvent = @"Local\Cutout.Host.ShowSettings";
+
+    private EventWaitHandle? _showSettings;
+
+    /// <summary>
+    /// Opens Settings when another launch of the app asks us to.
+    ///
+    /// An event rather than a pipe or a broadcast window message. There is nothing to send
+    /// beyond "you were launched again", the Local namespace already scopes it to this
+    /// session, and a message-only window — which is what this app's other native window is
+    /// — cannot receive a broadcast at all.
+    /// </summary>
+    private void ListenForSecondLaunch()
+    {
+        try
+        {
+            _showSettings = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSettingsEvent);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not listen for a second launch: {ex.Message}");
+            return;
+        }
+
+        var listener = new Thread(() =>
+        {
+            while (true)
+            {
+                try
+                {
+                    _showSettings.WaitOne();
+                    Dispatcher.BeginInvoke(() => _host?.OpenSettings());
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"Second-launch listener stopped: {ex.Message}");
+                    return;
+                }
+            }
+        })
+        {
+            // Background, so this never keeps the process alive after the tray's Exit.
+            IsBackground = true,
+            Name = "cutout-second-launch"
+        };
+
+        listener.Start();
+    }
+
+    private static bool Signal(string name)
+    {
+        try
+        {
+            if (!EventWaitHandle.TryOpenExisting(name, out var handle)) return false;
+            using (handle) return handle.Set();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not reach the running instance: {ex.Message}");
+            return false;
+        }
     }
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

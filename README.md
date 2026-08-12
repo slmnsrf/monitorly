@@ -224,7 +224,6 @@ Stated up front rather than buried:
   fail loudly, it reports plausible temperatures. AIDA64 is supported instead because
   FinalWire publish their format
 - Binaries ship unsigned unless you sign them yourself
-- Hover detail on a tile can drop while the pointer is still over it — under investigation
 
 ---
 
