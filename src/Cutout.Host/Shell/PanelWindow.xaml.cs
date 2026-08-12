@@ -147,17 +147,37 @@ public partial class PanelWindow : Window
     /// </summary>
     private string BuildThemeJson() => System.Text.Json.JsonSerializer.Serialize(new
     {
-        ink = _activeTheme?.Ink.ToString(),
-        inkDim = _activeTheme?.InkDim.ToString(),
-        surface = _activeTheme?.Surface.ToString(),
-        edge = _activeTheme?.SurfaceEdge.ToString(),
-        accent = _activeTheme?.Accent.ToString(),
-        ok = _activeTheme?.Ok.ToString(),
-        warn = _activeTheme?.Warn.ToString(),
-        critical = _activeTheme?.Critical.ToString(),
-        meterTrack = _activeTheme?.MeterTrack.ToString(),
+        ink = Css(_activeTheme?.Ink),
+        inkDim = Css(_activeTheme?.InkDim),
+        surface = Css(_activeTheme?.Surface),
+        edge = Css(_activeTheme?.SurfaceEdge),
+        accent = Css(_activeTheme?.Accent),
+        ok = Css(_activeTheme?.Ok),
+        warn = Css(_activeTheme?.Warn),
+        critical = Css(_activeTheme?.Critical),
+        meterTrack = Css(_activeTheme?.MeterTrack),
         uppercaseLabels = _activeTheme?.UppercaseLabels ?? true,
     });
+
+    /// <summary>
+    /// A WPF colour as CSS.
+    ///
+    /// <c>Color.ToString()</c> gives <c>#AARRGGBB</c>. CSS reads eight hex digits as
+    /// <c>#RRGGBBAA</c> — the same characters, a different meaning. Passing one straight
+    /// through turned the fluent surface <c>#33FFFFFF</c>, a barely-there white, into
+    /// <c>rgb(51, 255, 255)</c>: the entire band came up cyan. Every other template was
+    /// equally wrong in its own direction, which is worse than the obvious failure, because
+    /// a plausible-looking wrong colour reads as a design choice.
+    /// </summary>
+    private static string? Css(System.Windows.Media.Color? colour)
+    {
+        if (colour is not { } c) return null;
+
+        return c.A == 255
+            ? $"#{c.R:X2}{c.G:X2}{c.B:X2}"
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                            $"rgba({c.R},{c.G},{c.B},{c.A / 255.0:0.###})");
+    }
 
     /// <summary>
     /// Recomputes presentation variants for the current geometry. Called on template
