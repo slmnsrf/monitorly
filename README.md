@@ -14,7 +14,7 @@ stays out of Alt+Tab and the taskbar.
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](#build-from-source)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-157%20passing-22C55E)](#build-from-source)
+[![Tests](https://img.shields.io/badge/tests-188%20passing-22C55E)](#build-from-source)
 
 <br/>
 
@@ -56,7 +56,7 @@ covers it, and nothing ever has to be moved out of the way.
 | **Grid layouts** | 1–8 cells, per-cell width, alignment, optional frames |
 | **Images and video** | A cell can hold your own pictures, a GIF or a looping video |
 | **Ambient animations** | Eleven slow, continuous canvas presets, drawn in your accent colour |
-| **Live weather** | Animated sky driven by WMO codes, via Open-Meteo — no API key, no account |
+| **Live weather** | Animated sky driven by WMO codes, via Open-Meteo. Search for your city in Settings; no API key, no account |
 | **Clickable** | Click a tile for history, source address and contextual actions |
 | **Any JSON API** | Point it at a URL, extract with a path, get a value you can put on the band |
 

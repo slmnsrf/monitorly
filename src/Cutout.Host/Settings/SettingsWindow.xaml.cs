@@ -266,6 +266,7 @@ public partial class SettingsWindow : Window
         {
             PanelsHost.Children.Add(BuildPlacementCard(panel));
             PanelsHost.Children.Add(BuildLayoutCard(panel));
+            if (BuildWeatherCard() is { } weather) PanelsHost.Children.Add(weather);
             PanelsHost.Children.Add(BuildAppearanceCard(panel));
             PanelsHost.Children.Add(BuildBehaviourCard(panel));
         }
@@ -585,6 +586,173 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
+    /// The HTTP source this cell reads, if its location can be moved. Null for everything
+    /// else, which is most cells.
+    /// </summary>
+    private string? MovableSourceFor(WidgetInstance widget)
+    {
+        if (!widget.Inputs.TryGetValue("value", out var bound) ||
+            !bound.StartsWith("http:", StringComparison.OrdinalIgnoreCase)) return null;
+
+        // "http:weather.temp" — the source name is between the scheme and the first dot.
+        var path = bound["http:".Length..];
+        var dot = path.IndexOf('.');
+        var name = dot < 0 ? path : path[..dot];
+
+        return _host.Config.Current.Providers.Http.Sources.TryGetValue(name, out var source) &&
+               WeatherLocation.IsMovable(source)
+            ? name
+            : null;
+    }
+
+    /// <summary>
+    /// Where the weather is for. Absent entirely when no source carries coordinates.
+    ///
+    /// The location lives in a URL — that is what an HTTP source is — so before this the
+    /// only way to change it was to hand-edit a query string in config.json and know which
+    /// of the two numbers was which. The seeded coordinates were never a guess at where
+    /// anyone was; they were the coordinates of the machine this was written on, which is
+    /// how a fresh install ended up reporting the weather in Istanbul.
+    /// </summary>
+    private Border? BuildWeatherCard()
+    {
+        var sources = _host.Config.Current.Providers.Http.Sources
+            .Where(s => WeatherLocation.IsMovable(s.Value))
+            .ToList();
+
+        if (sources.Count == 0) return null;
+
+        var card = NewCard();
+        var stack = (StackPanel)card.Child;
+
+        stack.Children.Add(new TextBlock { Text = "Weather location", Style = (Style)FindResource("Section") });
+        stack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 0, 0, 14),
+            Text = sources.Count == 1
+                ? "Where the forecast is for. Right-clicking the weather cell above does the same thing."
+                : "Every source that takes coordinates. Right-clicking a cell above changes the one it reads."
+        });
+
+        foreach (var (name, source) in sources)
+        {
+            var coordinates = WeatherLocation.Read(source);
+
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+
+            var change = new Button { Content = "Change…", Width = 96, Margin = new Thickness(10, 0, 0, 0) };
+            change.Click += (_, _) => ChangeWeatherLocation(name);
+            DockPanel.SetDock(change, Dock.Right);
+            row.Children.Add(change);
+
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock
+            {
+                Text = LocationLabel(name) ?? name,
+                FontSize = 13,
+                Foreground = (Brush)FindResource("Ink")
+            });
+            text.Children.Add(new TextBlock
+            {
+                Style = (Style)FindResource("Mono"),
+                FontSize = 10.5,
+                Margin = new Thickness(0, 2, 0, 0),
+                Text = coordinates is { } c
+                    ? $"{c.Latitude:0.####}, {c.Longitude:0.####}"
+                    : "no coordinates in the URL"
+            });
+
+            row.Children.Add(text);
+            stack.Children.Add(row);
+        }
+
+        return card;
+    }
+
+    /// <summary>
+    /// What to call the place, taken from the label on a cell that reads this source.
+    ///
+    /// There is nowhere else to keep it: an HTTP source stores a URL, and coordinates do not
+    /// reverse into a name without asking the network again. The label is what the user sees
+    /// on the band anyway, so it is the honest answer to "where is this".
+    /// </summary>
+    private string? LocationLabel(string sourceName)
+    {
+        var prefix = $"http:{sourceName}.";
+
+        foreach (var panel in _host.Config.Current.Panels)
+        {
+            foreach (var cell in panel.Widgets)
+            {
+                if (!cell.Inputs.TryGetValue("value", out var bound) ||
+                    !bound.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                if (cell.GetString("label") is { Length: > 0 } label) return label;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Asks for a place and points the source at it, renaming every cell that reads it.
+    ///
+    /// Renaming matters more than it sounds: the label is the only thing on the band that
+    /// says where the weather is, so moving the coordinates and leaving "ISTANBUL" over them
+    /// would produce a tile that is confidently wrong about a fact the user just changed.
+    /// </summary>
+    private void ChangeWeatherLocation(string sourceName)
+    {
+        if (!_host.Config.Current.Providers.Http.Sources.TryGetValue(sourceName, out var source))
+        {
+            Status($"There is no source called {sourceName} any more.");
+            return;
+        }
+
+        var dialog = new LocationWindow(LocationLabel(sourceName), Resources) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.Chosen is not { } place) return;
+
+        try
+        {
+            var config = _host.Config.Current;
+
+            if (!config.Providers.Http.Sources.TryGetValue(sourceName, out var live))
+            {
+                Status($"There is no source called {sourceName} any more.");
+                return;
+            }
+
+            WeatherLocation.MoveTo(live, place);
+
+            var prefix = $"http:{sourceName}.";
+            foreach (var panel in config.Panels)
+            {
+                foreach (var cell in panel.Widgets)
+                {
+                    if (!cell.Inputs.TryGetValue("value", out var bound) ||
+                        !bound.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    cell.Settings["label"] = System.Text.Json.JsonSerializer.SerializeToElement(place.Name);
+                }
+            }
+
+            _host.Config.Save(config);
+            _host.ReloadNow();
+
+            // The forecast interval is ten minutes, so the tile keeps the old reading until
+            // the next poll. Saying so stops it reading as a change that did not take.
+            Status($"Weather set to {place.Full}. The reading updates on the next fetch.");
+            RebuildAll();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Changing the weather location failed", ex);
+            Status($"Could not save that: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// Column widths for the cell table, defined once.
     ///
     /// The heading and the rows read from the same array because the previous version had
@@ -660,6 +828,18 @@ public partial class SettingsWindow : Window
 
         var cellId = widget.InstanceId;
         picker.Chosen += (_, content) => ApplyCellContent(cellId, content);
+
+        // Right-click acts on whatever this particular cell reads, which for a weather cell
+        // is where the weather is. Only offered when there is something to change, so the
+        // menu never appears empty.
+        if (MovableSourceFor(widget) is { } sourceName)
+        {
+            var menu = new ContextMenu();
+            var item = new MenuItem { Header = "Change location…" };
+            item.Click += (_, _) => ChangeWeatherLocation(sourceName);
+            menu.Items.Add(item);
+            picker.ContextMenu = menu;
+        }
 
         Grid.SetColumn(picker, 1);
         grid.Children.Add(picker);

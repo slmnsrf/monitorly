@@ -81,6 +81,7 @@ public sealed class AppHost : IAsyncDisposable
 
         var config = load.Config!;
 
+        _providerFingerprint = FingerprintProviders(config);
         StartProviders(config);
         BuildPanels(config);
 
@@ -399,9 +400,75 @@ public sealed class AppHost : IAsyncDisposable
     /// are rebuilt, because rebuilding an AppBar churns the work area and every open
     /// window resizes twice.
     /// </summary>
+    /// <summary>
+    /// What the providers section says, so a reload can tell whether any of it changed.
+    /// </summary>
+    private string _providerFingerprint = "";
+
+    private static string FingerprintProviders(CutoutConfig config) =>
+        System.Text.Json.JsonSerializer.Serialize(config.Providers, CutoutConfig.JsonOptions);
+
+    private bool _restartingProviders;
+
+    /// <summary>
+    /// Rebuilds the provider hub after its configuration changed.
+    ///
+    /// Nothing did this. Providers were constructed once at startup and a reload only ever
+    /// reconciled panels, so editing a source — the weather URL being the obvious one, since
+    /// changing your location <i>is</i> editing that URL — did nothing at all, while the
+    /// tray and the settings window both reported the reload had succeeded. Silently
+    /// ignoring an edit is worse than refusing it.
+    ///
+    /// The old hub is disposed before the new one exists rather than alongside it. Two
+    /// sensor providers open the same process-wide hardware library, and overlapping them
+    /// would contend the ISA-bus mutex against ourselves.
+    /// </summary>
+    private async Task RestartProvidersAsync(CutoutConfig config)
+    {
+        if (_restartingProviders || _disposed) return;
+        _restartingProviders = true;
+
+        try
+        {
+            if (_hub is { } old)
+            {
+                _hub = null;
+                old.ValuesChanged -= OnValuesChanged;
+                await old.DisposeAsync();
+            }
+
+            if (_disposed) return;
+
+            StartProviders(config);
+            RebuildCatalogAndReseed();
+            Log.Info("Providers restarted from reloaded config.");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Restarting providers after a config reload failed", ex);
+            _tray?.ShowMessage("Data sources not reloaded",
+                "The panel is still running the previous data sources. See the log.");
+        }
+        finally
+        {
+            _restartingProviders = false;
+        }
+    }
+
     private void ApplyReloadedConfig(CutoutConfig config)
     {
         var monitors = MonitorResolver.Enumerate();
+
+        // Providers first: a panel rebuilt below binds against the hub, and rebuilding it
+        // afterwards would leave every tile seeded from the hub that is about to be thrown
+        // away.
+        var providers = FingerprintProviders(config);
+        if (providers != _providerFingerprint)
+        {
+            _providerFingerprint = providers;
+            _ = RestartProvidersAsync(config);
+        }
+
         var incoming = config.Panels.ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
 
         foreach (var removedId in _panels.Keys.Except(incoming.Keys, StringComparer.OrdinalIgnoreCase).ToList())
