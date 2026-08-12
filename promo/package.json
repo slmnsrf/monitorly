@@ -2,7 +2,7 @@
   "name": "monitorly-promo",
   "version": "1.0.0",
   "private": true,
-  "description": "The explainer video on the README, built with Remotion and cut to a generated voiceover.",
+  "description": "The explainer video on the README, built with Remotion. Typography-led, no voiceover.",
   "scripts": {
     "studio": "remotion studio",
     "render": "remotion render Explainer out/monitorly-30s.mp4 --codec=h264 --crf=19"

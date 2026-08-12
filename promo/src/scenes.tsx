@@ -1,218 +1,139 @@
 import React from 'react';
-import { Img, interpolate, staticFile, useCurrentFrame } from 'remotion';
-import { C, F } from './theme';
-import { Beat, Bg, Gadget, Headline, Monitor, Win, ease, useIn, usePop } from './parts';
+import { Img, staticFile, useCurrentFrame } from 'remotion';
+import { Beat, Bg, Caption, Readout, Slab, ease, useIn, usePop } from './parts';
+import { C, COND, F, H, LINE_Y, W } from './theme';
 
 /**
- * The desk: two landscape screens and a pivot.
+ * The scenes, one per beat. The video frame is the monitor: there are no drawn desks and
+ * no vector screens, only typography being subjected to — and then protected by — the
+ * mechanics the app is about. Scenes that share furniture (the slabs, the readout, the
+ * maximized window) place it at identical coordinates so the cuts between them read as one
+ * continuous shot.
  *
- * Not a generic pair of monitors. The band lives on a portrait screen turned on its side,
- * which is both what the app is for and what makes the argument legible — a strip across the
- * top of a tall screen is obviously a strip, where the same strip on a wide screen looks like
- * a toolbar. The two landscape screens are there to be the work: the thing you are actually
- * doing, that the band is not allowed to interrupt.
- *
- * Screen bottoms share a baseline, because real monitors sit on a real desk. The geometry is
- * defined once and never moves between scenes — the whole claim is that one strip of one
- * screen stays exactly where it is, and a desk that drifts a few pixels per cut argues
- * against it before the narration gets going.
+ * The reserved strip itself is NOT rendered here. It lives in Root.tsx, outside the beat
+ * sequences, because from the moment the line draws it belongs to no scene — nothing a
+ * scene draws can cover it. The composition enforces the product's rule.
  */
-const BASE = 620;
 
-const LEFT = { w: 500, h: 313, x: 162 };
-const MAIN = { w: 700, h: 437, x: 710 };
-const PIVOT = { w: 300, h: 530, x: 1458 };
+// Where the giant readout lives in beats 1–3. Shared so the cuts are invisible.
+const READOUT = { left: 150, top: 205 } as const;
 
-const desk = {
-  left: { ...LEFT, y: BASE - LEFT.h },
-  main: { ...MAIN, y: BASE - MAIN.h },
-  pivot: { ...PIVOT, y: BASE - PIVOT.h },
-};
+// Where the two burying slabs end up in beat 2, and stay for beat 3.
+const SLAB_A = { x: 520, y: 92, w: 1400, h: 952 } as const;
+const SLAB_B = { x: -30, y: 150, w: 1260, h: 930 } as const;
 
-/** The pivot screen alone, filling the frame, for the two scenes that are about the band. */
-const CLOSE = { x: 1120, y: 90, w: 470, h: 830 };
+/* ------------------------------------------------------------------ 1 · readout */
 
-/** The band's height for a screen of this width, at the screenshot's own aspect ratio. */
-const bandFor = (width: number) => Math.round((width * 160) / 1080);
-
-/**
- * The real band, drawn across the top of whichever screen it is placed in.
- *
- * The height is passed in rather than fixed, because the screen is not the same size in every
- * scene — and a band drawn at one height while the desktop below it starts at another leaves a
- * strip of nothing between them, which is precisely the seam the app does not have.
- */
-const Band: React.FC<{ height: number; opacity?: number }> = ({ height, opacity = 1 }) => (
-  <Img
-    src={staticFile('shots/band.png')}
-    style={{ width: '100%', height, objectFit: 'cover', display: 'block', opacity }}
-  />
-);
-
-/** What is on the two landscape screens, and never changes: the work. */
-const Work: React.FC = () => (
-  <>
-    <Monitor {...desk.left}>
-      <Win x={22} y={22} w={LEFT.w - 44} h={LEFT.h - 44} title="reference" lines={7} />
-    </Monitor>
-    <Monitor {...desk.main}>
-      <Win x={26} y={26} w={MAIN.w - 52} h={MAIN.h - 52} title="whatever you were doing" lines={9} />
-    </Monitor>
-  </>
-);
-
-/**
- * A slow push toward the pivot screen across a scene.
- *
- * Vox-ish, and it earns its place: the desk has three screens and the video is only about one
- * of them, so the frame closes in on the one that matters instead of leaving the viewer to
- * find it. Scaled about the pivot screen's centre so nothing appears to slide.
- */
-const push = (frame: number, from: number, to: number, over = 120) => {
-  const k = interpolate(frame, [0, over], [from, to], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: (t) => 1 - Math.pow(1 - t, 2.6),
-  });
-
-  const cx = desk.pivot.x + PIVOT.w / 2;
-  const cy = desk.pivot.y + PIVOT.h / 2;
-  return { transform: `scale(${k})`, transformOrigin: `${cx}px ${cy}px` };
-};
-
-// ───────────────────────────────────────────────────────────────────── 1. the setup
-
-export const SceneDesks: React.FC<Beat> = ({ text, sub }) => {
+const SceneReadout: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
-  const arrive = useIn(0, 13);
-  const gadget = usePop(10, 150);
+  const settle = ease(frame, 0, 40);
 
   return (
     <Bg>
-      <div style={{ opacity: arrive, ...push(frame, 1, 1.035, 84) }}>
-        <Work />
-        <Monitor {...desk.pivot}>
-          <Gadget x={PIVOT.w / 2 - 89} y={40} opacity={gadget} scale={0.86 + gadget * 0.14} />
-        </Monitor>
+      <div
+        style={{
+          position: 'absolute',
+          ...READOUT,
+          transform: `scale(${1.025 - settle * 0.025})`,
+          transformOrigin: 'left top',
+          opacity: ease(frame, 0, 8),
+        }}
+      >
+        <Readout frame={frame} />
       </div>
-      <Headline text={text} sub={sub} />
+      <Caption text={text} sub={sub} delay={16} />
     </Bg>
   );
 };
 
-// ───────────────────────────────────────────────────────────────── 2. and it is gone
+/* ------------------------------------------------------------------- 2 · buried */
 
-export const SceneBuried: React.FC<Beat> = ({ text, sub }) => {
+const SceneBuried: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
-
-  // Late, and deliberately. The gadget has to be seen before it is buried, or the shot is
-  // just a window arriving.
-  const slide = interpolate(frame, [10, 30], [PIVOT.h, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: (t) => 1 - Math.pow(1 - t, 4),
-  });
+  const inA = ease(frame, 8, 18);
+  const inB = ease(frame, 36, 20);
 
   return (
     <Bg>
-      <div style={push(frame, 1.035, 1.07, 78)}>
-        <Work />
-        <Monitor {...desk.pivot}>
-          <Gadget x={PIVOT.w / 2 - 89} y={40} z={1} />
-          {/* Full-bleed, because that is what happens: nobody opens a small window on the
-              screen they were using to watch something. */}
-          <div style={{ position: 'absolute', inset: 0, transform: `translateY(${slide}px)`, zIndex: 4 }}>
-            <Win x={0} y={0} w={PIVOT.w} h={PIVOT.h} title="anything else" lines={12} shadow />
-          </div>
-        </Monitor>
+      <div style={{ position: 'absolute', ...READOUT, zIndex: 1 }}>
+        <Readout frame={frame + 90} />
       </div>
-      <Headline text={text} sub={sub} />
+
+      <Slab
+        word="email"
+        tone={C.slab2}
+        z={2}
+        x={SLAB_A.x + (1 - inA) * (W - SLAB_A.x + 40)}
+        y={SLAB_A.y}
+        w={SLAB_A.w}
+        h={SLAB_A.h}
+        wordSize={260}
+      />
+      <Slab
+        word="browser"
+        tone={C.slab1}
+        z={3}
+        x={SLAB_B.x - (1 - inB) * (SLAB_B.w + 60)}
+        y={SLAB_B.y + (1 - inB) * 120}
+        w={SLAB_B.w}
+        h={SLAB_B.h}
+        wordSize={250}
+      />
+
+      <Caption text={text} sub={sub} delay={14} />
     </Bg>
   );
 };
 
-// ──────────────────────────────────────────────────────────── 3. now it is in the way
+/* ------------------------------------------------------------------- 3 · pinned */
 
-export const SceneOnTop: React.FC<Beat> = ({ text, sub }) => {
+const ScenePinned: React.FC<Beat> = ({ text, sub }) => {
   const frame = useCurrentFrame();
+  const pop = usePop(4, 26);
 
-  // Both halves of the line, in order: the window arrives and buries it, then it comes back
-  // pinned on top. Narrating "it's gone -- pin it on top" over a shot that only ever shows
-  // the second half asks the viewer to take the first half on trust.
-  const slide = interpolate(frame, [2, 20], [PIVOT.h, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: (t) => 1 - Math.pow(1 - t, 4),
-  });
-
-  const pop = usePop(32, 150);
-
-  // A small unsettled drift. It is on top of everything and it never quite belongs.
-  const drift = Math.sin(frame / 9) * 2.5;
+  // The z-order battle. You pin the monitor in front, a window comes back in front of it,
+  // you put it in front again — and when it wins, it is sitting on your work.
+  const panelInFront = frame < 38 || frame >= 50;
 
   return (
     <Bg>
-      <div style={push(frame, 1.07, 1.105, 84)}>
-        <Work />
-        <Monitor {...desk.pivot} glow={pop > 0.05 ? C.warmGlow : undefined}>
-          <Gadget x={PIVOT.w / 2 - 89} y={40} z={1} opacity={1 - pop} />
-          <div style={{ position: 'absolute', inset: 0, transform: `translateY(${slide}px)`, zIndex: 4 }}>
-            <Win x={0} y={0} w={PIVOT.w} h={PIVOT.h} title="anything else" lines={12} shadow />
-          </div>
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              zIndex: 9,
-              transform: `translateY(${drift}px) scale(${0.9 + pop * 0.1})`,
-            }}
-          >
-            <Gadget x={PIVOT.w / 2 - 89} y={186} z={9} lit opacity={pop} />
-          </div>
-        </Monitor>
+      <Slab word="email" tone={C.slab2} z={2} {...SLAB_A} wordSize={260} />
+      <Slab word="browser" tone={C.slab1} z={3} {...SLAB_B} wordSize={250} />
+
+      <div
+        style={{
+          position: 'absolute',
+          left: 210,
+          top: 240,
+          zIndex: panelInFront ? 10 : 2,
+          opacity: ease(frame, 4, 8),
+          transform: `scale(${0.62 * (0.9 + 0.1 * pop)})`,
+          transformOrigin: 'left top',
+        }}
+      >
+        <Readout frame={frame + 174} panel />
       </div>
-      <Headline text={text} sub={sub} />
+
+      <Caption text={text} sub={sub} delay={8} />
     </Bg>
   );
 };
 
-// ─────────────────────────────────────────────────────────────────── 4. the diagnosis
+/* ------------------------------------------------------------------- 4 · thesis */
 
-export const SceneInsight: React.FC<Beat> = ({ text, sub }) => {
+const SceneThesis: React.FC<Beat> = ({ sub }) => {
   const frame = useCurrentFrame();
+  const inWindows = ease(frame, 0, 16);
+  const inOverlap = ease(frame, 10, 20);
+  const inSub = ease(frame, 48, 16);
 
-  return (
-    <Bg>
-      {[0, 1, 2, 3].map((i) => {
-        const t = ease(frame, i * 4, 13);
-        return (
-          <div key={i} style={{ opacity: t * 0.92, transform: `translate(${(1 - t) * 44}px, 0)` }}>
-            <Win
-              x={520 + i * 84}
-              y={236 + i * 60}
-              w={660}
-              h={330}
-              tint={i === 3 ? '#1D2230' : C.surface}
-              title={['inbox', 'browser', 'editor', 'the monitor you wanted'][i]}
-              lines={6}
-              z={i}
-            />
-          </div>
-        );
-      })}
-
-      {/* The line used to be printed twice — once here and once in the caption. With the
-          voiceover gone the headline *is* the line, so this scene only draws the picture. */}
-      <Headline text={text} sub={sub} />
-    </Bg>
-  );
-};
-
-// ──────────────────────────────────────────────────────────────────────── 5. the turn
-
-export const SceneTurn: React.FC<Beat> = ({ text, sub }) => {
-  const frame = useCurrentFrame();
-  const logo = usePop(0, 130);
+  const giant: React.CSSProperties = {
+    ...COND,
+    fontSize: 380,
+    lineHeight: 0.86,
+    letterSpacing: 2,
+    whiteSpace: 'nowrap',
+  };
 
   return (
     <Bg>
@@ -224,260 +145,77 @@ export const SceneTurn: React.FC<Beat> = ({ text, sub }) => {
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 34,
-          paddingBottom: 110,
+          paddingBottom: 130,
         }}
       >
-        {/*
-          The pivot of the whole film, and it was a small logo on an empty frame. A ring
-          leaves the mark and keeps going past it — the one moment the video is allowed to
-          be a little theatrical, because it is the sentence everything before it was for.
-        */}
-        <div style={{ position: 'relative', display: 'grid', placeItems: 'center' }}>
-          {[0, 1].map((i) => {
-            const r = ease(frame, 4 + i * 9, 46);
-            return (
-              <div
-                key={i}
-                style={{
-                  position: 'absolute',
-                  width: 260,
-                  height: 260,
-                  borderRadius: '50%',
-                  border: `2px solid ${C.accent}`,
-                  opacity: (1 - r) * 0.42,
-                  transform: `scale(${0.55 + r * 1.5})`,
-                }}
-              />
-            );
-          })}
-
-          <Img
-            src={staticFile('shots/icon.png')}
-            style={{
-              width: 232,
-              height: 232,
-              opacity: logo,
-              transform: `scale(${0.66 + logo * 0.34})`,
-              filter: `drop-shadow(0 0 70px ${C.accentGlow})`,
-            }}
-          />
-        </div>
-      </div>
-      <Headline text={text} sub={sub} />
-    </Bg>
-  );
-};
-
-// ─────────────────────────────────────────────────────────────────── 6. the mechanism
-
-export const SceneMechanism: React.FC<Beat> = ({ text, sub }) => {
-  const frame = useCurrentFrame();
-
-  // The strip is carved out: the desktop shrinks and the band takes exactly what it gave up.
-  const carve = interpolate(frame, [4, 28], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: (t) => 1 - Math.pow(1 - t, 3),
-  });
-
-  const bandH = bandFor(CLOSE.w) * carve;
-
-  return (
-    <Bg>
-      <Monitor {...CLOSE} glow={carve > 0.4 ? C.accentGlow : undefined}>
-        <Band height={bandH} opacity={carve} />
-        <div style={{ position: 'absolute', top: bandH, left: 0, right: 0, bottom: 0 }}>
-          <Win x={20} y={20} w={CLOSE.w - 40} h={CLOSE.h - bandH - 40} title="desktop" lines={14} />
-        </div>
-
-        {/* Where the desktop now ends. */}
+        {/* The word WINDOWS, as an outline — a frame with nothing inside, like a window. */}
         <div
           style={{
-            position: 'absolute',
-            top: bandH,
-            left: 0,
-            right: 0,
-            height: 2,
-            background: `repeating-linear-gradient(90deg, ${C.accent} 0 10px, transparent 10px 20px)`,
-            opacity: carve,
+            ...giant,
+            color: 'transparent',
+            WebkitTextStroke: `3px ${C.ink}`,
+            opacity: inWindows,
+            transform: `translate(-110px, ${(1 - inWindows) * -30}px)`,
           }}
-        />
-      </Monitor>
+        >
+          WINDOWS
+        </div>
 
-      {/*
-        There was an "SHAppBarMessage" callout here. It is the honest name of the API and it
-        means nothing whatsoever to the person this video is for — a Win32 message name in a
-        thirty-second explainer is showing off, not explaining. The comparison to the taskbar
-        does the same work in words anyone already knows, and it lives in the line now.
-      */}
-      <Headline text={text} sub={sub} />
-    </Bg>
-  );
-};
-
-// ────────────────────────────────────────────────────────────────────── 7. the payoff
-
-export const ScenePayoff: React.FC<Beat> = ({ text, sub }) => {
-  const frame = useCurrentFrame();
-  const bandH = bandFor(CLOSE.w);
-
-  // A window maximizes -- and stops.
-  const grow = interpolate(frame, [4, 24], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: (t) => 1 - Math.pow(1 - t, 4),
-  });
-
-  const wx = interpolate(grow, [0, 1], [110, 0]);
-  const wy = interpolate(grow, [0, 1], [430, bandH]);
-  const ww = interpolate(grow, [0, 1], [250, CLOSE.w]);
-  const wh = interpolate(grow, [0, 1], [260, CLOSE.h - bandH]);
-
-  // Always evaluated. Gating the hook on `grow` would change the hook count between frames.
-  const thud = ease(frame, 26, 8) * (grow > 0.98 ? 1 : 0);
-
-  return (
-    <Bg>
-      <Monitor {...CLOSE} glow={C.accentGlow}>
-        <Band height={bandH} />
-        <Win x={wx} y={wy} w={ww} h={wh} title="maximized" lines={14} z={2} />
-        {/* The line it stopped at, flashed once on arrival. */}
+        {/* The word OVERLAP, doing it. The knockout copy underneath erases the outline
+            where the solid letters cross it, so the occlusion is real, not implied. */}
         <div
           style={{
-            position: 'absolute',
-            top: bandH,
-            left: 0,
-            right: 0,
-            height: 3,
-            background: C.accent,
-            opacity: thud * 0.9,
-            zIndex: 3,
+            position: 'relative',
+            marginTop: -238,
+            opacity: inOverlap,
+            transform: `translateX(${110 + (1 - inOverlap) * 340}px)`,
           }}
-        />
-      </Monitor>
-
-      <div style={{ position: 'absolute', left: 210, top: 350, width: 460 }}>
-        {['Nothing covers it.', 'Nothing has to move.', 'It never takes focus.'].map((line, i) => (
+        >
           <div
-            key={line}
             style={{
-              fontFamily: F.display,
-              fontSize: 38,
-              fontWeight: 600,
-              letterSpacing: -0.8,
-              color: i === 0 ? C.ink : C.inkDim,
-              marginBottom: 18,
-              opacity: ease(frame, 8 + i * 7, 11),
+              ...giant,
+              position: 'absolute',
+              inset: 0,
+              color: C.bg,
+              WebkitTextStroke: `18px ${C.bg}`,
             }}
           >
-            {line}
+            OVERLAP
           </div>
-        ))}
-      </div>
+          <div style={{ ...giant, position: 'relative', color: C.ink }}>OVERLAP</div>
+        </div>
 
-      <Headline text={text} sub={sub} />
-    </Bg>
-  );
-};
-
-// ──────────────────────────────────────────────────────────────────── 8. what is in it
-
-export const SceneContents: React.FC<Beat> = ({ text, sub }) => {
-  const frame = useCurrentFrame();
-  const t = useIn(0, 24);
-
-  return (
-    <Bg>
-      <div
-        style={{
-          position: 'absolute',
-          left: 110,
-          right: 110,
-          top: 250,
-          opacity: t,
-          transform: `scale(${0.97 + t * 0.03})`,
-        }}
-      >
-        <Img
-          src={staticFile('shots/band.png')}
+        <div
           style={{
-            width: '100%',
-            display: 'block',
-            borderRadius: 10,
-            boxShadow: `0 0 90px ${C.accentGlow}, 0 30px 70px rgba(0,0,0,0.6)`,
+            marginTop: 64,
+            fontFamily: F.display,
+            fontWeight: 300,
+            fontSize: 42,
+            color: C.inkDim,
+            opacity: inSub,
+            transform: `translateY(${(1 - inSub) * 14}px)`,
           }}
-        />
+        >
+          {sub}
+        </div>
       </div>
-
-      {/* Labels over the cells they name, each dropping a tick onto the band. Positioned from
-          the cell's own share of the band's width rather than by eye. */}
-      {(
-        [
-          [0.115, 'Live weather', 12],
-          [0.33, 'Processor', 19],
-          [0.51, 'Graphics', 25],
-          [0.69, 'Memory', 31],
-          [0.885, 'Ambient', 37],
-        ] as const
-      ).map(([at, label, delay]) => {
-        const a = ease(frame, delay, 16);
-        return (
-          <div key={label} style={{ position: 'absolute', left: 110 + 1700 * at, top: 160, opacity: a }}>
-            <div
-              style={{
-                transform: 'translateX(-50%)',
-                fontFamily: F.text,
-                fontSize: 23,
-                color: C.ink,
-                whiteSpace: 'nowrap',
-                textAlign: 'center',
-              }}
-            >
-              {label}
-            </div>
-            <div
-              style={{
-                width: 2,
-                height: 62 * a,
-                margin: '10px auto 0',
-                background: `linear-gradient(${C.accent}, ${C.accentGlow})`,
-              }}
-            />
-          </div>
-        );
-      })}
-
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 566,
-          textAlign: 'center',
-          fontFamily: F.text,
-          fontSize: 25,
-          color: C.inkDim,
-          opacity: ease(frame, 30, 13),
-        }}
-      >
-        Temperatures · fan speeds · clock rates · disk · network
-      </div>
-
-      <Headline text={text} sub={sub} />
     </Bg>
   );
 };
 
-// ─────────────────────────────────────────────────────────────────── 9. write your own
+/* --------------------------------------------------------------------- 5 · turn */
 
-export const SceneExtend: React.FC<Beat> = ({ text, sub }) => {
+const SceneTurn: React.FC<Beat> = () => {
   const frame = useCurrentFrame();
-  const t = useIn(0, 22);
-  const code = [
-    ['cutout', '.onData', '(d => {'],
-    ['  value', '.textContent', ' = d.value;'],
-    ['});', '', ''],
+  const strike = ease(frame, 34, 14);
+  const dim = ease(frame, 46, 10);
+
+  const words: Array<{ t: string; struck?: boolean }> = [
+    { t: 'So' },
+    { t: 'Monitorly' },
+    { t: "isn't" },
+    { t: 'a', struck: true },
+    { t: 'window.', struck: true },
   ];
 
   return (
@@ -485,93 +223,337 @@ export const SceneExtend: React.FC<Beat> = ({ text, sub }) => {
       <div
         style={{
           position: 'absolute',
-          left: 300,
-          top: 250,
-          width: 1320,
-          borderRadius: 14,
-          background: C.surface,
-          border: `1px solid ${C.surfaceEdge}`,
-          boxShadow: '0 30px 80px rgba(0,0,0,0.6)',
-          overflow: 'hidden',
-          opacity: t,
-          transform: `translateY(${(1 - t) * 20}px)`,
+          inset: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingBottom: 110,
         }}
       >
         <div
           style={{
-            padding: '14px 22px',
-            borderBottom: `1px solid ${C.surfaceEdge}`,
-            fontFamily: F.mono,
-            fontSize: 19,
-            color: C.inkDim,
+            fontFamily: F.display,
+            fontWeight: 600,
+            fontSize: 116,
+            letterSpacing: -1,
+            whiteSpace: 'nowrap',
           }}
         >
-          widgets/my-widget/widget.js
+          {words.map((word, i) => {
+            const t = ease(frame, 2 + i * 4, 12);
+            return (
+              <span
+                key={word.t}
+                style={{
+                  display: 'inline-block',
+                  marginRight: '0.26em',
+                  opacity: t * (word.struck ? 1 - dim * 0.55 : 1),
+                  transform: `translateY(${(1 - t) * 24}px)`,
+                  fontWeight: word.t === 'Monitorly' ? 700 : 600,
+                  position: 'relative',
+                }}
+              >
+                {word.t}
+                {word.struck ? (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      left: word.t === 'a' ? '-6%' : '-2%',
+                      right: word.t === 'window.' ? '4%' : '-30%',
+                      top: '54%',
+                      height: 11,
+                      background: C.accent,
+                      boxShadow: `0 0 26px ${C.accentGlow}`,
+                      transform: `scaleX(${strike})`,
+                      transformOrigin: 'left center',
+                    }}
+                  />
+                ) : null}
+              </span>
+            );
+          })}
         </div>
-        <div style={{ padding: '34px 40px', fontFamily: F.mono, fontSize: 32, lineHeight: 1.75 }}>
-          {code.map((line, i) => (
-            <div key={i} style={{ opacity: ease(frame, 8 + i * 6, 10) }}>
-              <span style={{ color: C.accent }}>{line[0]}</span>
-              <span style={{ color: C.ink }}>{line[1]}</span>
-              <span style={{ color: C.inkDim }}>{line[2]}</span>
-            </div>
-          ))}
+      </div>
+    </Bg>
+  );
+};
+
+/* ------------------------------------------------------------------ 6 · reserve */
+
+const SceneReserve: React.FC<Beat> = ({ text, sub }) => {
+  const frame = useCurrentFrame();
+  const words = text.split(' ');
+  const inSub = ease(frame, 46, 16);
+  const inApi = ease(frame, 70, 14);
+
+  return (
+    <Bg>
+      <div style={{ position: 'absolute', left: 150, top: 330 }}>
+        <div
+          style={{
+            fontFamily: F.display,
+            fontWeight: 600,
+            fontSize: 96,
+            letterSpacing: -1,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {words.map((word, i) => {
+            const t = ease(frame, 6 + i * 4, 12);
+            return (
+              <span
+                key={`${word}-${i}`}
+                style={{
+                  display: 'inline-block',
+                  marginRight: '0.26em',
+                  opacity: t,
+                  transform: `translateY(${(1 - t) * 24}px)`,
+                  color: word === 'reserves' ? C.accent : C.ink,
+                }}
+              >
+                {word}
+              </span>
+            );
+          })}
         </div>
+        <div
+          style={{
+            marginTop: 30,
+            fontFamily: F.display,
+            fontWeight: 300,
+            fontSize: 44,
+            color: C.inkDim,
+            opacity: inSub,
+            transform: `translateY(${(1 - inSub) * 14}px)`,
+          }}
+        >
+          {sub}
+        </div>
+      </div>
+
+      {/* For the developers in the audience: the actual call. */}
+      <div
+        style={{
+          position: 'absolute',
+          right: 64,
+          top: LINE_Y - 52,
+          fontFamily: F.mono,
+          fontSize: 27,
+          color: C.accent,
+          opacity: inApi * 0.8,
+        }}
+      >
+        SHAppBarMessage · ABM_NEW
+      </div>
+    </Bg>
+  );
+};
+
+/* -------------------------------------------------------------------- 7 · slams */
+
+/** One window maximizing: full-size slab zooming from a small rect to fill everything
+ *  above the line, stopping dead. `at` is the frame the growth starts; impact is at+8. */
+const Maximizing: React.FC<{
+  at: number;
+  from: { x: number; y: number; s: number };
+  word: string;
+  tone: string;
+  z: number;
+}> = ({ at, from, word, tone, z }) => {
+  const frame = useCurrentFrame();
+  const grow = ease(frame, at, 8);
+  const appear = ease(frame, at - 8, 5);
+  const impact = Math.max(0, 1 - (frame - (at + 8)) / 10);
+  const flash = frame >= at + 8 ? impact : 0;
+
+  if (frame < at - 8) return null;
+
+  const x = from.x * (1 - grow);
+  const y = from.y * (1 - grow);
+  const s = from.s + (1 - from.s) * grow;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        width: W,
+        height: LINE_Y,
+        zIndex: z,
+        opacity: appear,
+        transform: `translate(${x}px, ${y}px) scale(${s})`,
+        transformOrigin: 'top left',
+        filter: flash > 0 ? `brightness(${1 + flash * 0.09})` : undefined,
+      }}
+    >
+      <Slab word={word} tone={tone} x={0} y={0} w={W} h={LINE_Y} wordSize={330} corner="tr" />
+    </div>
+  );
+};
+
+const SceneSlams: React.FC<Beat> = ({ text }) => (
+  <Bg>
+    <Maximizing at={14} from={{ x: 640, y: 250, s: 0.3 }} word="game" tone={C.slab3} z={2} />
+    <Maximizing at={44} from={{ x: 220, y: 140, s: 0.34 }} word="spreadsheet" tone={C.slab2} z={3} />
+    <Maximizing at={74} from={{ x: 950, y: 380, s: 0.28 }} word="code" tone={C.slab1} z={4} />
+    <Caption text={text} delay={2} bottom={216} />
+  </Bg>
+);
+
+/* ----------------------------------------------------------------- 8 · endshere */
+
+const SceneEndsHere: React.FC<Beat> = ({ sub }) => {
+  const frame = useCurrentFrame();
+  const lines = ['Windows now behaves', 'as if the screen ends'];
+  const land = ease(frame, 30, 10);
+  const inSub = ease(frame, 52, 14);
+
+  return (
+    <Bg>
+      {/* Beat 7's last window, exactly where it stopped. */}
+      <Slab word="code" tone={C.slab1} x={0} y={0} w={W} h={LINE_Y} wordSize={330} z={1} corner="tr" />
+
+      <div style={{ position: 'absolute', left: 150, top: 300, zIndex: 5 }}>
+        {lines.map((line, li) => (
+          <div
+            key={line}
+            style={{
+              fontFamily: F.display,
+              fontWeight: 350,
+              fontSize: 96,
+              letterSpacing: -1,
+              lineHeight: 1.22,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {line.split(' ').map((word, wi) => {
+              const t = ease(frame, 2 + li * 10 + wi * 3, 11);
+              return (
+                <span
+                  key={`${word}-${wi}`}
+                  style={{
+                    display: 'inline-block',
+                    marginRight: '0.27em',
+                    opacity: t,
+                    transform: `translateY(${(1 - t) * 20}px)`,
+                    textShadow: '0 3px 26px rgba(0,0,0,0.7)',
+                  }}
+                >
+                  {word}
+                </span>
+              );
+            })}
+          </div>
+        ))}
+
+        <div
+          style={{
+            marginTop: 34,
+            fontFamily: F.display,
+            fontWeight: 300,
+            fontSize: 40,
+            color: C.inkDim,
+            opacity: inSub,
+            transform: `translateY(${(1 - inSub) * 12}px)`,
+          }}
+        >
+          {sub}
+        </div>
+      </div>
+
+      {/* The word lands on the line the way the windows did. */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 150,
+          bottom: H - LINE_Y + 4,
+          zIndex: 5,
+          ...COND,
+          fontSize: 230,
+          lineHeight: 0.82,
+          color: C.accent,
+          opacity: land,
+          transform: `translateY(${(1 - land) * -70}px)`,
+          textShadow: `0 0 60px ${C.accentSoft}`,
+        }}
+      >
+        HERE.
+      </div>
+    </Bg>
+  );
+};
+
+/* ------------------------------------------------------------------- 9 · glance */
+
+const GLANCE_ROWS: string[][] = [
+  ['weather', 'CPU', 'GPU', 'memory'],
+  ['disk', 'network', 'any JSON API'],
+];
+
+const SceneGlance: React.FC<Beat> = ({ text, sub }) => {
+  const frame = useCurrentFrame();
+  const lift = ease(frame, 0, 16);
+
+  return (
+    <Bg>
+      {/* The maximized window from the previous beat gets out of the way — upward,
+          because downward stopped being possible eleven seconds ago. */}
+      <div style={{ position: 'absolute', inset: 0, transform: `translateY(${-lift * (LINE_Y + 60)}px)` }}>
+        <Slab word="code" tone={C.slab1} x={0} y={0} w={W} h={LINE_Y} wordSize={330} z={1} corner="tr" />
       </div>
 
       <div
         style={{
           position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 560,
-          textAlign: 'center',
-          fontFamily: F.text,
-          fontSize: 27,
-          color: C.inkDim,
-          opacity: ease(frame, 30, 13),
+          left: 150,
+          top: 250,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 46,
         }}
       >
-        Ten of them ship with it. Copy the closest one.
-      </div>
-
-      <Headline text={text} sub={sub} />
-    </Bg>
-  );
-};
-
-// ──────────────────────────────────────────────────────────────────────── 10. the close
-
-export const SceneClose: React.FC<Beat> = ({ text, sub }) => {
-  const frame = useCurrentFrame();
-  const t = useIn(0, 26);
-  const bandH = bandFor(PIVOT.w);
-
-  return (
-    <Bg>
-      {/* Pulls back out to the whole desk. The band has been the subject for three scenes;
-          this is where it goes back to being one strip of one screen, which is the point. */}
-      <div style={{ opacity: t, ...push(frame, 1.105, 1.0, 70) }}>
-        <Work />
-        <Monitor {...desk.pivot} glow={C.accentGlow}>
-          <Band height={bandH} />
-          <div style={{ position: 'absolute', top: bandH, left: 0, right: 0, bottom: 0 }}>
-            <Win x={14} y={14} w={PIVOT.w - 28} h={PIVOT.h - bandH - 28} title="and this" lines={11} />
+        {GLANCE_ROWS.map((row, ri) => (
+          <div key={ri} style={{ display: 'flex', gap: 78, alignItems: 'baseline' }}>
+            {row.map((word, wi) => {
+              const i = ri * 4 + wi;
+              const t = ease(frame, 14 + i * 7, 12);
+              return (
+                <span
+                  key={word}
+                  style={{
+                    ...COND,
+                    fontSize: 146,
+                    lineHeight: 1,
+                    letterSpacing: 0,
+                    color: i % 2 === 0 ? C.ink : C.inkDim,
+                    opacity: t,
+                    transform: `translateY(${(1 - t) * 26}px)`,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {word}
+                </span>
+              );
+            })}
           </div>
-        </Monitor>
+        ))}
       </div>
 
-      <Headline text={text} sub={sub} />
+      <Caption text={text} sub={sub} delay={58} bottom={216} />
     </Bg>
   );
 };
 
-// ────────────────────────────────────────────────────────────────────────── 11. the ask
+/* --------------------------------------------------------------------- 10 · cta */
 
-export const SceneCta: React.FC<Beat> = ({ text, sub }) => {
-  const logo = usePop(0, 130);
-  const name = useIn(5, 14);
-  const url = useIn(16, 16);
+const SceneCta: React.FC<Beat> = ({ text }) => {
+  const frame = useCurrentFrame();
+  const pop = usePop(4, 22);
+  const inName = useIn(10, 14);
+  const inTag = useIn(26, 14);
+  const inUrl = useIn(40, 14);
+  const inMeta = useIn(52, 14);
 
   return (
     <Bg>
@@ -579,60 +561,89 @@ export const SceneCta: React.FC<Beat> = ({ text, sub }) => {
         style={{
           position: 'absolute',
           inset: 0,
+          bottom: 220,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 26,
-          paddingBottom: 130,
+          gap: 34,
         }}
       >
-        <Img
-          src={staticFile('shots/icon.png')}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 46 }}>
+          <Img
+            src={staticFile('shots/icon.png')}
+            style={{
+              width: 168,
+              height: 168,
+              opacity: Math.min(1, pop * 1.4),
+              transform: `scale(${0.7 + 0.3 * pop})`,
+            }}
+          />
+          <div
+            style={{
+              fontFamily: F.display,
+              fontWeight: 700,
+              fontSize: 138,
+              letterSpacing: -2,
+              opacity: inName,
+              transform: `translateY(${(1 - inName) * 18}px)`,
+            }}
+          >
+            Monitorly
+          </div>
+        </div>
+
+        <div
           style={{
-            width: 150,
-            height: 150,
-            opacity: logo,
-            transform: `scale(${0.72 + logo * 0.28})`,
-            filter: `drop-shadow(0 0 54px ${C.accentGlow})`,
+            ...COND,
+            fontSize: 70,
+            letterSpacing: 2,
+            color: C.accent,
+            opacity: inTag,
+            transform: `translateY(${(1 - inTag) * 14}px)`,
           }}
-        />
+        >
+          {text}
+        </div>
+
+        <div
+          style={{
+            marginTop: 12,
+            fontFamily: F.mono,
+            fontSize: 43,
+            color: C.ink,
+            opacity: inUrl,
+          }}
+        >
+          github.com/slmnsrf/monitorly
+        </div>
+
         <div
           style={{
             fontFamily: F.display,
-            fontSize: 118,
-            fontWeight: 700,
-            letterSpacing: -4,
-            opacity: name,
-            transform: `translateY(${(1 - name) * 16}px)`,
+            fontWeight: 300,
+            fontSize: 32,
+            letterSpacing: 1,
+            color: C.inkDim,
+            opacity: inMeta,
           }}
         >
-          Monitorly
-        </div>
-        <div style={{ fontFamily: F.text, fontSize: 30, color: C.inkDim, opacity: url, letterSpacing: 0.4 }}>
-          Free · open source · never asks for administrator
-        </div>
-        <div style={{ marginTop: 10, fontFamily: F.mono, fontSize: 30, color: C.accent, opacity: url }}>
-          github.com/slmnsrf/monitorly
+          Free · Open source · MIT · Windows 10 & 11
         </div>
       </div>
-
-      {/* No headline here. The end card *is* the line — printing "Monitorly" across the
-          middle of the frame and again in the corner is the same word twice. */}
     </Bg>
   );
 };
 
 export const SCENES: Record<string, React.FC<Beat>> = {
-  desks: SceneDesks,
+  readout: SceneReadout,
   buried: SceneBuried,
-  ontop: SceneOnTop,
-  insight: SceneInsight,
+  pinned: ScenePinned,
+  thesis: SceneThesis,
   turn: SceneTurn,
-  mechanism: SceneMechanism,
-  payoff: ScenePayoff,
-  contents: SceneContents,
-  extend: SceneExtend,
-  close: SceneClose,
+  reserve: SceneReserve,
+  slams: SceneSlams,
+  endshere: SceneEndsHere,
+  glance: SceneGlance,
   cta: SceneCta,
 };

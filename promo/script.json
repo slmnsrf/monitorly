@@ -1,105 +1,109 @@
 {
-  "//": "Everything the video says and hears. There is no voiceover: the text on screen is the narration, and the music and effects carry the pace. A README video is watched muted about half the time, and a silent one that reads well beats a spoken one that does not.",
-  "//timing": "Seconds per beat, set here rather than derived from anything. With no voice to follow, the cut moves at the speed the argument wants, which is faster than anyone can read it aloud.",
+  "//": "Everything the film says and hears. There is no voiceover: the type on screen is the narration, and the design is written down in DESIGN.md. Beat lengths are set here, not derived — with no voice to follow, the cut moves at the speed the argument wants.",
 
   "music": {
-    "prompt": "Modern minimal technology underscore with forward momentum. Warm synth pulse, light rhythmic motion, clean and confident, building gently. No vocals. Sits behind on-screen text rather than under a narrator.",
+    "prompt": "Minimal electronic underscore, exactly 31 seconds. The first half is sparse, dry and tense: a quiet ticking pulse, restrained, monochrome, slightly uneasy. At the midpoint it opens up and resolves: warm confident synth chords, forward momentum, clean and modern, ending gently and cleanly. No vocals, no cinematic drums, no risers.",
     "lengthMs": 31000
   },
 
   "sfx": [
     {
-      "id": "whoosh",
-      "seconds": 1.0,
-      "prompt": "A quick soft whoosh of a window sliding across a screen. Clean, short, close, no music, no reverb tail."
+      "id": "tick",
+      "seconds": 0.5,
+      "prompt": "A single tiny dry digital tick, like one character updating on a terminal display. Very short, very quiet, no tone, no reverb."
     },
     {
-      "id": "thunk",
-      "seconds": 1.2,
-      "prompt": "A soft deep interface thunk. A panel snapping into place and stopping. Single hit, low, clean, short decay."
+      "id": "slide",
+      "seconds": 0.9,
+      "prompt": "A soft quick swish of a large window sliding across a glass screen. Short, clean, close, no reverb tail."
     },
     {
-      "id": "reveal",
-      "seconds": 1.8,
-      "prompt": "A gentle rising interface swell as something is revealed. Soft synth riser, warm, ends cleanly, no impact."
+      "id": "swap",
+      "seconds": 0.5,
+      "prompt": "A fast quiet interface flick, two layers snapping past each other and trading places. One short dry snap, no tone."
+    },
+    {
+      "id": "draw",
+      "seconds": 1.7,
+      "prompt": "A clean rising synth sweep, like a thin laser line being drawn across a screen from left to right, ending in a soft precise click. Smooth, bright, no impact, no reverb."
+    },
+    {
+      "id": "slam",
+      "seconds": 1.1,
+      "prompt": "A deep solid slam of a heavy panel stopping dead against a hard edge. A single low thud with a very tight decay. Clean, dry, final, no debris, no reverb tail."
     },
     {
       "id": "chime",
       "seconds": 2.6,
-      "prompt": "A soft warm bell chime. A single note for a product logo. Gentle, premium, long natural decay."
-    },
-    {
-      "id": "tick",
-      "seconds": 0.6,
-      "prompt": "A very short soft interface tick. A single quiet click as a label appears. Tiny, dry, no tone."
+      "prompt": "A warm soft two-note synth chime for a product logo reveal. Gentle, premium, resolved, long natural decay."
     }
   ],
 
   "beats": [
     {
-      "id": "hook",
-      "scene": "desks",
-      "seconds": 2.8,
+      "id": "readout",
+      "scene": "readout",
+      "seconds": 3.0,
       "text": "You put a system monitor on your second screen."
     },
     {
       "id": "buried",
       "scene": "buried",
-      "seconds": 2.6,
-      "text": "The first window buries it."
-    },
-    {
-      "id": "ontop",
-      "scene": "ontop",
       "seconds": 2.8,
-      "text": "Pin it on top?",
-      "sub": "Now it's in the way."
+      "text": "The first window you open buries it."
     },
     {
-      "id": "insight",
-      "scene": "insight",
+      "id": "pinned",
+      "scene": "pinned",
       "seconds": 3.0,
-      "text": "Windows overlap.",
-      "sub": "That's what they're for."
+      "text": "Pin it on top?",
+      "sub": "Now it's in the way of everything."
+    },
+    {
+      "id": "thesis",
+      "scene": "thesis",
+      "seconds": 3.0,
+      "text": "WINDOWS OVERLAP",
+      "sub": "Overlapping is what a window is for."
     },
     {
       "id": "turn",
       "scene": "turn",
       "seconds": 2.4,
-      "text": "So Monitorly isn't one."
+      "text": "So Monitorly isn't a window."
     },
     {
-      "id": "mechanism",
-      "scene": "mechanism",
+      "id": "reserve",
+      "scene": "reserve",
       "seconds": 3.4,
       "text": "It reserves a strip of the screen.",
-      "sub": "The same way the taskbar does."
+      "sub": "A real Windows AppBar — the taskbar's own mechanism."
     },
     {
-      "id": "payoff",
-      "scene": "payoff",
-      "seconds": 3.2,
-      "text": "Maximize something. It stops."
+      "id": "slams",
+      "scene": "slams",
+      "seconds": 3.4,
+      "text": "Maximize anything."
     },
     {
-      "id": "contents",
-      "scene": "contents",
-      "seconds": 3.8,
-      "text": "Everything worth glancing at."
-    },
-    {
-      "id": "extend",
-      "scene": "extend",
+      "id": "endshere",
+      "scene": "endshere",
       "seconds": 2.8,
-      "text": "Every cell is just HTML.",
+      "text": "Windows now behaves as if the screen ends HERE.",
+      "sub": "Nothing covers it. It never takes focus."
+    },
+    {
+      "id": "glance",
+      "scene": "glance",
+      "seconds": 3.0,
+      "text": "Every cell is a small HTML page.",
       "sub": "Write your own in a text editor."
     },
     {
       "id": "cta",
       "scene": "cta",
       "seconds": 3.2,
-      "//": "No text: the end card is the line. The scene draws the mark, the name and the URL itself.",
-      "text": ""
+      "text": "Not a window."
     }
   ]
 }
