@@ -547,6 +547,7 @@ public partial class SettingsWindow : Window
             _host.Hub?.CatalogIfBuilt?.Values.ToList() ?? [],
             a => _host.Hub?.Get(a),
             AnimationPresets,
+            [.. Kits.All.Select(k => (Kit: k, InUse: k.IsOnPanel(ActivePanel)))],
             face, subtitle, Resources)
         {
             VerticalAlignment = VerticalAlignment.Center
@@ -724,6 +725,30 @@ public partial class SettingsWindow : Window
     /// </summary>
     private void ApplyCellContent(string instanceId, CellContent content)
     {
+        // A kit binds every reading about one part at once, which is the whole reason it
+        // exists: getting a good CPU cell by hand means knowing that load, Tctl
+        // temperature, processor performance, fan duty and pump duty are five parts of one
+        // answer, and which input each belongs on.
+        if (content.KitId is { } kitId)
+        {
+            var kit = Kits.All.FirstOrDefault(k =>
+                string.Equals(k.Id, kitId, StringComparison.OrdinalIgnoreCase));
+            if (kit is null) return;
+
+            EditPanel($"{instanceId} shows {kit.Name}.", panel =>
+            {
+                var live = Find(panel, instanceId);
+                if (live is null) return false;
+
+                kit.ApplyTo(live);
+                return true;
+            });
+
+            BuildPanelsTab();
+            RefreshWidgetList();
+            return;
+        }
+
         if (content.Kind is CellKind.Images or CellKind.Gif or CellKind.Video)
         {
             ChooseMedia(instanceId, content.Kind);

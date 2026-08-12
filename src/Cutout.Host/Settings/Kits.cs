@@ -1,0 +1,133 @@
+using System.Text.Json;
+using Cutout.Config;
+
+namespace Cutout.Settings;
+
+/// <summary>
+/// A ready-made cell: one part of the machine, with every reading about it already wired.
+///
+/// The picker started as a list of individual addresses, which is honest and almost
+/// useless as a starting point — "CPU Load" and "Core (Tctl/Tdie) Temperature" and
+/// "% Processor Performance" are three entries a newcomer has no reason to connect, and
+/// getting a good CPU cell meant knowing to bind five of them to the right inputs.
+///
+/// So the four cells anyone actually wants come first, named after the part rather than
+/// after the sensor, and each one binds its whole set at once. Everything underneath is
+/// still there for someone who wants a specific reading.
+/// </summary>
+public sealed record WidgetKit(
+    string Id,
+    string Name,
+    string Summary,
+    string WidgetId,
+    Dictionary<string, string> Inputs,
+    Dictionary<string, object> Settings)
+{
+    /// <summary>Applies this kit to a cell, replacing whatever was there.</summary>
+    public void ApplyTo(WidgetInstance cell)
+    {
+        cell.WidgetId = WidgetId;
+        cell.Inputs.Clear();
+        cell.Settings.Clear();
+
+        foreach (var (name, address) in Inputs) cell.Inputs[name] = address;
+        foreach (var (key, value) in Settings)
+            cell.Settings[key] = JsonSerializer.SerializeToElement(value);
+    }
+}
+
+public static class Kits
+{
+    /// <summary>
+    /// The four, in the order they belong on a band: what the weather is doing, then what
+    /// the machine is doing, heaviest part first.
+    /// </summary>
+    public static IReadOnlyList<WidgetKit> All { get; } =
+    [
+        new("weather", "Weather",
+            "Conditions where you are, with an animated sky. Needs no account or API key.",
+            "weather",
+            new()
+            {
+                ["value"] = "http:weather.temp",
+                ["code"] = "http:weather.code",
+                ["isDay"] = "http:weather.isDay",
+                ["feels"] = "http:weather.feels",
+                ["wind"] = "http:weather.wind",
+                ["humidity"] = "http:weather.humidity",
+                ["high"] = "http:weather.high",
+                ["low"] = "http:weather.low"
+            },
+            new() { ["label"] = "Weather", ["detail"] = "feels" }),
+
+        new("cpu", "CPU",
+            "Load and temperature, with the live clock beside it. Fan and pump on hover.",
+            "usage",
+            new()
+            {
+                ["value"] = "system:cpu.load",
+                ["temp"] = "sensor:cpu.core-tctl-tdie.temperature",
+                ["clock"] = "system:cpu.clockMhz",
+                ["detail1"] = "sensor:mobo.cpu-fan.control",
+                ["detail2"] = "sensor:mobo.pump-fan.control"
+            },
+            new()
+            {
+                ["label"] = "CPU", ["unit"] = "%", ["min"] = 0, ["max"] = 100,
+                ["tempWarn"] = 70, ["tempCritical"] = 80, ["clockUnit"] = "ghz",
+                ["detail1Label"] = "CPU Fan", ["detail1Unit"] = "%",
+                ["detail2Label"] = "CPU Pump", ["detail2Unit"] = "%"
+            }),
+
+        new("gpu", "GPU",
+            "Load and temperature, with the core clock beside it. Fan and power draw on hover.",
+            "usage",
+            new()
+            {
+                ["value"] = "sensor:gpu.gpu-core.load",
+                ["temp"] = "sensor:gpu.gpu-core.temperature",
+                ["clock"] = "sensor:gpu.gpu-core.clock",
+                ["detail1"] = "sensor:gpu.gpu-fan-1.fan",
+                ["detail2"] = "sensor:gpu.gpu-package.power"
+            },
+            new()
+            {
+                ["label"] = "GPU", ["unit"] = "%", ["min"] = 0, ["max"] = 100,
+                ["tempWarn"] = 70, ["tempCritical"] = 80,
+                ["detail1Label"] = "GPU Fan", ["detail1Unit"] = "RPM",
+                ["detail2Label"] = "Power", ["detail2Unit"] = "W"
+            }),
+
+        new("memory", "Memory",
+            "How much is in use against how much is installed. Speed on hover.",
+            "readout",
+            new()
+            {
+                ["value"] = "system:memory.usedGb",
+                ["total"] = "system:memory.installedGb",
+                ["detail1"] = "system:memory.speedMts"
+            },
+            new()
+            {
+                ["label"] = "Memory", ["unit"] = "GB",
+                ["detail1Label"] = "Speed", ["detail1Unit"] = "MT/s"
+            })
+    ];
+
+    /// <summary>
+    /// Whether a panel already carries this kit.
+    ///
+    /// Matched on the address its main input reads rather than on the instance id, because
+    /// the id is only a name and the user is free to change it. Two cells showing the same
+    /// part is not an error, but it is almost never what someone means to do, so the
+    /// picker offers it as already taken rather than silently allowing a duplicate.
+    /// </summary>
+    public static bool IsOnPanel(this WidgetKit kit, PanelConfig? panel)
+    {
+        if (panel is null || !kit.Inputs.TryGetValue("value", out var address)) return false;
+
+        return panel.Widgets.Any(w =>
+            w.Inputs.TryGetValue("value", out var bound) &&
+            string.Equals(bound, address, StringComparison.OrdinalIgnoreCase));
+    }
+}

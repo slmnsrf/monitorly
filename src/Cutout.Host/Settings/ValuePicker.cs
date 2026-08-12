@@ -28,7 +28,8 @@ public enum CellKind
 
 /// <param name="Address">Set when <see cref="Kind"/> is <see cref="CellKind.Value"/>.</param>
 /// <param name="Preset">Set when <see cref="Kind"/> is <see cref="CellKind.Animation"/>.</param>
-public sealed record CellContent(CellKind Kind, string? Address = null, string? Preset = null);
+public sealed record CellContent(
+    CellKind Kind, string? Address = null, string? Preset = null, string? KitId = null);
 
 /// <summary>
 /// The "what does this cell show" control: a button that opens a two-stage popup.
@@ -58,7 +59,9 @@ public sealed class ValuePicker : Button
 
     private CellKind _kind = CellKind.Value;
 
-    private sealed record Row(string Key, string Title, string Detail, string Search, bool Dimmed);
+    private sealed record Row(
+        string Key, string Title, string Detail, string Search, bool Dimmed,
+        bool IsKit = false, bool Enabled = true, bool IsHeader = false);
 
     /// <summary>
     /// Raised once the user has settled on something. For the three media kinds this fires
@@ -71,6 +74,7 @@ public sealed class ValuePicker : Button
         IReadOnlyCollection<AddressInfo> catalog,
         Func<string, ProviderValue?> read,
         IReadOnlyList<string> animationPresets,
+        IReadOnlyList<(WidgetKit Kit, bool InUse)> kits,
         string face,
         string subtitle,
         ResourceDictionary tokens)
@@ -82,6 +86,29 @@ public sealed class ValuePicker : Button
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         Padding = new Thickness(11, 7, 11, 7);
         Content = BuildFace(face, subtitle, tokens);
+
+        // Kits first, under their own heading. A newcomer opening a list of 200 sensor
+        // addresses has no way to know that CPU load, Tctl temperature and % processor
+        // performance are three parts of one answer.
+        if (kits.Count > 0)
+        {
+            _rows.Add(new Row("", "READY-MADE CELLS", "", "cpu gpu memory weather kit ready",
+                Dimmed: false, IsHeader: true));
+
+            foreach (var (kit, inUse) in kits)
+            {
+                _rows.Add(new Row(
+                    "kit:" + kit.Id,
+                    kit.Name,
+                    inUse ? "already on this panel" : kit.Summary,
+                    $"{kit.Name} {kit.Summary}".ToLowerInvariant(),
+                    Dimmed: inUse,
+                    IsKit: true,
+                    Enabled: !inUse));
+            }
+
+            _rows.Add(new Row("", "EVERY VALUE", "", "", Dimmed: false, IsHeader: true));
+        }
 
         foreach (var info in catalog
                      .OrderBy(a => a.Category, StringComparer.OrdinalIgnoreCase)
@@ -304,7 +331,18 @@ public sealed class ValuePicker : Button
             _list.Items.Add(BuildItem(row));
         }
 
-        if (_list.Items.Count > 0) _list.SelectedIndex = 0;
+        SelectFirstSelectable();
+    }
+
+    /// <summary>Headings and already-used kits are in the list but are not choices.</summary>
+    private void SelectFirstSelectable()
+    {
+        for (var i = 0; i < _list.Items.Count; i++)
+        {
+            if (_list.Items[i] is not ListBoxItem { IsEnabled: true }) continue;
+            _list.SelectedIndex = i;
+            return;
+        }
     }
 
     private ListBoxItem BuildItem(Row row)
@@ -314,7 +352,8 @@ public sealed class ValuePicker : Button
 
         // The live reading is most of how someone recognises the address they meant, so it
         // is read as the list is built rather than left as a static hint.
-        var reading = _kind == CellKind.Value ? _read(row.Key) : null;
+        var reading = _kind == CellKind.Value && !row.IsKit && !row.IsHeader
+            ? _read(row.Key) : null;
         var detail = reading is null ? row.Detail : $"{row.Detail}   =   {reading.AsText}";
 
         if (!string.IsNullOrEmpty(detail))
@@ -328,14 +367,40 @@ public sealed class ValuePicker : Button
             });
         }
 
-        return new ListBoxItem { Content = stack, Tag = row.Key };
+        var item = new ListBoxItem { Content = stack, Tag = row.Key };
+
+        if (row.IsHeader)
+        {
+            item.Content = new TextBlock
+            {
+                Text = row.Title,
+                Style = _tokens["Eyebrow"] as Style,
+                Margin = new Thickness(0, 6, 0, 2)
+            };
+            item.IsEnabled = false;
+            item.Focusable = false;
+        }
+        else if (!row.Enabled)
+        {
+            item.IsEnabled = false;
+        }
+
+        return item;
     }
 
     private void Take()
     {
         if (_list.SelectedItem is not ListBoxItem { Tag: string key }) return;
 
+        if (string.IsNullOrEmpty(key)) return;
+
         _popup.IsOpen = false;
+
+        if (key.StartsWith("kit:", StringComparison.Ordinal))
+        {
+            Chosen?.Invoke(this, new CellContent(CellKind.Value, KitId: key[4..]));
+            return;
+        }
 
         Chosen?.Invoke(this, _kind == CellKind.Value
             ? new CellContent(CellKind.Value, Address: key)
