@@ -114,11 +114,39 @@ integrating them would add a dependency for no new data.
 | AIDA64 format | **Vendor-documented** — FinalWire manual, transcribed verbatim |
 | AIDA64 parser | **Tested** against the vendor's published example, 13 cases |
 | AIDA64 shared-memory read | **Tested** through the real Win32 mapping APIs against a section the test owns, including the restart case and the read-past-terminator case; mutation-checked to confirm the tests fail when the reader is broken |
-| AIDA64 end to end | **NOT verified** — AIDA64 is not installed on the development machine. No live producer has been read. |
+| AIDA64 integration, end to end | **Verified** against a stand-in producer — see below |
+| AIDA64 against AIDA64 itself | **NOT verified** — not installed on the development machine |
 
-The last row is the one that matters, and it is stated in the README too. The reader is
-correct against the documented contract; whether AIDA64 honours its own documentation on a
-given machine is unproven here.
+### What the stand-in closed
+
+`tools\Emulate-Aida64.ps1` writes the documented block into a section with the documented
+name. It is deliberately not Cutout code: it is the other side of the contract, so the real
+provider reads something it did not write, under its real default section names, through the
+real fallback from the global to the local namespace.
+
+With it running, on the actual panel:
+
+- `--sensors` listed six addresses with correct labels, units and kinds, including `pwr`,
+  a category the vendor's figure never showed — confirming the parser is genuinely generic
+  over the element name rather than matching a hard-coded list
+- the catalog went from 191 addresses to 196: the six sensors replaced the single
+  `aida64:status` placeholder, and nothing was reported unavailable
+- a widget bound to `aida64:temp.tcpu` rendered on the band and **followed the source**,
+  reading 56 → 42 → 48 °C across successive probes rather than freezing on its first value
+- stopping the producer dropped the catalog **once**, not once per poll, and rebuilt it with
+  those six marked unavailable rather than removed — and the bound tile dimmed instead of
+  presenting its last reading as current
+
+That exercises the section names, the namespace fallback, the null terminator, the parser,
+the provider inside the real hub, the catalog rebuild on a discovered address set, the
+staleness path, and the tile rendering. Everything except AIDA64's own bytes.
+
+### What is still open, precisely
+
+Whether AIDA64 writes what its manual says. The format here is transcribed from FinalWire's
+own figure, so the residual risk is that their documentation is wrong or stale — not that
+Cutout misread it. Anyone with AIDA64 can close it in five minutes: enable Shared Memory
+under Preferences → Hardware Monitoring → External Applications and run `--sensors`.
 
 ## Sources
 

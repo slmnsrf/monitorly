@@ -215,11 +215,13 @@ clean, the elevation guard fires, and the SDDL round-trips with the Interactive 
 
 Genuinely blocked, not deferred:
 
-- **AIDA64 provider is unverified end to end.** AIDA64 is not installed here. The format is
-  FinalWire's own and the reader is tested against their published example through the real
-  mapping APIs, but no live producer has been read. See ADR 0004. **This is the one thing a
-  user can close in five minutes that nobody here can**: install AIDA64, enable Shared Memory
-  under Preferences → Hardware Monitoring → External Applications, run `--sensors`.
+- **AIDA64 has never been read from AIDA64 itself.** Everything else in that integration is
+  verified end to end against `tools\Emulate-Aida64.ps1`, which writes the documented block
+  under the documented name — six addresses in the catalog, a bound widget following the
+  source live, and the departure path dimming the tile rather than freezing it. See ADR 0004.
+  What remains is whether FinalWire's documentation matches what AIDA64 writes. **Five
+  minutes for anyone who has it**: enable Shared Memory under Preferences → Hardware
+  Monitoring → External Applications, run `--sensors`.
 - **HWiNFO deliberately not implemented** — SDK unreachable behind Cloudflare, and its layout
   is a packed struct that fails silently at wrong offsets. ADR 0004 records what would change it.
 - **The HTML renderer cannot be made accessible.** The page's automation provider is native-only

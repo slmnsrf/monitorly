@@ -86,9 +86,12 @@ and the binaries ship unsigned unless you sign them.
   unelevated host does not touch those buses at all. On top of that, if AIDA64 is running
   with Shared Memory enabled, Cutout reads its sensors under the `aida64:` scheme — CPU
   package temperature, fan RPM and voltages with no driver, no elevation and no sensor
-  service. **The AIDA64 reader is built to FinalWire's documented format and tested against
-  their published example through the real shared-memory APIs, but has not been run against
-  a live AIDA64** — it is not installed on the development machine. HWiNFO is deliberately
+  service. Verified end to end against a stand-in producer (`tools\Emulate-Aida64.ps1`,
+  which writes the documented block under the documented name): six addresses appear in the
+  catalog, a bound widget follows the source live, and stopping the producer marks them
+  unavailable and dims the tile rather than freezing it. **The one thing still unverified is
+  AIDA64's own bytes** — it is not installed here, so the residual risk is that FinalWire's
+  documentation is wrong, not that Cutout misread it. HWiNFO is deliberately
   not implemented: its layout is a packed C struct and the SDK is unreachable behind
   Cloudflare, and guessing struct offsets produces plausible wrong temperatures rather than
   a visible failure. See [ADR 0004](docs/decisions/0004-third-party-monitor-integration.md).
