@@ -2540,13 +2540,20 @@ public partial class SettingsWindow : Window
             });
         }
 
-        return new ListBoxItem
+        var item = new ListBoxItem
         {
             Content = stack,
             Padding = new Thickness(12, 12, 12, 6),
             Focusable = false,
             IsHitTestVisible = false
         };
+
+        // A ListBoxItem whose content is a panel announces its own type name, so every
+        // heading in these lists read as "System.Windows.Controls.ListBoxItem" to a screen
+        // reader — sitting between rows that name themselves properly, which is worse than
+        // no heading at all.
+        AutomationProperties.SetName(item, detail is { Length: > 0 } ? $"{heading}. {detail}" : heading);
+        return item;
     }
 
     private UIElement BuildTwoLine(string title, string detail, bool dimmed)
