@@ -38,6 +38,9 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
     public string? ServiceVersion => _client.ServiceVersion;
     public string? LastError => _client.LastError;
 
+    /// <summary>Where the service stands, for the settings banner to give advice from.</summary>
+    public SensorServiceState State => _client.State;
+
     /// <summary>
     /// Everything this provider supplies, once the service stops answering.
     ///

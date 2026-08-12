@@ -37,6 +37,16 @@ public sealed class SensorServiceClient : IDisposable
     /// <summary>Why the last connection attempt failed, for the settings UI.</summary>
     public string? LastError { get; private set; }
 
+    /// <summary>
+    /// Where the sensor service stands, as something to branch on.
+    ///
+    /// <see cref="LastError"/> already says all of this in prose, and prose is the wrong
+    /// thing for the settings banner to switch on — "install it" and "start it" and
+    /// "repair its permissions" are three different pieces of advice, and matching them out
+    /// of a sentence would break the moment someone rewrote the sentence.
+    /// </summary>
+    public SensorServiceState State { get; private set; } = SensorServiceState.Unknown;
+
     /// <summary>The service is demand-start, so the first connection has to ask for it.</summary>
     private bool _startAttempted;
 
@@ -117,6 +127,7 @@ public sealed class SensorServiceClient : IDisposable
             ServiceVersion = hello.ServiceVersion;
             Ring0Usable = hello.Ring0Usable;
             LastError = null;
+            State = SensorServiceState.Answering;
 
             Log.Info($"Sensor service connected. version={ServiceVersion} ring0={Ring0Usable}");
             return true;
@@ -124,6 +135,12 @@ public sealed class SensorServiceClient : IDisposable
         catch (TimeoutException)
         {
             LastError = "The sensor service is not running.";
+
+            // Only downgrade a state the SCM did not already establish. OpenService knows
+            // whether it is installed; a pipe timeout only knows nothing answered.
+            if (State is SensorServiceState.Unknown or SensorServiceState.Answering)
+                State = SensorServiceState.NotAnswering;
+
             Cleanup();
             return false;
         }
@@ -176,6 +193,13 @@ public sealed class SensorServiceClient : IDisposable
                     _ => $"The sensor service could not be opened (error {error})."
                 };
 
+                State = error switch
+                {
+                    Win32.ERROR_SERVICE_DOES_NOT_EXIST => SensorServiceState.NotInstalled,
+                    Win32.ERROR_ACCESS_DENIED => SensorServiceState.NotPermitted,
+                    _ => SensorServiceState.NotAnswering
+                };
+
                 Log.Debug($"OpenService failed: {LastError}");
                 return false;
             }
@@ -190,6 +214,7 @@ public sealed class SensorServiceClient : IDisposable
             if (startError == Win32.ERROR_SERVICE_ALREADY_RUNNING) return true;
 
             LastError = $"The sensor service would not start (error {startError}).";
+            State = SensorServiceState.NotAnswering;
             Log.Debug(LastError);
             return false;
         }

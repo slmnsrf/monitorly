@@ -79,6 +79,12 @@
             </Border>
 
             <!--
+                Why some readings are missing, on every destination rather than only on
+                System. Hidden entirely when there is nothing to say; see SensorBanner.
+            -->
+            <ContentControl x:Name="BannerHost" DockPanel.Dock="Top"/>
+
+            <!--
                 Destinations, stacked and switched by visibility.
 
                 Not a TabControl: with its header strip removed there is nothing left of it

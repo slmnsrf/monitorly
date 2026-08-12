@@ -114,6 +114,22 @@ public partial class SettingsWindow : Window
         RefreshInstalledWidgets();
         RefreshCommandList();
         BuildSystemTab();
+        RefreshSensorBanner();
+    }
+
+    private SensorBanner? _sensorBanner;
+
+    /// <summary>
+    /// Rebuilt rather than bound, because the sensor service is demand-started: on a machine
+    /// where it is installed, the first poll after the window opens can turn a warning into
+    /// nothing to say. Cheap enough to redo whenever anything else is redrawn.
+    /// </summary>
+    private void RefreshSensorBanner()
+    {
+        _sensorBanner ??= new SensorBanner(Resources);
+        BannerHost.Content = _sensorBanner;
+
+        _sensorBanner.Show(_host.Hub?.Providers.OfType<SensorServiceProvider>().FirstOrDefault());
     }
 
     private void Status(string message) => StatusText.Text = message;
