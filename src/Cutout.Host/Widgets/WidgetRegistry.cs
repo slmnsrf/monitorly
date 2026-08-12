@@ -156,6 +156,22 @@ public sealed class WidgetRegistry
             var destination = Path.Combine(_widgetsRoot, name);
             var isNew = !Directory.Exists(destination);
 
+            // Never write into a folder Scan is about to refuse.
+            //
+            // Scan rejects a widget folder containing a symlink or junction, and this runs
+            // before Scan does. Without the check a link in place of a bundled widget's
+            // folder — or of one file inside it — took these copies wherever it pointed: a
+            // new file in this release lands there because the target does not exist, and a
+            // file whose hash still matches the record is overwritten through the link. The
+            // rejection a moment later is too late to matter. Same ordering rule Scan itself
+            // now follows for the kit files.
+            if (!isNew && ContainsReparsePoint(destination, out _))
+            {
+                Log.Warn($"Widget folder '{name}' contains a link; leaving it alone. " +
+                         "It will be rejected when the folder is scanned.");
+                continue;
+            }
+
             if (!provenance.TryGetValue(name, out var ours))
                 provenance[name] = ours = [];
 

@@ -140,22 +140,29 @@ public sealed class SensorPipeServer : IAsyncDisposable
         using var _ = pipe;
         try
         {
-            using var reader = new StreamReader(pipe, Encoding.UTF8, false, 4096, leaveOpen: true);
             await using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, leaveOpen: true)
             {
                 AutoFlush = true
             };
 
+            // A fixed buffer, filled by hand, rather than StreamReader.ReadLineAsync.
+            //
+            // ReadLineAsync grows its own buffer until it finds a newline, so the length
+            // check that used to follow it could only run once the whole line had been
+            // read — by which point the damage was done. The DACL on this pipe admits every
+            // interactive user on purpose, so any process the user can start could open it
+            // and stream without ever sending a newline until this LocalSystem service ran
+            // out of memory. A cap enforced after the read is not a cap.
+            //
+            // Bytes, not chars: MaxMessageBytes is a byte limit and the old check compared
+            // it against a UTF-16 character count, which is a different number.
+            var buffer = new byte[SensorProtocol.MaxMessageBytes + 1];
+
             while (!ct.IsCancellationRequested && pipe.IsConnected)
             {
-                var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                var line = await ReadLineAsync(pipe, buffer, ct).ConfigureAwait(false);
                 if (line is null) break;
-
-                if (line.Length > SensorProtocol.MaxMessageBytes)
-                {
-                    _log.LogWarning("Oversized request dropped and connection closed.");
-                    break;
-                }
+                if (line.Length == 0) continue;
 
                 var response = Handle(line);
                 await writer.WriteLineAsync(JsonSerializer.Serialize(response, SensorProtocol.Json))
@@ -168,6 +175,42 @@ public sealed class SensorPipeServer : IAsyncDisposable
         {
             _log.LogError(ex, "Error serving a sensor client.");
         }
+    }
+
+    /// <summary>
+    /// One newline-terminated request, or null when the client has gone or overran the cap.
+    ///
+    /// The cap is the point. This is a LocalSystem process listening on a pipe every
+    /// interactive user may open, so the size of a request has to be bounded while it is
+    /// being read rather than checked once it has all arrived.
+    ///
+    /// A byte at a time, deliberately. A request is a JSON verb of a few dozen bytes and the
+    /// host sends one a second, so this is tens of syscalls per second — and reading in
+    /// chunks would mean carrying whatever followed the newline into the next call, which is
+    /// a buffer to get wrong on the privileged side of a trust boundary.
+    /// </summary>
+    private async Task<string?> ReadLineAsync(Stream pipe, byte[] buffer, CancellationToken ct)
+    {
+        var length = 0;
+
+        while (length < buffer.Length)
+        {
+            var read = await pipe.ReadAsync(buffer.AsMemory(length, 1), ct).ConfigureAwait(false);
+            if (read == 0) return length == 0 ? null : Decode(buffer, length);
+
+            if (buffer[length] == (byte)'\n') return Decode(buffer, length);
+            length++;
+        }
+
+        _log.LogWarning("Oversized request dropped and connection closed.");
+        return null;
+    }
+
+    /// <summary>Trims the carriage return of a CRLF, which the newline scan leaves behind.</summary>
+    private static string Decode(byte[] buffer, int length)
+    {
+        if (length > 0 && buffer[length - 1] == (byte)'\r') length--;
+        return Encoding.UTF8.GetString(buffer, 0, length);
     }
 
     private SensorResponse Handle(string line)

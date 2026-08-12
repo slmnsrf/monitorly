@@ -108,10 +108,11 @@ public sealed class AppHost : IAsyncDisposable
 
         if (OpenSettingsOnStart) _dispatcher.BeginInvoke(OpenSettings);
 
-        // Start with Windows, once, on the first run only. The first-run window says so
-        // rather than leaving the user to find it on System — an app that quietly adds
-        // itself to startup is one people are right to resent.
-        Settings.StartupRegistration.ApplyDefault();
+        // Start with Windows, once, on the first run only — the same condition as the window
+        // below, because that window is where it is disclosed. An app that adds itself to
+        // startup and lets you find out later is one people are right to resent, and an
+        // upgrade is not a first run.
+        Settings.StartupRegistration.ApplyDefault(_configStore.WasSeeded);
 
         // First run: explain the reservation rather than silently resizing the user's
         // desktop. Deferred to Background priority so the band is already painted and
@@ -228,16 +229,26 @@ public sealed class AppHost : IAsyncDisposable
             }
         }
 
-        _hub.ValuesChanged += OnValuesChanged;
-        _hub.ProviderFaulted += (_, fault) =>
+        // Kept as fields so every one of them can be detached again when the hub is
+        // replaced. Only ValuesChanged used to be, and a hub being disposed still raises
+        // events: its loops get three seconds to stop and are then abandoned, so a poll
+        // wedged in a hardware read past that deadline throws against a disposed provider
+        // and faults — putting a "provider degraded" balloon in the tray for a hub that no
+        // longer exists, which only the *new* hub recovering that same scheme would clear.
+        _onProviderFaulted = (_, fault) =>
             _dispatcher.BeginInvoke(() => _tray?.ShowProviderFault(fault));
 
-        _hub.ProviderRecovered += (_, scheme) =>
+        _onProviderRecovered = (_, scheme) =>
             _dispatcher.BeginInvoke(() => _tray?.ClearProviderFault(scheme));
 
         // A provider can discover addresses after the catalog was built -- AIDA64 started
         // later, or closed. Rebuild off the UI thread and re-seed, exactly as at startup.
-        _hub.CatalogChanged += (_, _) => RebuildCatalogAndReseed();
+        _onCatalogChanged = (_, _) => RebuildCatalogAndReseed();
+
+        _hub.ValuesChanged += OnValuesChanged;
+        _hub.ProviderFaulted += _onProviderFaulted;
+        _hub.ProviderRecovered += _onProviderRecovered;
+        _hub.CatalogChanged += _onCatalogChanged;
 
         _hub.Start();
     }
@@ -307,7 +318,18 @@ public sealed class AppHost : IAsyncDisposable
         var panel = new PanelWindow(display, monitor, vm);
         panel.WidgetActivated += (_, tile) => OnWidgetActivated(panel, panelConfig, tile);
         panel.WidgetActionRequested += (_, request) => OnWidgetActionRequested(panelConfig, request);
+
+        // Shown first, then hidden if it should be. Show is what creates the window handle
+        // and registers the AppBar, so a panel that skipped it would reserve nothing.
+        //
+        // This is not a fresh start every time. Panels are destroyed and recreated whenever
+        // config changes, and by a catalog change that alters which cells are readable —
+        // which AIDA64 starting or stopping does on its own. Without this a game running
+        // fullscreen with the Hide policy got its band back the moment anything rebuilt the
+        // panel, and it stayed there: the fullscreen watcher only reports transitions, and
+        // no transition was coming.
         panel.Show();
+        panel.SetPanelVisible(ShouldShow(panel));
 
         // Attempted after Show so the native renderer is already on screen with live data.
         // If the widget renderer cannot start, the user keeps a working panel rather than
@@ -379,6 +401,25 @@ public sealed class AppHost : IAsyncDisposable
     private volatile bool _restartingProviders;
 
     /// <summary>
+    /// A config that arrived while a restart was already running, to be applied when it
+    /// finishes.
+    ///
+    /// Dropping it was wrong twice over. Disposing the old hub is deliberately slow — three
+    /// seconds for the poll loops, plus however long a wedged hardware read holds its lock —
+    /// and <see cref="ApplyReloadedConfig"/> records the new provider fingerprint *before*
+    /// starting the restart. So a second edit landing in that window was refused by the
+    /// re-entry guard while the fingerprint claimed it had been applied, and no later reload
+    /// of the same content would try again. Changing the weather location twice in quick
+    /// succession was enough: the band kept fetching the first city, indefinitely, with the
+    /// status line reporting success.
+    /// </summary>
+    private volatile CutoutConfig? _providerRestartQueued;
+
+    private EventHandler<ProviderFault>? _onProviderFaulted;
+    private EventHandler<string>? _onProviderRecovered;
+    private EventHandler? _onCatalogChanged;
+
+    /// <summary>
     /// Rebuilds the provider hub after its configuration changed.
     ///
     /// Nothing did this. Providers were constructed once at startup and a reload only ever
@@ -393,7 +434,12 @@ public sealed class AppHost : IAsyncDisposable
     /// </summary>
     private async Task RestartProvidersAsync(CutoutConfig config)
     {
-        if (_restartingProviders || _disposed) return;
+        if (_disposed) return;
+
+        // An edit arriving mid-restart replaces the one queued behind it rather than being
+        // refused: only the newest config is worth applying, and the running restart is
+        // already too far along to redirect.
+        if (_restartingProviders) { _providerRestartQueued = config; return; }
         _restartingProviders = true;
 
         try
@@ -401,7 +447,11 @@ public sealed class AppHost : IAsyncDisposable
             if (_hub is { } old)
             {
                 _hub = null;
+
                 old.ValuesChanged -= OnValuesChanged;
+                if (_onProviderFaulted is not null) old.ProviderFaulted -= _onProviderFaulted;
+                if (_onProviderRecovered is not null) old.ProviderRecovered -= _onProviderRecovered;
+                if (_onCatalogChanged is not null) old.CatalogChanged -= _onCatalogChanged;
 
                 // Off the dispatcher. Disposing a provider can block on the lock a hardware
                 // read holds — bounded, but bounded at seconds — and this path runs on every
@@ -437,6 +487,15 @@ public sealed class AppHost : IAsyncDisposable
         finally
         {
             _restartingProviders = false;
+        }
+
+        // Whatever arrived while that was running. Recursive rather than a loop because the
+        // depth is the number of edits made during one restart, which is one or two — and
+        // the guard is clear by now, so this is an ordinary call.
+        if (_providerRestartQueued is { } queued && !_disposed)
+        {
+            _providerRestartQueued = null;
+            await RestartProvidersAsync(queued);
         }
     }
 
@@ -494,6 +553,11 @@ public sealed class AppHost : IAsyncDisposable
             _panelFingerprints[id] = fingerprint;
             Log.Info($"[{id}] rebuilt from reloaded config.");
         }
+
+        // FullscreenPolicy is config, so changing it has to take effect now rather than at
+        // the next time a game happens to start or stop. Panels that were not rebuilt above
+        // never had their visibility reconsidered at all.
+        ApplyVisibility();
 
         _tray?.ClearError();
         ConfigReloaded?.Invoke(this, EventArgs.Empty);
@@ -788,10 +852,21 @@ public sealed class AppHost : IAsyncDisposable
 
         if (_panels.TryGetValue(panelId, out var panel))
         {
-            panel.ViewModel.LoadWidgets(panelConfig.Widgets, _hub?.CatalogIfBuilt);
+            // What this machine can show, not what config asks for — the same filter
+            // CreatePanel applies. Loading the raw list here put a cell that was hidden for
+            // being unreadable back on a native-renderer panel as an unavailable tile.
+            var display = ForDisplay(panelConfig, _hub?.CatalogIfBuilt);
+
+            panel.ViewModel.LoadWidgets(display.Widgets, _hub?.CatalogIfBuilt);
             if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
             SeedFromSnapshot(panel.ViewModel);
             _panelFingerprints[panelId] = Fingerprint(panelConfig);
+
+            // And the record of what is on screen, or the next catalog change compares
+            // against a set still containing the widget just removed, decides the visible
+            // set has changed, and rebuilds the whole panel — AppBar re-registration and a
+            // fresh WebView2 environment — for a panel that is already correct.
+            _shownWidgets[panelId] = ShownSet(display);
 
             // The HTML renderer lays every cell out when its document is built, so a
             // removed widget stays on screen -- and its interactive rects stay live over

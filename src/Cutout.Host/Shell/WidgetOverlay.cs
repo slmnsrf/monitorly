@@ -58,6 +58,12 @@ public sealed class WidgetOverlay : IAsyncDisposable
     private int _geometryVersion;
     private int _rectsVersion;
 
+    /// <summary>
+    /// The last rectangle <see cref="Follow"/> was given, so it can tell a move from a
+    /// resize. Only the second one invalidates the reported rects.
+    /// </summary>
+    private RECT _lastFollow;
+
     private string? _hoveredInstance;
     private bool _disposed;
     private int _tickCount;
@@ -561,10 +567,31 @@ public sealed class WidgetOverlay : IAsyncDisposable
     {
         if (_hwnd == 0) return;
 
-        // Rects from before the move describe the wrong layout, so hit testing is
-        // suspended until the shell reports fresh ones against this version.
-        _geometryVersion++;
-        SetClickThrough(true);
+        // Only a resize invalidates the rects, and this is why:
+        //
+        // Reported rects are in the panel's client space — BoundsOf adds the window origin
+        // when it needs screen coordinates — so moving the window leaves every one of them
+        // correct. A resize does not, because the layout reflows.
+        //
+        // Bumping on a move as well was a deadlock. Nothing recovers the version except a
+        // widget re-reporting its rects, every re-report in the system is driven by a
+        // ResizeObserver, and no ResizeObserver fires when the size has not changed —
+        // NotifyMoved only tells WebView2 where its parent went. So a pure move left
+        // _rectsVersion permanently behind _geometryVersion, and the overlay stayed
+        // click-through for the rest of the session: no clicks, no hover, no context menu
+        // on any widget. A pure move is not exotic — a game changing the primary display's
+        // resolution shifts a secondary monitor's origin, which repositions the band
+        // without resizing it, and moves it back on exit for a second dose.
+        var resized = panelRect.Width != _lastFollow.Width || panelRect.Height != _lastFollow.Height;
+        _lastFollow = panelRect;
+
+        if (resized)
+        {
+            // Rects from before the resize describe the wrong layout, so hit testing is
+            // suspended until the shell reports fresh ones against this version.
+            _geometryVersion++;
+            SetClickThrough(true);
+        }
 
         // SWP_SHOWWINDOW only when the overlay is meant to be visible. It un-hides, so
         // including it unconditionally meant any geometry change while hidden — a

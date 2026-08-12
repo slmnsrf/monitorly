@@ -54,20 +54,45 @@ public static class StartupRegistration
     /// included — is simply present after you sign in.
     ///
     /// <para>
-    /// The mark is a separate value rather than the presence of the Run entry itself,
-    /// because those two states are not the same: a user who turned startup <b>off</b> has
-    /// no Run entry, and so does a user who has never been asked. Without somewhere to
-    /// record that the default has been applied, deleting config.json — which is what makes
-    /// a run count as first — would put the app back into startup against a decision the
-    /// user had already made.
+    /// <b>Only on a genuine first run</b>, which the caller establishes and passes in. This
+    /// used to run on every launch, gated on the mark alone, and that was wrong for everyone
+    /// who already had the app: the window that says "starts when you sign in — turn that off
+    /// under Settings → System" is shown only on first run, so an existing install upgrading
+    /// to that build added itself to startup and said nothing anywhere. Worse, anyone who had
+    /// used the System switch to turn startup <i>off</i> had that decision quietly reversed,
+    /// because the switch predates the mark and so left nothing behind to respect. Consent
+    /// and enrolment now travel together or not at all.
+    /// </para>
+    ///
+    /// <para>
+    /// The mark is still a separate value rather than the presence of the Run entry itself,
+    /// because those two states are not the same: a user who turned startup off has no Run
+    /// entry, and neither does one who has never been asked. Without somewhere to record
+    /// that the default has been applied, deleting config.json — which is what makes a run
+    /// count as first — would put the app back into startup against a decision already made.
     /// </para>
     /// </summary>
-    public static void ApplyDefault()
+    /// <param name="firstRun">
+    /// Whether this session wrote the configuration from scratch. False on every subsequent
+    /// launch, and on a launch that found an existing config.
+    /// </param>
+    public static void ApplyDefault(bool firstRun)
     {
+        if (!firstRun) return;
+
         try
         {
-            using var settings = Registry.CurrentUser.CreateSubKey(SettingsKey);
+            using var settings = Registry.CurrentUser.OpenSubKey(SettingsKey, writable: true)
+                                 ?? Registry.CurrentUser.CreateSubKey(SettingsKey);
+
             if (settings is null || settings.GetValue(DefaultedValue) is not null) return;
+
+            // The mark is written only once startup is actually on, because it means "the
+            // default has been applied" and a failed application has applied nothing. Marking
+            // first forfeited the default forever on any machine where SetEnabled failed —
+            // an unwritable Run key, an unresolvable executable path — with a line in the log
+            // as the only trace.
+            if (!IsEnabled && !SetEnabled(true)) return;
 
             settings.SetValue(DefaultedValue, 1, RegistryValueKind.DWord);
         }
@@ -75,12 +100,8 @@ public static class StartupRegistration
         {
             // A machine whose HKCU cannot be written is a machine where startup was never
             // going to work. Say so once and carry on; the switch on System still works.
-            Log.Debug($"Could not record the startup default: {ex.Message}");
-            return;
+            Log.Debug($"Could not apply the startup default: {ex.Message}");
         }
-
-        if (IsEnabled) return;
-        SetEnabled(true);
     }
 
     public static bool SetEnabled(bool enabled)
