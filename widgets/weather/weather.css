@@ -131,7 +131,7 @@
 
 /* The sun is the daytime signal now that the sky is not, so it keeps its full warmth and
    only its glow comes down — a bloom sized for a bright sky reads as a flare on a dark one. */
-.weather[data-dark="1"][data-day="1"] .orb .glow { animation-name: wx-breathe-dim; }
+.weather[data-dark="1"][data-day="1"] .sun-art .glow { animation-name: wx-breathe-dim; }
 @keyframes wx-breathe-dim { 0%,100% { opacity: .32; } 50% { opacity: .6; } }
 
 /* A near-white hairline belonged to the bright card. On a dark one it outlines the cell
@@ -169,33 +169,127 @@
 
 /* ------------------------------------------------------------------ sun and moon */
 
-.orb { opacity: 1; }
+/*
+  The celestial layer.
+
+  `container-type: size` is what makes the orb scale sanely. A cell on this band can be
+  259x140 in a horizontal rail or 350x384 in a vertical one, and sizing off either axis
+  alone gets one of them badly wrong — 42% of the height is a tidy sun on the first and a
+  beach ball on the second. Taking the smaller of the two keeps it in proportion to the
+  cell rather than to whichever dimension happened to be large.
+*/
+.orbit {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+
+  --orb-d: min(64cqh, 38cqw);
+
+  /* Half the orb, so the clamp below can keep it off the edge. */
+  --orb-pad: calc(var(--orb-d) / 2 + 1px);
+
+  /*
+    Hidden until the first placement has landed — see the note on .settled below.
+  */
+  opacity: 0;
+}
+
+/*
+  The first frame is a lie, and it used to be a twenty-second one.
+
+  On the very first layout the container has no size yet, so the container units in
+  --orb-d resolve against something else and --orb-pad comes out far too large. The clamp
+  on the track then pins the sun to the left-hand edge, right on top of the temperature.
+  One frame of that would be forgivable; with the transition already live it became a slow
+  slide across the whole card, every time the panel started or the frame reloaded, which is
+  the most attention-grabbing thing this widget could possibly do.
+
+  So both the transition and the layer itself wait. The script places the bodies, lets the
+  layout settle, places them again against real dimensions, and only then adds the class —
+  at which point the sky fades up already correct and has never been seen wrong.
+*/
+.weather.settled .orbit { opacity: 1; transition: opacity 1.2s ease; }
+
+/*
+  One track per body, each the full size of the card, moved by a percentage translate.
+
+  Percentages in a transform resolve against the element's own border box — which here is
+  the card — so `--x: 71%` puts the body 71% of the way across whatever the cell turns out
+  to be. The orb hangs off the track's origin, centred on it.
+
+  x is clamped so a large orb in a narrow cell cannot hang off the right-hand edge; y is
+  not, deliberately, because a sun that has set is supposed to be below the frame.
+*/
+.orbit .track {
+  position: absolute;
+  inset: 0;
+  transform: translate(
+    clamp(var(--orb-pad), var(--x, 70%), calc(100% - var(--orb-pad))),
+    var(--y, 30%));
+
+  opacity: var(--o, 0);
+}
+
+/*
+  Slow on purpose, and slower than the step that drives it.
+
+  The script recomputes once a minute, which over a fourteen-hour day moves the sun by well
+  under a pixel — invisible either way. The transition is here so that the one moment it is
+  not invisible, the fade across the horizon at sunset, is a fade and not a sequence of
+  small decisions. It is off until the first placement has landed.
+*/
+.weather.settled .orbit .track {
+  transition: transform 20s linear, opacity 20s linear;
+}
+
+.orbit .orb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--orb-d);
+  height: var(--orb-d);
+  transform: translate(-50%, -50%);
+  overflow: visible;
+}
+
 .orb .glow { transition: opacity .8s ease; }
-.orb .sun  { fill: var(--wx-sun); }
+.orb .disc { fill: var(--wx-sun); }
 .orb .rays rect { fill: var(--wx-sun); }
 
-/* The group rotates, never the individual rects.
-   Four of the eight rays carry an SVG transform="rotate(...)" attribute to sit on the
-   diagonals. A CSS transform on the same element does not compose with that attribute, it
-   replaces it — so animating each rect discarded the diagonal placement and scattered four
-   rays across the card as loose specks. Rotating the parent leaves each rect's own
-   transform intact. */
-.orb .rays { transform-origin: 30px 30px; }
-.orb .moon { opacity: 0; transition: opacity .8s ease; }
-.orb .moon-body { fill: var(--wx-moon); }
+/* The group rotates, never the individual rects. Each ray carries its own rotate()
+   attribute to sit at its angle, and a CSS transform on the same element does not compose
+   with that attribute, it replaces it — animating the rects scattered four rays across the
+   card as loose specks. Rotating the parent leaves each rect's own transform intact. */
+.orb .rays { transform-origin: 24px 24px; }
+.sun-art .glow { animation: wx-breathe 6s ease-in-out infinite; }
 
-/* Day: sun visible, rays turning. Night: moon visible, sun and glow gone. */
-.weather[data-day="0"] .orb .sun,
-.weather[data-day="0"] .orb .rays,
-.weather[data-day="0"] .orb .glow { opacity: 0; }
-.weather[data-day="0"] .orb .moon { opacity: 1; }
+/* A body that is not up does not animate. The sun's rays turned and its glow breathed all
+   night otherwise — invisible, and still costing a compositor something on a card that is
+   never not on screen. The script sets this from the same opacity it sets on the track. */
+.orbit .track[data-up="0"] .rays,
+.orbit .track[data-up="0"] .glow { animation: none; }
 
-.weather[data-day="1"] .orb .rays { animation: wx-spin 28s linear infinite; }
-.weather[data-day="1"] .orb .glow { animation: wx-breathe 6s ease-in-out infinite; }
+/* A sun near the horizon loses its glare — which is the whole reason you can look at one.
+   The rays go out with the warmth, so a setting sun softens into a disc in the haze rather
+   than keeping the spikes it has at noon right up to the moment it disappears. */
+.sun-art .rays {
+  animation: wx-spin 28s linear infinite;
+  opacity: calc(1 - var(--warm, 0) * .82);
+  transition: opacity 25s linear;
+}
+
+.moon-art .moon-lit { fill: var(--wx-moon); }
+.moon-art .moon-earth { fill: var(--wx-moon); opacity: .18; }
 
 /* Storm and fog hide the orb entirely — a bright sun in a thunderstorm reads as a bug.
    Overcast, rain and snow keep it faint, so it sits behind the cloud rather than vanishing
-   and the scene still says which half of the day it is. */
+   and the scene still says which half of the day it is.
+
+   This is a second opacity, on the art rather than the track, so the two multiply: the
+   script says whether the body is up, the condition says how much of it gets through the
+   weather, and neither has to know about the other. */
 .weather[data-cond="storm"] .orb,
 .weather[data-cond="fog"] .orb { opacity: 0; }
 
@@ -205,6 +299,66 @@
 
 @keyframes wx-spin    { to { transform: rotate(360deg); } }
 @keyframes wx-breathe { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+
+/* ------------------------------------------------------------------ dusk and dawn */
+
+/*
+  Twilight, as two washes rather than a palette.
+
+  The sky's colours are chosen by condition and by day-or-night, which is a set of discrete
+  states — there is no "sunset" among them and adding one would mean a variant of every
+  condition, in both the bright and the dimmed-for-a-dark-band forms. An overlay whose only
+  variable is its opacity gets the same result over all of them, and it is the one thing on
+  this card that has to change continuously rather than in steps.
+
+  It also covers the moment the card flips between its day and night palettes. That flip
+  happens exactly at the horizon crossing, which is exactly where these are at full
+  strength, so the change underneath them is largely hidden.
+*/
+.sky-warm,
+.sky-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--warm, 0);
+  transition: opacity 25s linear;
+}
+
+.sky-warm {
+  background: linear-gradient(to bottom,
+              rgba(255, 138, 61, 0) 12%,
+              rgba(255, 138, 61, .22) 52%,
+              rgba(226, 78, 62, .40) 100%);
+}
+
+/* Sits under the sun rather than in the middle: a glow that stayed put while the sun moved
+   would read as a second light source. It rides the sun's own x, so it is in the west at
+   dusk and the east at dawn without either being spelled out anywhere. */
+.sky-glow {
+  background: radial-gradient(120% 62% at var(--sun-x, 70%) 96%,
+              rgba(255, 190, 96, .55) 0%,
+              rgba(255, 140, 70, .22) 42%,
+              transparent 72%);
+}
+
+/* Without a real sunset time there is no moment for either of these to be about, and a
+   permanent orange wash would just look like a broken theme. */
+.weather[data-track="0"] .sky-warm,
+.weather[data-track="0"] .sky-glow { opacity: 0 !important; }
+
+/*
+  The sun's own colour warms with them. A late sun that stayed the same lemon yellow it is
+  at noon while everything around it went orange would read as a sticker on the sky rather
+  than the thing lighting it.
+
+  color-mix rather than two declared colours and a crossfade, because there is only one
+  element and it has to be somewhere between the two at every moment, not at one end or the
+  other. A renderer without color-mix drops the declaration and keeps the noon yellow, which
+  is the right thing to lose.
+*/
+.weather[data-track="1"] {
+  --wx-sun: color-mix(in oklab, #ffd074, #ff7a3a calc(var(--warm, 0) * 70%));
+}
 
 /* ---------------------------------------------------------------------- clouds */
 
@@ -355,7 +509,16 @@
   transition: background .8s ease;
 }
 
-/* Everything below takes its colour from the sky, not the template. See the palette note. */
+/* Everything below takes its colour from the sky, not the template. See the palette note.
+
+   The transition is for the one time a day the sky changes side: the ink has to invert at
+   the horizon crossing, and doing it instantly is the only abrupt thing left on a card that
+   otherwise never moves suddenly. */
+.weather .label,
+.weather .value,
+.weather .wx-cond,
+.weather .wx-detail { transition: color 1.6s ease; }
+
 .weather .label { color: var(--wx-ink-dim); }
 .weather .value { color: var(--wx-ink); }
 
@@ -402,13 +565,22 @@
 
 /* Stale data dims the whole card, sky included — the same signal the native tiles use. */
 .weather.stale { opacity: .45; }
-.weather.stale .layer { animation-play-state: paused; }
+.weather.stale .layer,
+.weather.stale .orbit * { animation-play-state: paused; }
 
-/* Animation off, by setting or by preference. The scene stays; only motion stops, so the
-   condition is still readable. */
+/*
+  Animation off, by setting or by preference. The scene stays; only motion stops, so the
+  condition is still readable.
+
+  `.orbit` is listed alongside `.layer` because the sun and moon are not inside the sky SVG
+  and would otherwise have kept spinning and breathing with motion turned off. Only
+  animations are killed, never transitions: where the sun is in the sky is a reading, not a
+  decoration, and it stays correct — and keeps arriving smoothly — with motion off.
+*/
 .weather.still .layer,
-.weather.still .layer * { animation: none !important; }
+.weather.still .layer *,
+.weather.still .orbit * { animation: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
-  .layer, .layer * { animation: none !important; }
+  .layer, .layer *, .orbit * { animation: none !important; }
 }

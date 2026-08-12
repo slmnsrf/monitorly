@@ -83,9 +83,33 @@ public sealed class ConfigStore : IDisposable
             if (cfg is null)
                 return new ConfigLoadResult(null, ["Config deserialised to null."]);
 
+            // Before validation, not after: a migration that produced something unusable
+            // has to be caught by the same rules everything else is held to, rather than
+            // going live because it ran on the far side of the check.
+            var migrated = ConfigMigrations.Apply(cfg);
+
             var errors = Validate(cfg);
             if (errors.Count > 0)
                 return new ConfigLoadResult(null, errors);
+
+            // Written back so the user's file says what the app is actually doing, and so
+            // the next load has nothing to do. Nothing is written when nothing changed,
+            // which is what stops the watcher from turning this into a loop.
+            if (migrated)
+            {
+                try
+                {
+                    Save(cfg);
+                }
+                catch (Exception ex)
+                {
+                    // The migration is in memory and already correct, so a read-only or
+                    // locked config costs nothing this session — it just runs again next
+                    // time. Not worth refusing to start over.
+                    Log.Warn($"Could not write the migrated config back to {_path}: {ex.Message}. " +
+                             "Running with it applied in memory.");
+                }
+            }
 
             Current = cfg;
 

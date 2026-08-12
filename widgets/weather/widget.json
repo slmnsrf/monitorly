@@ -1,20 +1,26 @@
 {
   "id": "weather",
   "name": "Weather",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "entry": "index.html",
-  "description": "Live conditions with an animated sky. Data from Open-Meteo, which needs no API key.",
+  "description": "Live conditions with a sky that follows the real sun and moon: the sun sinks to the horizon and sets at the true sunset for your location, then the moon rises in tonight's phase. Data from Open-Meteo, which needs no API key.",
   "author": "Monitorly",
 
   "inputs": {
     "value":    { "type": "number", "required": true, "description": "Temperature" },
     "code":     { "type": "number", "description": "WMO weather code, drives the animation" },
-    "isDay":    { "type": "number", "description": "1 by day, 0 by night" },
+    "isDay":    { "type": "number", "description": "1 by day, 0 by night. Used for the sky when sunrise and sunset are not bound" },
     "feels":    { "type": "number", "description": "Apparent temperature" },
     "wind":     { "type": "number", "description": "Wind speed" },
     "humidity": { "type": "number", "description": "Relative humidity, percent" },
     "high":     { "type": "number", "description": "Today's maximum" },
-    "low":      { "type": "number", "description": "Today's minimum" }
+    "low":      { "type": "number", "description": "Today's minimum" },
+
+    "sunrise":     { "type": "string", "description": "Today's sunrise, ISO 8601 local time. Puts the sun on its real arc" },
+    "sunset":      { "type": "string", "description": "Today's sunset, ISO 8601 local time" },
+    "sunriseNext": { "type": "string", "description": "Tomorrow's sunrise, which is where tonight ends" },
+    "utcOffset":   { "type": "number", "description": "The location's UTC offset in seconds, so the times above mean the same thing on a machine in another zone" },
+    "lat":         { "type": "number", "description": "Latitude, which decides which limb of the moon is lit" }
   },
 
   "settings": {

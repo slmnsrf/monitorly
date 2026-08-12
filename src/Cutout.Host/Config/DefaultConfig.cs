@@ -101,6 +101,22 @@ public static class DefaultConfig
     /// way to know that without asking or geolocating them, and quietly resolving someone's
     /// location over the network on first run is not a decision this file gets to make.
     /// Changing the two numbers in the URL is the whole edit.
+    ///
+    /// <para>
+    /// <c>sunrise</c> and <c>sunset</c> are what let the weather widget put the sun where the
+    /// sun actually is rather than parking it at a fixed height all day. They arrive as local
+    /// wall-clock strings ("2026-08-12T06:11"), which say nothing about which zone they are
+    /// in — so <c>utc_offset_seconds</c> comes with them. Without it a widget on a machine in
+    /// a different zone from the weather would put sunset in the wrong hour, and with
+    /// <c>timezone=auto</c> that is not a rare configuration, it is anyone watching the
+    /// weather somewhere they are not.
+    /// </para>
+    /// <para>
+    /// Two days rather than one, because the night the widget has to draw runs from this
+    /// evening's sunset to <i>tomorrow's</i> sunrise. <c>high</c> and <c>low</c> stay on
+    /// index 0 and are unaffected. <c>latitude</c> is echoed by the response and is read back
+    /// rather than parsed out of the URL, because it decides which limb of the moon is lit.
+    /// </para>
     /// </summary>
     private static HttpSource DefaultWeatherSource() => new()
     {
@@ -108,7 +124,8 @@ public static class DefaultConfig
               "?latitude=41.0138&longitude=28.9497" +
               "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day," +
               "precipitation,weather_code,wind_speed_10m" +
-              "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+              "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset" +
+              "&timezone=auto&forecast_days=2",
         IntervalMs = 600_000,
         Extract =
         {
@@ -119,7 +136,23 @@ public static class DefaultConfig
             ["code"] = "$.current.weather_code",
             ["isDay"] = "$.current.is_day",
             ["high"] = "$.daily.temperature_2m_max[0]",
-            ["low"] = "$.daily.temperature_2m_min[0]"
+            ["low"] = "$.daily.temperature_2m_min[0]",
+            ["sunrise"] = "$.daily.sunrise[0]",
+            ["sunset"] = "$.daily.sunset[0]",
+            ["sunriseNext"] = "$.daily.sunrise[1]",
+            ["utcOffset"] = "$.utc_offset_seconds",
+            ["lat"] = "$.latitude"
+        },
+
+        // These three are timestamps, and saying so is what stops the Data destination
+        // offering "Sunset" as a number: an address with no kind is a Number by default, and
+        // putting a Number on the band gets a readout, whose value input is declared numeric.
+        // Someone who wants tonight's sunset on their band should get 20:09, not NaN.
+        Values =
+        {
+            ["sunrise"] = new() { Label = "Sunrise", Kind = "Text" },
+            ["sunset"] = new() { Label = "Sunset", Kind = "Text" },
+            ["sunriseNext"] = new() { Label = "Sunrise tomorrow", Kind = "Text" }
         }
     };
 

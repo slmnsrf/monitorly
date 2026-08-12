@@ -44,8 +44,13 @@ public static class Kits
     /// </summary>
     public static IReadOnlyList<WidgetKit> All { get; } =
     [
+        // The last five are what make the sky track the real sun and moon rather than a
+        // fixed noon. They are bound here as well as in DefaultConfig so a cell added from
+        // the picker gets the same sky as one that came with the install — the whole point
+        // of a kit being that those two cannot describe the same part differently.
         new("weather", "Weather",
-            "Conditions where you are, with an animated sky. Needs no account or API key.",
+            "Conditions where you are, with a sky that follows the real sunrise and sunset. " +
+            "Needs no account or API key.",
             "weather",
             new()
             {
@@ -56,7 +61,12 @@ public static class Kits
                 ["wind"] = "http:weather.wind",
                 ["humidity"] = "http:weather.humidity",
                 ["high"] = "http:weather.high",
-                ["low"] = "http:weather.low"
+                ["low"] = "http:weather.low",
+                ["sunrise"] = "http:weather.sunrise",
+                ["sunset"] = "http:weather.sunset",
+                ["sunriseNext"] = "http:weather.sunriseNext",
+                ["utcOffset"] = "http:weather.utcOffset",
+                ["lat"] = "http:weather.lat"
             },
             new() { ["label"] = "Weather", ["detail"] = "feels" }),
 
