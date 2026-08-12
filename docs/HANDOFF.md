@@ -4,7 +4,7 @@ Updated 2026-08-12. Read this, then `PLAN.md` §14 for anything still open.
 
 ## State
 
-Build green, 0 warnings. 154 tests pass. 30 commits on `build/cutout-foundation`.
+Build green, 0 warnings. 157 tests pass. 39 commits on `build/cutout-foundation`.
 Config at `%AppData%\Cutout\config.json` — **do not delete it**, see the testing
 constraints below.
 
@@ -118,9 +118,11 @@ sign, and every settings row announcing its own type name.
   the window", so no client mouse message is generated and every interactive widget is
   silently dead. Immovability comes from having no `WS_CAPTION`/`WS_THICKFRAME` and from
   swallowing `SC_MOVE`/`SC_SIZE`.
-- **`HTTRANSPARENT` cannot pass clicks to another process.** Cross-process click-through is
-  `WS_EX_LAYERED | WS_EX_TRANSPARENT`, all-or-nothing per window — hence the cursor-polled
-  state machine in `WidgetOverlay`.
+- **`HTTRANSPARENT` cannot pass clicks to another process.** It only forwards to windows in
+  the same thread. Cross-process click-through is `WS_EX_TRANSPARENT`, all-or-nothing per
+  window — hence the cursor-polled state machine in `WidgetOverlay`. The usual recipe pairs
+  it with `WS_EX_LAYERED`, and every reference will tell you to; do not, on a
+  DirectComposition window. See the layered-window entry below.
 - **Hiding a window does not hide the windows it owns.** Only *minimising* does. The widget
   overlay is a separate top-level window; `SetPanelVisible` must drive it explicitly.
 - **Raising an owner puts it ABOVE the window it owns.** Ownership keeps an owned window on
