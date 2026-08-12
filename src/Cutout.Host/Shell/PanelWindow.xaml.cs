@@ -586,8 +586,16 @@ public partial class PanelWindow : Window
         if (visible)
         {
             if (Visibility != Visibility.Visible) Show();
-            ReassertTopmost();
+
+            // The overlay is shown BEFORE the panel re-asserts topmost, and the order is
+            // load-bearing. ReassertTopmost raises the overlay back above this window, but
+            // ReassertAbovePanel does nothing while the overlay still believes it is
+            // hidden — so doing it the other way round skipped the re-raise and left the
+            // band covered by its own panel on every resume from idle, pause or a
+            // fullscreen hide. Same defect as the one that made the band go blank, reached
+            // by a different route.
             _overlay?.SetVisible(true);
+            ReassertTopmost();
         }
         else
         {

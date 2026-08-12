@@ -264,8 +264,25 @@ public static class OverlayVisibilitySpike
             Check("6. hidden again after SetVisible(false)", !NativeMethods.IsWindowVisible(hwnd));
 
             overlay.SetVisible(true);
-            await Task.Delay(150);
+            await Task.Delay(400);
             Check("7. visible again after SetVisible(true)", NativeMethods.IsWindowVisible(hwnd));
+
+            // 7b. The resume path, which is where the z-order bug reappears by a different
+            //     route. SetPanelVisible(true) shows the panel and re-asserts its topmost
+            //     position, and if the overlay is still marked hidden at that moment its
+            //     own re-raise is skipped — so the band comes back covered by its panel
+            //     after every idle, pause or fullscreen hide. Step 7 alone cannot see this:
+            //     the window is visible, it is just underneath something.
+            NativeMethods.SetWindowPos(owner, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_NOOWNERZORDER);
+            overlay.ReassertAbovePanel();
+            await Task.Delay(400);
+
+            var afterResume = SampleRegion(rect);
+            Check("7b. still painting after show + owner re-assert",
+                  FractionDifferent(shown, afterResume) < 0.35,
+                  $"{FractionDifferent(shown, afterResume):P0} of pixels changed " +
+                  "<- the resume path lost the overlay behind its panel");
 
             // 8. Visible is not the same as usable. Geometry changes while hidden bump the
             //    version, and the overlay refuses to hit-test until a report arrives
