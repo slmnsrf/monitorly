@@ -5,21 +5,45 @@
   "description": "Utilization with a bar, and the part's temperature small in the corner.",
   "author": "Monitorly",
   "entry": "index.html",
-  "permissions": ["interactive"],
-  "variants": ["full", "compact"],
-
+  "permissions": [
+    "interactive"
+  ],
+  "variants": [
+    "full",
+    "compact"
+  ],
+  "presentation": true,
   "inputs": {
-    "value": { "type": "number", "required": true, "description": "Utilization, percent" },
-    "temp":  { "type": "number", "description": "Temperature. The corner badge is omitted without it." }
+    "value": {
+      "type": "number",
+      "required": true,
+      "description": "Utilization, percent"
+    },
+    "temp": {
+      "type": "number",
+      "description": "Temperature. The corner badge is omitted without it."
+    }
   },
-
   "settings": {
-    "label":     { "type": "string" },
-    "unit":      { "type": "string", "default": "%" },
-    "min":       { "type": "number", "default": 0 },
-    "max":       { "type": "number", "default": 100 },
-    "tempUnit":  { "type": "string", "default": "°" },
-
+    "label": {
+      "type": "string"
+    },
+    "unit": {
+      "type": "string",
+      "default": "%"
+    },
+    "min": {
+      "type": "number",
+      "default": 0
+    },
+    "max": {
+      "type": "number",
+      "default": 100
+    },
+    "tempUnit": {
+      "type": "string",
+      "default": "\u00c2\u00b0"
+    },
     "tempWarn": {
       "type": "number",
       "default": 70,

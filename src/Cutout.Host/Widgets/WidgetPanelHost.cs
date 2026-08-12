@@ -163,7 +163,8 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         int widthPx,
         int heightPx,
         string themeJson,
-        IReadOnlyDictionary<string, ResolvedMetadata>? metadata = null)
+        IReadOnlyDictionary<string, ResolvedMetadata>? metadata = null,
+        string align = "start")
     {
         if (!await _web.InitialiseAsync(widthPx, heightPx)) return false;
 
@@ -188,7 +189,7 @@ public sealed class WidgetPanelHost : IAsyncDisposable
                 instance.InstanceId, widget,
                 SettingsJsonFor(instance, metadata));
             bindings.Add(binding);
-            placements.Add(new WidgetShell.Placement(binding, order++));
+            placements.Add(new WidgetShell.Placement(binding, order++, instance.Percent));
         }
 
         if (placements.Count == 0)
@@ -201,7 +202,7 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         // AddScriptToExecuteOnDocumentCreated, which does not reach these frames.
         _serverInstance = new WidgetContentServer(bindings)
         {
-            ShellDocument = WidgetShell.BuildDocument(placements, horizontal),
+            ShellDocument = WidgetShell.BuildDocument(placements, horizontal, align),
             DumpServedHtmlTo = DumpServedHtmlTo
         };
 
@@ -341,9 +342,6 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         Config.WidgetInstance instance,
         IReadOnlyDictionary<string, ResolvedMetadata>? metadata)
     {
-        if (metadata is null || !metadata.TryGetValue(instance.InstanceId, out var resolved))
-            return JsonSerializer.Serialize(instance.Settings);
-
         var merged = new Dictionary<string, JsonElement>(instance.Settings, StringComparer.OrdinalIgnoreCase);
 
         void Fill(string key, object? value)
@@ -352,10 +350,18 @@ public sealed class WidgetPanelHost : IAsyncDisposable
             merged[key] = JsonSerializer.SerializeToElement(value);
         }
 
-        Fill("label", resolved.Label);
-        Fill("unit", resolved.Unit);
-        Fill("min", resolved.Min);
-        Fill("max", resolved.Max);
+        if (metadata is not null && metadata.TryGetValue(instance.InstanceId, out var resolved))
+        {
+            Fill("label", resolved.Label);
+            Fill("unit", resolved.Unit);
+            Fill("min", resolved.Min);
+            Fill("max", resolved.Max);
+        }
+
+        // Layout, not a widget setting — but the frame script reads it from here, because
+        // that is the one channel every widget has whether or not it loads the kit.
+        // Written last so a widget cannot override it from its own config.
+        merged["border"] = JsonSerializer.SerializeToElement(instance.Border);
 
         return JsonSerializer.Serialize(merged);
     }

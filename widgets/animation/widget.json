@@ -1,0 +1,33 @@
+{
+  "id": "animation",
+  "name": "Animation",
+  "version": "1.0.0",
+  "description": "An ambient animation for a cell that is not showing a reading.",
+  "author": "Monitorly",
+  "entry": "index.html",
+  "permissions": ["interactive"],
+  "variants": ["full"],
+  "presentation": false,
+
+  "inputs": {},
+
+  "settings": {
+    "preset": {
+      "type": "string",
+      "default": "aurora",
+      "enum": ["aurora", "starfield", "waves", "ember", "grid", "pulse"],
+      "description": "Which animation to play."
+    },
+    "speed": {
+      "type": "number",
+      "default": 1,
+      "description": "Multiplier on the animation's pace. 0.5 is half speed."
+    },
+    "density": {
+      "type": "number",
+      "default": 1,
+      "description": "Multiplier on how much is on screen. Lower costs less GPU."
+    },
+    "label": { "type": "string", "description": "Optional caption in the corner." }
+  }
+}

@@ -5,11 +5,30 @@
   "description": "A plain value with no bar. Good for text and rates.",
   "author": "Monitorly",
   "entry": "index.html",
-  "permissions": ["interactive"],
-  "variants": ["full", "compact"],
+  "permissions": [
+    "interactive"
+  ],
+  "variants": [
+    "full",
+    "compact"
+  ],
+  "presentation": true,
   "inputs": {
-    "value": { "type": "number", "required": true },
-    "total": { "type": "number", "description": "Capacity. Renders the value as \"16.1 / 32 GB\"." }
+    "value": {
+      "type": "number",
+      "required": true
+    },
+    "total": {
+      "type": "number",
+      "description": "Capacity. Renders the value as \"16.1 / 32 GB\"."
+    }
   },
-  "settings": { "label": { "type": "string" }, "unit": { "type": "string" } }
+  "settings": {
+    "label": {
+      "type": "string"
+    },
+    "unit": {
+      "type": "string"
+    }
+  }
 }

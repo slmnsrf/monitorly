@@ -39,6 +39,16 @@ public sealed class WidgetManifest
     /// <summary>Presentation variants the widget implements, e.g. full, compact.</summary>
     public List<string> Variants { get; set; } = ["full"];
 
+    /// <summary>
+    /// This widget is a general way of drawing any numeric value, so it can be offered as
+    /// the "show it as" choice for a cell.
+    ///
+    /// False for widgets that are their own subject. The weather widget draws a sky and
+    /// reads eight specific inputs; offering it as a way to render CPU load, or offering
+    /// a gauge as a way to render the weather, would be a menu of things that cannot work.
+    /// </summary>
+    public bool Presentation { get; set; }
+
     public static JsonSerializerOptions JsonOptions { get; } = new()
     {
         PropertyNameCaseInsensitive = true,

@@ -5,12 +5,40 @@
   "description": "A value as a radial arc.",
   "author": "Monitorly",
   "entry": "index.html",
-  "permissions": ["interactive"],
-  "variants": ["full", "compact"],
-  "inputs": { "value": { "type": "number", "required": true } },
+  "permissions": [
+    "interactive"
+  ],
+  "variants": [
+    "full",
+    "compact"
+  ],
+  "presentation": true,
+  "inputs": {
+    "value": {
+      "type": "number",
+      "required": true
+    }
+  },
   "settings": {
-    "label": { "type": "string" }, "unit": { "type": "string" },
-    "min": { "type": "number", "default": 0 }, "max": { "type": "number", "default": 100 },
-    "warnAbove": { "type": "number" }, "criticalAbove": { "type": "number" }
+    "label": {
+      "type": "string"
+    },
+    "unit": {
+      "type": "string"
+    },
+    "min": {
+      "type": "number",
+      "default": 0
+    },
+    "max": {
+      "type": "number",
+      "default": 100
+    },
+    "warnAbove": {
+      "type": "number"
+    },
+    "criticalAbove": {
+      "type": "number"
+    }
   }
 }

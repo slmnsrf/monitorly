@@ -1,0 +1,29 @@
+/*
+  An ambient cell. It has no reading to show, so it has no layout to speak of — the canvas
+  is the whole tile and the optional caption floats over it.
+
+  Everything is drawn in the theme's own accent, so an animation cell reads as part of the
+  band rather than as a picture someone dropped into it. Switching template re-colours it.
+*/
+
+.anim {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+}
+
+.anim > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.anim-label {
+  position: absolute;
+  left: var(--cutout-pad);
+  top: var(--cutout-pad);
+  pointer-events: none;
+  /* The canvas behind it can be any brightness at any moment, so the caption carries its
+     own shadow rather than relying on contrast that is not guaranteed. */
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .75);
+}

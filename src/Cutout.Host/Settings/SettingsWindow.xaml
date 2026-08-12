@@ -129,11 +129,18 @@
                             <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,-6">
                                 <Button Content="Move up" Click="OnWidgetUp" Margin="0,0,6,6"/>
                                 <Button Content="Move down" Click="OnWidgetDown" Margin="0,0,6,6"/>
-                                <Button Content="Change style" Click="OnWidgetToggleKind" Margin="0,0,6,6"/>
                                 <Button Content="Remove" Click="OnWidgetRemove"
                                         Style="{StaticResource Danger}" Margin="0,0,0,6"/>
                             </WrapPanel>
-                            <ListBox x:Name="WidgetList"/>
+
+                            <!-- What the selected cell shows, and how. Built in code
+                                 because the choice of presentations depends on which
+                                 widgets are installed. -->
+                            <Border DockPanel.Dock="Bottom" x:Name="CellEditor"
+                                    Style="{StaticResource Card}" Margin="0,12,0,0"
+                                    Padding="16,14"/>
+
+                            <ListBox x:Name="WidgetList" SelectionChanged="OnWidgetSelected"/>
                         </DockPanel>
 
                         <DockPanel Grid.Row="1" Grid.Column="2">

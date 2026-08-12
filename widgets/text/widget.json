@@ -5,8 +5,27 @@
   "description": "Any string value, such as uptime or a shell command result.",
   "author": "Monitorly",
   "entry": "index.html",
-  "permissions": ["interactive"],
-  "variants": ["full", "compact"],
-  "inputs": { "value": { "type": "string", "required": true } },
-  "settings": { "label": { "type": "string" }, "size": { "type": "number", "default": 20 } }
+  "permissions": [
+    "interactive"
+  ],
+  "variants": [
+    "full",
+    "compact"
+  ],
+  "presentation": true,
+  "inputs": {
+    "value": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "settings": {
+    "label": {
+      "type": "string"
+    },
+    "size": {
+      "type": "number",
+      "default": 20
+    }
+  }
 }

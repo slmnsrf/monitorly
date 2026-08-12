@@ -22,6 +22,18 @@ public static class WidgetShell
     public const string ShellOrigin = $"https://{ShellHost}";
 
     /// <summary>
+    /// Config is hand-editable, so an unrecognised alignment falls back rather than
+    /// emitting a class nothing styles and silently losing the layout.
+    /// </summary>
+    private static string NormaliseAlign(string? align) => align?.ToLowerInvariant() switch
+    {
+        "center" or "centre" => "center",
+        "end" => "end",
+        "stretch" => "stretch",
+        _ => "start"
+    };
+
+    /// <summary>
     /// The shell may frame exactly the origins currently placed on it, and nothing else.
     /// It still cannot reach the network: <c>connect-src 'none'</c> applies here too.
     ///
@@ -44,14 +56,22 @@ public static class WidgetShell
                "form-action 'none'";
     }
 
-    public sealed record Placement(WidgetInstanceBinding Binding, int Order)
+    /// <summary>
+    /// One cell on the band: which widget fills it, and how much of the band it gets.
+    /// </summary>
+    /// <param name="Percent">
+    /// Share of the band's long axis. Null takes an equal cut of whatever the sized cells
+    /// left over, which is what every panel did before layouts existed.
+    /// </param>
+    public sealed record Placement(WidgetInstanceBinding Binding, int Order, double? Percent = null)
     {
         public string InstanceId => Binding.InstanceId;
     }
 
     public static string BuildDocument(
         IReadOnlyList<Placement> placements,
-        bool horizontal)
+        bool horizontal,
+        string align = "start")
     {
         var sb = new StringBuilder();
 
@@ -85,20 +105,47 @@ public static class WidgetShell
               #track { display:flex; height:100%; box-sizing:border-box; padding:8px; gap:8px; }
               #track.h { flex-direction:row; }
               #track.v { flex-direction:column; }
+              /* Where cells sit when their shares leave slack. */
+              #track.a-start   { justify-content:flex-start; }
+              #track.a-center  { justify-content:center; }
+              #track.a-end     { justify-content:flex-end; }
+              #track.a-stretch { justify-content:flex-start; }
               .cell { flex:1 1 0; min-width:0; min-height:0; position:relative; }
+              /* A sized cell holds its share instead of taking an equal cut. The basis is
+                 set inline per cell; growing is off so a short row stays short. */
+              #track:not(.a-stretch) .cell.sized { flex-grow:0; flex-shrink:0; }
               .cell > iframe { position:absolute; inset:0; width:100%; height:100%;
                                border:0; background:transparent; overflow:hidden;
                                scrollbar-width:none; }
             </style></head><body>
             """);
 
-        sb.Append("<div id=\"track\" class=\"").Append(horizontal ? "h" : "v").Append("\">");
+        sb.Append("<div id=\"track\" class=\"")
+          .Append(horizontal ? "h" : "v")
+          .Append(" a-").Append(NormaliseAlign(align))
+          .Append("\">");
 
         foreach (var p in placements)
         {
-            sb.Append("<div class=\"cell\" data-instance=\"")
+            sb.Append("<div class=\"cell");
+            if (p.Percent is { } percent) sb.Append(" sized");
+            sb.Append("\" data-instance=\"")
               .Append(System.Net.WebUtility.HtmlEncode(p.InstanceId))
-              .Append("\">");
+              .Append('"');
+
+            if (p.Percent is { } share)
+            {
+                // The gap between cells comes out of the track, not out of a cell's share,
+                // so the basis is the share of the whole band and the browser subtracts the
+                // gaps. Clamped because config is hand-editable and a negative or absurd
+                // percentage would otherwise collapse or overflow the whole row.
+                var basis = Math.Clamp(share, 1, 100)
+                    .ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+                sb.Append(" style=\"flex-basis:").Append(basis).Append("%\"");
+            }
+
+            sb.Append('>');
 
             // allow-same-origin is required, not a weakening.
             //
@@ -211,16 +258,29 @@ public static class WidgetShell
     /// </summary>
     public static string BuildWidgetFrameScript(string instanceId, string settingsJson) => $$"""
         (() => {
+          const config = {{settingsJson}};
+
           // Enforced by the host, not left to the widget author. A scrollbar inside a
           // panel is always wrong, and transparency does not inherit into a frame, so a
           // widget that styles only <body> would otherwise sit on an opaque canvas.
+          //
+          // The border rule is here rather than in the kit for the same reason: it has to
+          // hold for a third-party widget that never loads the kit, and "this cell has no
+          // frame" is a property of the layout that a widget gets no say in.
+          let sheet = null;
+
           const enforce = () => {
-            const s = document.createElement('style');
-            s.textContent =
+            if (!sheet) {
+              sheet = document.createElement('style');
+              (document.head || document.documentElement).appendChild(sheet);
+            }
+            sheet.textContent =
               'html,body{background:transparent !important;overflow:hidden !important;' +
               'scrollbar-width:none !important;}' +
-              '::-webkit-scrollbar{display:none !important;}';
-            (document.head || document.documentElement).appendChild(s);
+              '::-webkit-scrollbar{display:none !important;}' +
+              (config.border === false
+                ? '.card{border-color:transparent !important;background:transparent !important;}'
+                : '');
           };
           if (document.head) enforce();
           else document.addEventListener('DOMContentLoaded', enforce);
@@ -234,7 +294,7 @@ public static class WidgetShell
 
           window.cutout = {
             instanceId: {{JsonSerializer.Serialize(instanceId)}},
-            settings: {{settingsJson}},
+            settings: config,
             onData: (cb) => data.push(cb),
             onStale: (cb) => stale.push(cb),
             onSettingsChange: (cb) => settings.push(cb),
@@ -256,6 +316,11 @@ public static class WidgetShell
             if (!p) return;
 
             if (p.channel === 'gesture') pendingToken = p.value.token;
+
+            // The frame's own rules are derived from settings, so they have to be redrawn
+            // when settings change — turning a cell's border off in the settings window
+            // otherwise did nothing until the panel was rebuilt.
+            if (p.channel === 'settings' && p.value) { config.border = p.value.border; enforce(); }
 
             const list = { data, stale, settings, theme, gesture }[p.channel];
             if (!list) return;

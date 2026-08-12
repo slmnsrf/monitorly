@@ -123,10 +123,25 @@ public sealed class MonitorMap : Border
 
             if (isTarget) DrawBand(x, y, w, h, monitor, scale, accent);
 
-            // Captions are centred on their monitor and allowed to be wider than it: a
-            // portrait screen is a narrow rectangle and its name is not, so sizing the
-            // label to the screen just truncated every name to nothing.
-            const double captionWidth = 132;
+            if (monitor.IsPrimary)
+            {
+                var dot = new Ellipse
+                {
+                    Width = 5,
+                    Height = 5,
+                    Fill = inkDim,
+                    IsHitTestVisible = false,
+                    ToolTip = "Primary display"
+                };
+                Canvas.SetLeft(dot, x + w - 10);
+                Canvas.SetTop(dot, y + h - 10);
+                _canvas.Children.Add(dot);
+            }
+
+            // Wider than a narrow screen so a portrait monitor's name is not truncated to
+            // nothing, but not so wide that two adjacent screens' captions collide — which
+            // is worse than an ellipsis, because overlapping text is unreadable for both.
+            var captionWidth = Math.Max(w, 78);
             var captionLeft = x + w / 2 - captionWidth / 2;
 
             var caption = new TextBlock
@@ -148,8 +163,9 @@ public sealed class MonitorMap : Border
 
             var size = new TextBlock
             {
-                Text = $"{monitor.Bounds.Width}×{monitor.Bounds.Height}" +
-                       (monitor.IsPrimary ? "  primary" : ""),
+                // The primary marker is drawn on the screen itself rather than appended
+                // here; in the caption it pushed the line past the width every time.
+                Text = $"{monitor.Bounds.Width}×{monitor.Bounds.Height}",
                 FontFamily = TryFindResource("FontMono") as FontFamily ?? new FontFamily("Consolas"),
                 FontSize = 9.5,
                 Foreground = inkFaint,

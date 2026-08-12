@@ -65,6 +65,17 @@ public sealed class PanelConfig
     /// <summary>hide | reassertTopmost | ignore (spec 3.2).</summary>
     public FullscreenPolicy FullscreenPolicy { get; set; } = FullscreenPolicy.ReassertTopmost;
 
+    /// <summary>
+    /// Where the cells sit along the band when their shares do not add up to all of it:
+    /// start | center | end | stretch.
+    ///
+    /// start means left on a horizontal band and top on a vertical one, which is the
+    /// default because a band is read from its leading edge. stretch ignores the shares
+    /// and gives every cell the same width, which is what a panel with no layout set has
+    /// always done.
+    /// </summary>
+    public string Align { get; set; } = "start";
+
     public List<WidgetInstance> Widgets { get; set; } = [];
 
     /// <summary>
@@ -88,6 +99,7 @@ public sealed class PanelConfig
         Template = Template,
         Renderer = Renderer,
         FullscreenPolicy = FullscreenPolicy,
+        Align = Align,
         Widgets = widgets
     };
 }
@@ -133,6 +145,24 @@ public sealed class WidgetInstance
     public Dictionary<string, string> Actions { get; set; } = [];
 
     public GridPlacement? Grid { get; set; }
+
+    /// <summary>
+    /// This cell's share of the band along its long axis, as a percentage.
+    ///
+    /// Null means "an equal share of whatever the sized cells left behind", so a panel
+    /// that has never been laid out behaves exactly as it always did. Shares are honoured
+    /// as written even when they do not total 100 — a band deliberately filled to 80% with
+    /// the rest left bare is a layout, not a mistake, and <see cref="PanelConfig.Align"/>
+    /// decides where the slack goes.
+    /// </summary>
+    public double? Percent { get; set; }
+
+    /// <summary>
+    /// Draw this cell's card outline and background. Off for cells showing an image, a
+    /// video or an animation, where a border cuts the picture out of the band instead of
+    /// letting it sit in it.
+    /// </summary>
+    public bool Border { get; set; } = true;
 
     /// <summary>
     /// Leave this widget off the panel entirely when the address it reads cannot be read

@@ -5,12 +5,30 @@
   "description": "Recent history as a filled line. Scales to what it has seen.",
   "author": "Monitorly",
   "entry": "index.html",
-  "permissions": ["interactive"],
-  "variants": ["full", "compact"],
-  "inputs": { "value": { "type": "number", "required": true } },
+  "permissions": [
+    "interactive"
+  ],
+  "variants": [
+    "full",
+    "compact"
+  ],
+  "presentation": true,
+  "inputs": {
+    "value": {
+      "type": "number",
+      "required": true
+    }
+  },
   "settings": {
-    "label":   { "type": "string" },
-    "unit":    { "type": "string" },
-    "samples": { "type": "number", "default": 90 }
+    "label": {
+      "type": "string"
+    },
+    "unit": {
+      "type": "string"
+    },
+    "samples": {
+      "type": "number",
+      "default": 90
+    }
   }
 }

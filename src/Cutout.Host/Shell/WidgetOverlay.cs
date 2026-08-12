@@ -181,7 +181,8 @@ public sealed class WidgetOverlay : IAsyncDisposable
 
             var horizontal = PanelWindow.ParseEdge(_config.Edge) is PanelEdge.Top or PanelEdge.Bottom;
             var ok = await _host.InitialiseAsync(
-                _config.Widgets, horizontal, panelRect.Width, panelRect.Height, themeJson, metadata);
+                _config.Widgets, horizontal, panelRect.Width, panelRect.Height, themeJson,
+                metadata, _config.Align);
 
             if (!ok)
             {

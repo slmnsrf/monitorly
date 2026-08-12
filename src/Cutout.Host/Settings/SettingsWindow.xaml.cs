@@ -249,6 +249,7 @@ public partial class SettingsWindow : Window
         try
         {
             PanelsHost.Children.Add(BuildPlacementCard(panel));
+            PanelsHost.Children.Add(BuildLayoutCard(panel));
             PanelsHost.Children.Add(BuildAppearanceCard(panel));
             PanelsHost.Children.Add(BuildBehaviourCard(panel));
         }
@@ -442,6 +443,330 @@ public partial class SettingsWindow : Window
         stack.Children.Add(thicknessRow);
 
         return card;
+    }
+
+    /// <summary>
+    /// The band divided into cells: how many, how wide each one is, and where they sit.
+    ///
+    /// Cells are the panel's widget list seen the other way round. Keeping one list rather
+    /// than a layout model beside it means a cell cannot exist without something in it and
+    /// a widget cannot exist off the grid — the two could otherwise disagree, and nothing
+    /// on screen would say which one was right.
+    /// </summary>
+    private Border BuildLayoutCard(PanelConfig panel)
+    {
+        var card = NewCard();
+        var stack = (StackPanel)card.Child;
+
+        stack.Children.Add(new TextBlock { Text = "Layout", Style = (Style)FindResource("Section") });
+        stack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 0, 0, 16),
+            Text = "How many cells the band is divided into, and how much of it each one takes. " +
+                   "Shares do not have to add up to 100 — what is left stays empty."
+        });
+
+        // ---- cell count
+        stack.Children.Add(Row("Cells", Segments(
+            Enumerable.Range(1, 8).Select(n => (n.ToString(), (object)n)).ToList(),
+            panel.Widgets.Count,
+            chosen => SetCellCount((int)chosen),
+            width: 38)));
+
+        // ---- alignment
+        stack.Children.Add(Row("Align", Segments(
+            [("Start", "start"), ("Centre", "center"), ("End", "end"), ("Fill", "stretch")],
+            panel.Align ?? "start",
+            chosen => EditPanel($"Cells align to the {chosen}.", p =>
+            {
+                if (string.Equals(p.Align, (string)chosen, StringComparison.OrdinalIgnoreCase)) return false;
+                p.Align = (string)chosen;
+                return true;
+            }),
+            width: 72)));
+
+        // ---- per-cell shares
+        var header = new DockPanel { Margin = new Thickness(0, 18, 0, 6), LastChildFill = false };
+        var title = new TextBlock { Text = "SHARE OF THE BAND", Style = (Style)FindResource("Eyebrow") };
+        DockPanel.SetDock(title, Dock.Left);
+        header.Children.Add(title);
+
+        var even = new Button { Content = "Distribute evenly", Padding = new Thickness(10, 4, 10, 4), FontSize = 11.5 };
+        even.Click += (_, _) => DistributeEvenly();
+        DockPanel.SetDock(even, Dock.Right);
+        header.Children.Add(even);
+        stack.Children.Add(header);
+
+        if (panel.Widgets.Count == 0)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Style = (Style)FindResource("Muted"),
+                Text = "This panel has no cells. Add one above, then give it a value on Widgets."
+            });
+            return card;
+        }
+
+        var total = panel.Widgets.Sum(w => w.Percent ?? 0);
+        foreach (var widget in panel.Widgets)
+            stack.Children.Add(BuildCellRow(panel, widget));
+
+        stack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 10, 0, 0),
+            Text = total <= 0
+                ? "No shares set — every cell takes an equal part of the band."
+                : total > 100.5
+                    ? $"{total:0.#}% allocated. Over 100 means the cells are squeezed to fit."
+                    : $"{total:0.#}% allocated, {100 - total:0.#}% left bare."
+        });
+
+        return card;
+    }
+
+    /// <summary>One cell: what is in it, how wide it is, and whether it is framed.</summary>
+    private UIElement BuildCellRow(PanelConfig panel, WidgetInstance widget)
+    {
+        widget.Inputs.TryGetValue("value", out var address);
+        var info = address is not null ? _host.Hub?.DescribeIfBuilt(address) : null;
+
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        name.Children.Add(new TextBlock
+        {
+            Text = info?.DisplayName ?? widget.InstanceId,
+            FontSize = 12.5,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        name.Children.Add(new TextBlock
+        {
+            Text = address is null ? $"{widget.WidgetId} · unbound" : $"{widget.WidgetId} · {address}",
+            Style = (Style)FindResource("Mono"),
+            FontSize = 10.5,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        Grid.SetColumn(name, 0);
+        grid.Children.Add(name);
+
+        // Applied on Enter or when focus leaves, never per keystroke: every apply
+        // re-registers the AppBar, and typing "40" through "4" would resize the desktop
+        // twice on the way.
+        var share = new TextBox
+        {
+            Text = widget.Percent is { } p ? p.ToString("0.#") : "",
+            Width = 62,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 6, 0),
+            ToolTip = "Percent of the band. Leave blank for an equal share of what is left."
+        };
+
+        var id = widget.InstanceId;
+        void Commit()
+        {
+            var text = share.Text.Trim().TrimEnd('%');
+            double? wanted = string.IsNullOrEmpty(text) ? null
+                : double.TryParse(text, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.CurrentCulture, out var parsed)
+                    ? Math.Clamp(parsed, 1, 100)
+                    : null;
+
+            if (!string.IsNullOrEmpty(text) && wanted is null)
+            {
+                Status($"\"{text}\" is not a percentage.");
+                share.Text = widget.Percent is { } current ? current.ToString("0.#") : "";
+                return;
+            }
+
+            EditPanel(wanted is null ? $"{id} takes an equal share." : $"{id} takes {wanted:0.#}%.", cfg =>
+            {
+                var live = cfg.Widgets.FirstOrDefault(w =>
+                    string.Equals(w.InstanceId, id, StringComparison.OrdinalIgnoreCase));
+                if (live is null || Nullable.Equals(live.Percent, wanted)) return false;
+
+                live.Percent = wanted;
+                return true;
+            });
+
+            BuildPanelsTab();
+        }
+
+        share.LostKeyboardFocus += (_, _) => { if (!_building) Commit(); };
+        share.KeyDown += (_, e) =>
+        {
+            if (e.Key != System.Windows.Input.Key.Enter) return;
+            e.Handled = true;
+            Commit();
+        };
+
+        Grid.SetColumn(share, 1);
+        grid.Children.Add(share);
+
+        var border = new CheckBox
+        {
+            Content = new TextBlock { Text = "Frame", FontSize = 11.5 },
+            IsChecked = widget.Border,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Draw this cell's outline and background."
+        };
+
+        border.Checked += (_, _) => SetBorder(id, true);
+        border.Unchecked += (_, _) => SetBorder(id, false);
+
+        Grid.SetColumn(border, 2);
+        grid.Children.Add(border);
+
+        return grid;
+    }
+
+    private void SetBorder(string instanceId, bool framed)
+    {
+        if (_building) return;
+
+        EditPanel(framed ? $"{instanceId} is framed." : $"{instanceId} has no frame.", panel =>
+        {
+            var live = panel.Widgets.FirstOrDefault(w =>
+                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (live is null || live.Border == framed) return false;
+
+            live.Border = framed;
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Grows or shrinks the grid, then re-splits the band evenly.
+    ///
+    /// New cells arrive unbound rather than pre-filled with a guess: the next step is
+    /// picking what goes in them, and a cell that already shows something invites the user
+    /// to leave a value they did not choose.
+    /// </summary>
+    private void SetCellCount(int wanted)
+    {
+        if (_building) return;
+
+        EditPanel($"{wanted} cell{(wanted == 1 ? "" : "s")}.", panel =>
+        {
+            if (panel.Widgets.Count == wanted) return false;
+
+            while (panel.Widgets.Count > wanted)
+                panel.Widgets.RemoveAt(panel.Widgets.Count - 1);
+
+            for (var n = panel.Widgets.Count; n < wanted; n++)
+            {
+                var id = $"cell{n + 1}";
+                var suffix = 2;
+                while (panel.Widgets.Any(w => string.Equals(w.InstanceId, id, StringComparison.OrdinalIgnoreCase)))
+                    id = $"cell{n + 1}-{suffix++}";
+
+                panel.Widgets.Add(new WidgetInstance { WidgetId = "readout", InstanceId = id });
+            }
+
+            ApplyEvenShares(panel);
+            return true;
+        });
+
+        BuildPanelsTab();
+        RefreshWidgetList();
+    }
+
+    private void DistributeEvenly()
+    {
+        EditPanel("Shares distributed evenly.", panel =>
+        {
+            if (panel.Widgets.Count == 0) return false;
+            ApplyEvenShares(panel);
+            return true;
+        });
+
+        BuildPanelsTab();
+    }
+
+    /// <summary>
+    /// Splits the band equally, giving the rounding remainder to the last cell so the
+    /// shares total exactly 100 — three cells of 33.3 leave a 0.1% gap at the end of the
+    /// band, which is a visible sliver on a wide monitor.
+    /// </summary>
+    private static void ApplyEvenShares(PanelConfig panel)
+    {
+        var count = panel.Widgets.Count;
+        if (count == 0) return;
+
+        var each = Math.Round(100d / count, 1);
+        for (var i = 0; i < count; i++)
+            panel.Widgets[i].Percent = each;
+
+        panel.Widgets[^1].Percent = Math.Round(100 - each * (count - 1), 1);
+    }
+
+    /// <summary>A labelled row: an eyebrow on the left, a control on the right.</summary>
+    private UIElement Row(string label, UIElement content)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var text = new TextBlock
+        {
+            Text = label.ToUpperInvariant(),
+            Style = (Style)FindResource("Eyebrow"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0)
+        };
+
+        Grid.SetColumn(text, 0);
+        Grid.SetColumn(content, 1);
+        grid.Children.Add(text);
+        grid.Children.Add(content);
+        return grid;
+    }
+
+    /// <summary>A one-of-N picker drawn as a single segmented control.</summary>
+    private UIElement Segments(
+        IReadOnlyList<(string Label, object Value)> options,
+        object current,
+        Action<object> onChosen,
+        double width)
+    {
+        var shell = new Border
+        {
+            Background = (Brush)FindResource("Sunken"),
+            BorderBrush = (Brush)FindResource("RuleSoft"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2),
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var group = Guid.NewGuid().ToString("n");
+
+        foreach (var (label, value) in options)
+        {
+            var segment = new RadioButton
+            {
+                Content = label,
+                Style = (Style)FindResource("Segment"),
+                GroupName = group,
+                MinWidth = width,
+                IsChecked = Equals(value, current) ||
+                            (current is string s && value is string v &&
+                             string.Equals(s, v, StringComparison.OrdinalIgnoreCase))
+            };
+
+            var chosen = value;
+            segment.Checked += (_, _) => { if (!_building) onChosen(chosen); };
+            row.Children.Add(segment);
+        }
+
+        shell.Child = row;
+        return shell;
     }
 
     private Border BuildAppearanceCard(PanelConfig panel)
@@ -667,6 +992,294 @@ public partial class SettingsWindow : Window
             : $"Added {widget.Manifest.Name}, bound to {address}.");
     }
 
+    private void OnWidgetSelected(object sender, SelectionChangedEventArgs e) => BuildCellEditor();
+
+    /// <summary>
+    /// What the selected cell shows, and how it draws it.
+    ///
+    /// Two separate choices, because they are separate: the value is what you want to
+    /// know, and the presentation is how much room you are willing to give it. The old
+    /// "Toggle meter/text" button conflated them into one button that flipped between
+    /// exactly two of the six installed ways of drawing a number.
+    /// </summary>
+    private void BuildCellEditor()
+    {
+        var stack = new StackPanel();
+        CellEditor.Child = stack;
+
+        if (SelectedWidget is not { } widget)
+        {
+            CellEditor.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        CellEditor.Visibility = Visibility.Visible;
+        _building = true;
+
+        try
+        {
+            widget.Inputs.TryGetValue("value", out var address);
+            var info = address is not null ? _host.Hub?.DescribeIfBuilt(address) : null;
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = widget.InstanceId.ToUpperInvariant(),
+                Style = (Style)FindResource("Eyebrow")
+            });
+
+            // ---- what it shows
+            var shows = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 12) };
+
+            var pick = new Button { Content = "Pick a value…", Margin = new Thickness(10, 0, 0, 0) };
+            pick.Click += (_, _) =>
+            {
+                NavData.IsChecked = true;
+                Status($"Choose a value, then Add to panel replaces {widget.InstanceId}.");
+                _pendingRebindId = widget.InstanceId;
+            };
+            DockPanel.SetDock(pick, Dock.Right);
+            shows.Children.Add(pick);
+
+            shows.Children.Add(new TextBlock
+            {
+                Text = info?.DisplayName ?? address ?? "Nothing yet",
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = address is null
+                    ? (Brush)FindResource("InkDim")
+                    : (Brush)FindResource("Ink")
+            });
+
+            stack.Children.Add(Labelled("Shows", shows));
+
+            // ---- how it draws it
+            var installed = _host.WidgetRegistry.Widgets.Values
+                .Where(w => w.Manifest.Presentation)
+                .OrderBy(w => w.Manifest.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var isDedicated = !installed.Any(w =>
+                string.Equals(w.Manifest.Id, widget.WidgetId, StringComparison.OrdinalIgnoreCase));
+
+            if (isDedicated)
+            {
+                // Weather draws a sky; an animation draws itself. There is no other way to
+                // render them, so offering a menu of one would be a lie about the choice.
+                stack.Children.Add(Labelled("Draws as", new TextBlock
+                {
+                    Text = $"{widget.WidgetId} — this one has its own presentation.",
+                    Style = (Style)FindResource("Muted"),
+                    Margin = new Thickness(0, 2, 0, 0)
+                }));
+
+                if (string.Equals(widget.WidgetId, "media", StringComparison.OrdinalIgnoreCase))
+                    stack.Children.Add(BuildMediaPicker(widget));
+
+                if (string.Equals(widget.WidgetId, "animation", StringComparison.OrdinalIgnoreCase))
+                    stack.Children.Add(BuildAnimationPicker(widget));
+
+                return;
+            }
+
+            var method = new ComboBox();
+            foreach (var w in installed)
+                method.Items.Add(new ComboBoxItem { Content = w.Manifest.Name, Tag = w.Manifest.Id });
+
+            method.SelectedIndex = Math.Max(0, installed.FindIndex(w =>
+                string.Equals(w.Manifest.Id, widget.WidgetId, StringComparison.OrdinalIgnoreCase)));
+
+            var id = widget.InstanceId;
+            method.SelectionChanged += (_, _) =>
+            {
+                if (_building || method.SelectedItem is not ComboBoxItem { Tag: string widgetId }) return;
+
+                EditPanel($"{id} draws as a {widgetId}.", panel =>
+                {
+                    var live = panel.Widgets.FirstOrDefault(w =>
+                        string.Equals(w.InstanceId, id, StringComparison.OrdinalIgnoreCase));
+                    if (live is null || string.Equals(live.WidgetId, widgetId, StringComparison.OrdinalIgnoreCase))
+                        return false;
+
+                    live.WidgetId = widgetId;
+                    return true;
+                });
+
+                RefreshWidgetList();
+            };
+
+            stack.Children.Add(Labelled("Draws as", method));
+        }
+        finally { _building = false; }
+    }
+
+    /// <summary>
+    /// Set while the user is off picking a value for a cell that already exists, so the
+    /// next Add on the Data screen rebinds that cell instead of appending a new one.
+    /// </summary>
+    private string? _pendingRebindId;
+
+    /// <summary>
+    /// Picks the files a media cell shows.
+    ///
+    /// The chosen files are copied into the media widget's own folder rather than
+    /// referenced where they sit. A widget origin can only fetch from itself, so pointing
+    /// one at an arbitrary path would mean opening a general door out of the sandbox and
+    /// into the user's disk — for every widget, including ones they did not write. Copying
+    /// costs a few megabytes and leaves the isolation exactly as it was.
+    /// </summary>
+    private UIElement BuildMediaPicker(WidgetInstance widget)
+    {
+        var stack = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+
+        var current = widget.Settings.TryGetValue("sources", out var raw) &&
+                      raw.ValueKind == System.Text.Json.JsonValueKind.Array
+            ? raw.EnumerateArray().Where(e => e.ValueKind == System.Text.Json.JsonValueKind.String)
+                 .Select(e => e.GetString()!).ToList()
+            : [];
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = current.Count switch
+            {
+                0 => "Nothing chosen yet.",
+                1 => current[0],
+                _ => $"{current.Count} files, rotating."
+            },
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+
+        var row = new WrapPanel();
+
+        var choose = new Button { Content = "Choose files…", Margin = new Thickness(0, 0, 6, 0) };
+        choose.Click += (_, _) => ChooseMedia(widget.InstanceId);
+        row.Children.Add(choose);
+
+        if (current.Count > 0)
+        {
+            var clear = new Button { Content = "Clear", Style = (Style)FindResource("Danger") };
+            clear.Click += (_, _) =>
+            {
+                EditPanel($"{widget.InstanceId} shows nothing.", panel =>
+                {
+                    var live = panel.Widgets.FirstOrDefault(w =>
+                        string.Equals(w.InstanceId, widget.InstanceId, StringComparison.OrdinalIgnoreCase));
+                    if (live is null || !live.Settings.Remove("sources")) return false;
+                    return true;
+                });
+
+                BuildCellEditor();
+            };
+            row.Children.Add(clear);
+        }
+
+        stack.Children.Add(row);
+        return stack;
+    }
+
+    private void ChooseMedia(string instanceId)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Pick images or a video",
+            Multiselect = true,
+            Filter = "Pictures and video|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.avif;*.bmp;*.mp4;*.webm;*.m4v;*.mov|" +
+                     "Pictures|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.avif;*.bmp|" +
+                     "Video|*.mp4;*.webm;*.m4v;*.mov|All files|*.*"
+        };
+
+        if (dialog.ShowDialog(this) != true) return;
+
+        var assets = Path.Combine(_host.WidgetRegistry.WidgetsRoot, "media", "assets");
+        var names = new List<string>();
+
+        try
+        {
+            Directory.CreateDirectory(assets);
+
+            foreach (var source in dialog.FileNames)
+            {
+                // Two pictures called photo.jpg from different folders must not overwrite
+                // each other, and the name has to stay a plain file name because the
+                // widget builds a relative URL from it.
+                var name = Path.GetFileName(source);
+                var target = Path.Combine(assets, name);
+                var n = 2;
+
+                while (File.Exists(target) && !SameFile(source, target))
+                {
+                    name = $"{Path.GetFileNameWithoutExtension(source)}-{n++}{Path.GetExtension(source)}";
+                    target = Path.Combine(assets, name);
+                }
+
+                File.Copy(source, target, overwrite: true);
+                names.Add(name);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Copying media into the widget folder failed.", ex);
+            Status($"Could not copy those files: {ex.Message}");
+            return;
+        }
+
+        EditPanel($"{instanceId} shows {names.Count} file(s).", panel =>
+        {
+            var live = panel.Widgets.FirstOrDefault(w =>
+                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (live is null) return false;
+
+            live.Settings["sources"] = System.Text.Json.JsonSerializer.SerializeToElement(names);
+            return true;
+        });
+
+        BuildCellEditor();
+    }
+
+    private static bool SameFile(string a, string b)
+    {
+        try { return new FileInfo(a).Length == new FileInfo(b).Length; }
+        catch (IOException) { return false; }
+    }
+
+    private UIElement BuildAnimationPicker(WidgetInstance widget)
+    {
+        string[] presets = ["aurora", "starfield", "waves", "ember", "grid", "pulse"];
+        var current = widget.GetString("preset") ?? "aurora";
+
+        var box = new ComboBox { Margin = new Thickness(0, 6, 0, 0) };
+        foreach (var preset in presets)
+            box.Items.Add(new ComboBoxItem
+            {
+                Content = char.ToUpperInvariant(preset[0]) + preset[1..],
+                Tag = preset
+            });
+
+        box.SelectedIndex = Math.Max(0, Array.FindIndex(presets, p =>
+            string.Equals(p, current, StringComparison.OrdinalIgnoreCase)));
+
+        var id = widget.InstanceId;
+        box.SelectionChanged += (_, _) =>
+        {
+            if (_building || box.SelectedItem is not ComboBoxItem { Tag: string preset }) return;
+
+            EditPanel($"{id} plays {preset}.", panel =>
+            {
+                var live = panel.Widgets.FirstOrDefault(w =>
+                    string.Equals(w.InstanceId, id, StringComparison.OrdinalIgnoreCase));
+                if (live is null) return false;
+
+                live.Settings["preset"] = System.Text.Json.JsonSerializer.SerializeToElement(preset);
+                return true;
+            });
+        };
+
+        var stack = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+        stack.Children.Add(Labelled("Animation", box));
+        return stack;
+    }
+
     private void OnWidgetUp(object sender, RoutedEventArgs e) => MoveWidget(-1);
     private void OnWidgetDown(object sender, RoutedEventArgs e) => MoveWidget(+1);
 
@@ -686,26 +1299,6 @@ public partial class SettingsWindow : Window
         });
 
         if (!moved) { Status($"{widget.InstanceId} is already at the end."); return; }
-
-        RefreshWidgetList();
-        RefreshCommandList();
-    }
-
-    private void OnWidgetToggleKind(object sender, RoutedEventArgs e)
-    {
-        if (SelectedWidget is not { } widget) { Status("Pick a widget first."); return; }
-
-        var next = widget.WidgetId == "meter" ? "readout" : "meter";
-
-        EditPanel($"{widget.InstanceId} is now a {next}.", panel =>
-        {
-            var live = panel.Widgets.FirstOrDefault(w =>
-                string.Equals(w.InstanceId, widget.InstanceId, StringComparison.OrdinalIgnoreCase));
-            if (live is null) return false;
-
-            live.WidgetId = next;
-            return true;
-        });
 
         RefreshWidgetList();
         RefreshCommandList();
@@ -851,6 +1444,34 @@ public partial class SettingsWindow : Window
             MessageBox.Show(
                 $"{info.DisplayName} cannot be read right now.\n\n{info.UnavailableReason}\n\n{info.FixHint}",
                 "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        // Rebinding an existing cell rather than appending, when the user got here by
+        // asking a cell what it should show. Appending in that case left them with the
+        // empty cell they were trying to fill plus a new one beside it.
+        if (_pendingRebindId is { } rebind)
+        {
+            _pendingRebindId = null;
+
+            EditPanel($"{rebind} shows {info.DisplayName}.", panel =>
+            {
+                var live = panel.Widgets.FirstOrDefault(w =>
+                    string.Equals(w.InstanceId, rebind, StringComparison.OrdinalIgnoreCase));
+                if (live is null) return false;
+
+                live.Inputs["value"] = info.Address;
+
+                // The label came from the address it used to read, so it would otherwise
+                // keep describing the old one.
+                live.Settings.Remove("label");
+                live.Settings.Remove("unit");
+                return true;
+            });
+
+            RefreshWidgetList();
+            RefreshCommandList();
+            NavWidgets.IsChecked = true;
             return;
         }
 
