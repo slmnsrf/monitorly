@@ -189,7 +189,8 @@ public sealed class WidgetPanelHost : IAsyncDisposable
                 instance.InstanceId, widget,
                 SettingsJsonFor(instance, metadata));
             bindings.Add(binding);
-            placements.Add(new WidgetShell.Placement(binding, order++, instance.Percent));
+            placements.Add(new WidgetShell.Placement(
+                binding, order++, instance.Percent, instance.Border));
         }
 
         if (placements.Count == 0)

@@ -63,7 +63,13 @@ public static class WidgetShell
     /// Share of the band's long axis. Null takes an equal cut of whatever the sized cells
     /// left over, which is what every panel did before layouts existed.
     /// </param>
-    public sealed record Placement(WidgetInstanceBinding Binding, int Order, double? Percent = null)
+    /// <param name="Framed">
+    /// Whether the cell draws its own outline and background. A cell without one is content
+    /// cut out of the band rather than content sitting in a box, so it is allowed to paint
+    /// over the gutter around it — see the <c>bare</c> rule in the stylesheet.
+    /// </param>
+    public sealed record Placement(
+        WidgetInstanceBinding Binding, int Order, double? Percent = null, bool Framed = true)
     {
         public string InstanceId => Binding.InstanceId;
     }
@@ -118,7 +124,8 @@ public static class WidgetShell
               #track.a-center  { justify-content:center; }
               #track.a-end     { justify-content:flex-end; }
               #track.a-stretch { justify-content:flex-start; }
-              .cell { flex:1 1 0; min-width:0; min-height:0; position:relative; }
+              /* z-index so a bleeding cell below can be put underneath its neighbours. */
+              .cell { flex:1 1 0; min-width:0; min-height:0; position:relative; z-index:1; }
               /* A sized cell holds its share instead of taking an equal cut. The basis is
                  set inline per cell; growing is off so a short row stays short.
 
@@ -131,6 +138,23 @@ public static class WidgetShell
               .cell > iframe { position:absolute; inset:0; width:100%; height:100%;
                                border:0; background:transparent; overflow:hidden;
                                scrollbar-width:none; }
+
+              /* A cell with no frame paints into the gutter around it.
+
+                 The track keeps 8px of padding and 8px between cells so framed tiles have
+                 somewhere to breathe, and that is right for a tile — but an unframed cell
+                 is content cut out of the band, and content that stops 8px short of the
+                 band's edge has a visible seam exactly where it should have none. An
+                 ambient animation showed it worst: a rectangle of moving light with a hard
+                 border of nothing around it.
+
+                 The iframe overflows its cell; the cell's own box is untouched, so none of
+                 the share arithmetic above changes. Widgets that bleed are expected to fade
+                 their own edges (see the ambient animation's mask) — without that this
+                 would move the seam rather than remove it. Underneath its neighbours, so
+                 that an unframed cell reaching sideways can never draw over a framed one. */
+              .cell.bare { overflow:visible; z-index:0; }
+              .cell.bare > iframe { inset:-8px; width:calc(100% + 16px); height:calc(100% + 16px); }
             </style></head><body>
             """);
 
@@ -144,7 +168,8 @@ public static class WidgetShell
         foreach (var p in placements)
         {
             sb.Append("<div class=\"cell");
-            if (p.Percent is { } percent) sb.Append(" sized");
+            if (p.Percent is not null) sb.Append(" sized");
+            if (!p.Framed) sb.Append(" bare");
             sb.Append("\" data-instance=\"")
               .Append(System.Net.WebUtility.HtmlEncode(p.InstanceId))
               .Append('"');

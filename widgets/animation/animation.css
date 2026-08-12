@@ -17,3 +17,60 @@
   width: 100%;
   height: 100%;
 }
+
+/*
+  The edges dissolve rather than stop.
+
+  An ambient animation is the one cell on the band that is not a tile — it is a piece of
+  the band that happens to be moving. Cut off square it read as a rectangle of light with a
+  hard border of nothing around it, and the eye went straight to the border. Faded, the
+  motion has no edge to find, which is the whole point of it being ambient.
+
+  Two linear gradients intersected rather than one radial: cells are wildly different
+  shapes — a fifth of a 3440px band, or a fifth of a 1080px portrait one — and an ellipse
+  fitted to either of those is a lens, not a fade. This treats each axis on its own terms.
+
+  The fade is a share of the cell capped in pixels, because on a very wide cell a
+  percentage becomes a fade three hundred pixels deep, and on a narrow one a fixed pixel
+  count eats the whole thing. min() of the two is right at both ends.
+
+  The frame this widget sits in overflows its cell by the width of the gutter (see the
+  `bare` rule in WidgetShell), so what the fade eats is the space *between* cells rather
+  than the cell's own. The two are a pair: the bleed without the fade just moves the seam
+  outwards, and the fade without the bleed shrinks the animation.
+*/
+.anim > canvas {
+  --fade-x: min(14%, 110px);
+  --fade-y: min(14%, 44px);
+
+  -webkit-mask-image:
+    linear-gradient(to right,
+      transparent 0, #000 var(--fade-x),
+      #000 calc(100% - var(--fade-x)), transparent 100%),
+    linear-gradient(to bottom,
+      transparent 0, #000 var(--fade-y),
+      #000 calc(100% - var(--fade-y)), transparent 100%);
+  -webkit-mask-composite: source-in;
+
+  mask-image:
+    linear-gradient(to right,
+      transparent 0, #000 var(--fade-x),
+      #000 calc(100% - var(--fade-x)), transparent 100%),
+    linear-gradient(to bottom,
+      transparent 0, #000 var(--fade-y),
+      #000 calc(100% - var(--fade-y)), transparent 100%);
+  mask-composite: intersect;
+}
+
+/*
+  A framed ambient cell keeps its corners.
+
+  Turning the frame back on is a deliberate choice — the user asked for a box — and a box
+  whose contents fade out before reaching its own border looks like a rendering fault
+  rather than a style. The bleed does not apply to a framed cell either, so the two stay
+  consistent: framed means inside the lines, unframed means part of the band.
+*/
+.card.anim:not([data-bare="1"]) > canvas {
+  -webkit-mask-image: none;
+  mask-image: none;
+}

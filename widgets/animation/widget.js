@@ -483,6 +483,14 @@ CutoutKit.bindSettings(cfg => {
   preset = PRESETS[cfg.preset] ? cfg.preset : 'aurora';
   speed = clamp(Number(cfg.speed ?? 1) || 1, 0.1, 4);
   density = clamp(Number(cfg.density ?? 1) || 1, 0.2, 3);
+
+  // Whether this cell has a frame decides whether the canvas fades at its edges — see the
+  // mask in animation.css. Faded inside a visible border looks like a fault; unfaded with
+  // no border leaves a hard rectangle of light in the middle of the band. The host sends
+  // `border` with every settings push, so turning the frame off in Settings changes this
+  // without the panel being rebuilt.
+  card.dataset.bare = cfg.border === false ? '1' : '0';
+
   seed();
 });
 
