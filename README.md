@@ -13,8 +13,6 @@ stays out of Alt+Tab and the taskbar.
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](#build-from-source)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-157%20passing-22C55E)](#build-from-source)
-[![No elevation required](https://img.shields.io/badge/elevation-not%20required-0EA5E9)](#sensors-and-elevation)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-8B5CF6)](#contributing)
 
 <br/>
 
@@ -28,7 +26,7 @@ stays out of Alt+Tab and the taskbar.
 <table>
 <tr><td align="center" width="860">
 <br/>
-<h3>🎬 &nbsp;Demo video coming soon</h3>
+<h3>Demo video coming soon</h3>
 <p><i>A 30-second look at the band, the widgets and the settings window.</i></p>
 <br/><br/>
 </td></tr>
@@ -49,16 +47,16 @@ covers it, and nothing ever has to be moved out of the way.
 
 | | |
 |---|---|
-| 🌡️ **Real hardware sensors** | CPU package temperature, GPU core temperature, fan RPM and duty, voltages, power draw |
-| ⚡ **No elevation** | GPU, load, memory, clocks, storage and network all work unelevated. See [sensors](#sensors-and-elevation) |
-| 🧩 **HTML widgets** | Each widget is plain HTML/CSS/JS in its own sandboxed origin. Write one in a text editor |
-| 🎨 **Four templates** | Fluent (follows your Windows accent), Instrument, Terminal, Ambient |
-| 📐 **Grid layouts** | 1–8 cells, per-cell width, alignment, optional frames |
-| 🖼️ **Images and video** | A cell can hold your own pictures, a GIF or a looping video |
-| 🌌 **Ambient animations** | Eleven slow, continuous canvas presets, drawn in your accent colour |
-| ⛅ **Live weather** | Animated sky driven by WMO codes, via Open-Meteo — no API key, no account |
-| 🖱️ **Clickable** | Click a tile for history, source address and contextual actions |
-| 🔌 **Any JSON API** | Point it at a URL, extract with a path, get a value you can put on the band |
+| **Real hardware sensors** | CPU package temperature, GPU core temperature, fan RPM and duty, voltages, power draw |
+| **No elevation** | GPU, load, memory, clocks, storage and network all work unelevated. See [sensors](#sensors-and-elevation) |
+| **HTML widgets** | Each widget is plain HTML/CSS/JS in its own sandboxed origin. Write one in a text editor |
+| **Four templates** | Fluent (follows your Windows accent), Instrument, Terminal, Ambient |
+| **Grid layouts** | 1–8 cells, per-cell width, alignment, optional frames |
+| **Images and video** | A cell can hold your own pictures, a GIF or a looping video |
+| **Ambient animations** | Eleven slow, continuous canvas presets, drawn in your accent colour |
+| **Live weather** | Animated sky driven by WMO codes, via Open-Meteo — no API key, no account |
+| **Clickable** | Click a tile for history, source address and contextual actions |
+| **Any JSON API** | Point it at a URL, extract with a path, get a value you can put on the band |
 
 ---
 
@@ -70,7 +68,7 @@ covers it, and nothing ever has to be moved out of the way.
 ┌──────────┬──────────────┬──────────────┬──────────────┬───────────────┐
 │ ISTANBUL │ CPU     55°  │ GPU     51°  │ MEMORY       │               │
 │   29.6   │ 15.3%  4.8GHz│  5.0%  1.8GHz│ 19.9 / 32 GB │   ~ ambient ~ │
-│  ☀ clear │ ▮▮▯▯▯▯▯▯▯▯▯▯ │ ▮▯▯▯▯▯▯▯▯▯▯▯ │              │               │
+│  clear    │ ▮▮▯▯▯▯▯▯▯▯▯▯ │ ▮▯▯▯▯▯▯▯▯▯▯▯ │              │               │
 └──────────┴──────────────┴──────────────┴──────────────┴───────────────┘
 ```
 
@@ -209,16 +207,3 @@ Stated up front rather than buried:
 ## Licence
 
 [MIT](LICENSE). Do what you like with it.
-
----
-
-<div align="center">
-<sub>
-
-**Keywords** — windows system monitor · hardware monitor · CPU temperature monitor ·
-GPU temperature · desktop widgets · always on top monitor · appbar · system tray monitor ·
-RAM usage · fan speed · sensor panel · Rainmeter alternative · AIDA64 alternative ·
-open source windows monitoring
-
-</sub>
-</div>
