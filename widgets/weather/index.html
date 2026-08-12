@@ -37,12 +37,6 @@
         <circle cx="24" cy="25" r="10" fill="#000"/>
       </mask>
 
-      <linearGradient id="readScrim" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%"   stop-color="#000" stop-opacity=".55"/>
-        <stop offset="42%"  stop-color="#000" stop-opacity=".34"/>
-        <stop offset="78%"  stop-color="#000" stop-opacity=".06"/>
-        <stop offset="100%" stop-color="#000" stop-opacity="0"/>
-      </linearGradient>
     </defs>
 
     <!-- Stars: only lit at night, and only when the sky is not overcast. -->
@@ -135,8 +129,9 @@
       <path class="bolt" d="M58 54 l-8 16 h7 l-5 14 l14 -18 h-7 l6 -12 z"/>
     </g>
 
-    <!-- Last, so it sits over every layer including the flash. -->
-    <rect class="read-scrim" x="0" y="0" width="120" height="90" fill="url(#readScrim)"/>
+    <!-- The scrim that keeps the readings legible is CSS, on .wx-body: it has to invert
+         between the dark night sky and the bright day one, which a custom property does in
+         one place. -->
   </svg>
 
   <div class="wx-body">

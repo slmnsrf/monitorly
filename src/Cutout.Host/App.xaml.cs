@@ -170,8 +170,8 @@ public partial class App : Application
         if (!isFirst)
         {
             MessageBox.Show(
-                "Cutout is already running. Check the system tray.",
-                "Cutout", MessageBoxButton.OK, MessageBoxImage.Information);
+                "Monitorly is already running. Check the system tray.",
+                "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown(0);
             return;
         }

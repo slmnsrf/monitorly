@@ -49,7 +49,7 @@
 
     <DockPanel Margin="22">
         <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="Cutout reserved a strip of your screen"
+            <TextBlock Text="Monitorly reserved a strip of your screen"
                        FontSize="20" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
             <!-- The one thing Rainmeter and Zebar cannot do, said plainly. This window is
@@ -65,7 +65,7 @@
             <DockPanel LastChildFill="False">
                 <TextBlock DockPanel.Dock="Left" FontSize="11" Foreground="{StaticResource InkDim}"
                            VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="260"
-                           Text="Cutout lives in your system tray. Click any widget for more."/>
+                           Text="Monitorly lives in your system tray. Click any widget for more."/>
                 <Button DockPanel.Dock="Right" Content="Keep it" Click="OnKeep" MinWidth="110"/>
                 <Button DockPanel.Dock="Right" Content="Remove the band" Click="OnRemove"
                         Margin="0,0,8,0"/>

@@ -1,9 +1,13 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Cutout.Config;
 using Cutout.Diagnostics;
+using Cutout.Interop;
 using Cutout.Providers;
 using Cutout.Shell;
 using Cutout.Theming;
@@ -14,14 +18,24 @@ namespace Cutout.Settings;
 /// <summary>
 /// The settings window.
 ///
-/// Organised around what a user is trying to do, not around the implementation:
-/// "Data" rather than "Providers", and every list entry shows its live value so the
-/// screen is a discovery surface rather than a form. Addresses that exist but cannot
-/// be read appear greyed with the reason, so a missing sensor is never indistinguishable
-/// from a bug.
+/// Organised around what a user is trying to do, not around the implementation: "Data"
+/// rather than "Providers", and every list entry shows its live value so the screen is a
+/// discovery surface rather than a form. Addresses that exist but cannot be read appear
+/// dimmed with the reason, so a missing sensor is never indistinguishable from a bug.
 ///
-/// Native WPF rather than a hosted WebView2: this window is opaque chrome, so none of
-/// the composition-hosting complexity applies, and it costs no extra renderer process.
+/// Native WPF rather than a hosted WebView2: this window is opaque chrome, so none of the
+/// composition-hosting complexity applies, and it costs no extra renderer process.
+///
+/// <para>
+/// Nothing in here holds a reference to a config object between events. Saving reloads,
+/// and <see cref="ConfigStore.Load"/> assigns a freshly deserialized graph to
+/// <c>Current</c> — so every <see cref="PanelConfig"/> and <see cref="WidgetInstance"/>
+/// this window had captured became an orphan the moment the user changed anything. Edits
+/// against those orphans mutated objects nobody would ever save, while the status line
+/// reported success because it never checked. That is why removing a widget worked once
+/// and then stopped, and why a second change on this screen appeared to do nothing.
+/// Everything below resolves by id, at the moment of the edit.
+/// </para>
 /// </summary>
 public partial class SettingsWindow : Window
 {
@@ -29,161 +43,516 @@ public partial class SettingsWindow : Window
     private readonly List<AddressRow> _allRows = [];
     private string _activePanelId;
 
+    /// <summary>
+    /// Set while controls are being populated. Assigning SelectedIndex or IsChecked raises
+    /// the same events a user click does, and those handlers save and reload — which
+    /// rebuilds these controls, which raises the events again.
+    /// </summary>
+    private bool _building;
+
     public SettingsWindow(AppHost host)
     {
         _host = host;
         InitializeComponent();
 
+        // The window matches the desktop it opens on rather than picking a colour of its
+        // own. Everything tinted by it binds with DynamicResource.
+        var accent = SystemTheme.AccentColor();
+        Resources["Accent"] = new SolidColorBrush(accent);
+        Resources["AccentDim"] = new SolidColorBrush(Color.FromArgb(0x38, accent.R, accent.G, accent.B));
+
+        VersionText.Text = (Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) is { } v)
+            ? $"VERSION {v}"
+            : "SETTINGS";
+
         _activePanelId = _host.Config.Current.Panels.FirstOrDefault()?.Id ?? "";
 
-        BuildPanelsTab();
-        BuildAddressListAsync();
-        RefreshWidgetList();
-        RefreshCommandList();
-        RefreshInstalledWidgets();
-        BuildSystemTab();
+        // A config change from anywhere else — the file watcher, the tray, another edit
+        // path — leaves every list on this screen describing a graph that no longer
+        // exists. Rebuild instead of showing a stale one.
+        _host.ConfigReloaded += OnConfigReloaded;
+        Closed += (_, _) => _host.ConfigReloaded -= OnConfigReloaded;
 
+        RebuildAll();
         Status($"Config: {_host.Config.Path}");
+    }
+
+    /// <summary>Dark title bar and rounded corners, so the frame agrees with the window.</summary>
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == 0) return;
+
+        var dark = 1;
+        NativeMethods.DwmSetWindowAttribute(
+            hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+        var round = Win32.DWMWCP_ROUND;
+        NativeMethods.DwmSetWindowAttribute(
+            hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+    }
+
+    private void OnConfigReloaded(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsLoaded) return;
+
+            // The panel being edited can have been renamed or removed out from under us.
+            if (ActivePanel is null)
+                _activePanelId = _host.Config.Current.Panels.FirstOrDefault()?.Id ?? "";
+
+            RebuildAll();
+        });
+
+    private void RebuildAll()
+    {
+        BuildPanelPicker();
+        BuildPanelsTab();
+        RefreshWidgetList();
+        RefreshInstalledWidgets();
+        RefreshCommandList();
+        BuildSystemTab();
     }
 
     private void Status(string message) => StatusText.Text = message;
 
+    /// <summary>
+    /// The panel being edited, resolved from the live graph every time it is asked for.
+    /// Never cache the result across an event.
+    /// </summary>
     private PanelConfig? ActivePanel => _host.Config.Current.Panels
         .FirstOrDefault(p => string.Equals(p.Id, _activePanelId, StringComparison.OrdinalIgnoreCase));
 
-    // ============================================================ Panels tab
+    // ======================================================== the editing model
+
+    /// <summary>
+    /// Applies an edit to the active panel and reports what actually happened.
+    ///
+    /// The callback returns whether it changed anything, and a callback that changed
+    /// nothing is never saved and never claims to have been. The old code saved
+    /// unconditionally and printed a success message either way, which is how a removal
+    /// that silently failed still said "Removed sensor-mobo-cpu-fan-control".
+    /// </summary>
+    private bool EditPanel(string message, Func<PanelConfig, bool> edit)
+    {
+        if (_building) return false;
+
+        var panel = ActivePanel;
+        if (panel is null)
+        {
+            Status("That panel is no longer in config. Reload from disk.");
+            return false;
+        }
+
+        bool changed;
+        try
+        {
+            changed = edit(panel);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Settings edit failed", ex);
+            Status($"Could not apply that: {ex.Message}");
+            return false;
+        }
+
+        if (!changed) { Status("Nothing to change."); return false; }
+
+        try
+        {
+            _host.Config.Save(_host.Config.Current);
+            _host.ReloadNow();
+            Status(message);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Settings save failed", ex);
+            Status($"Could not save: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>The selected widget, re-resolved from the live graph by its instance id.</summary>
+    private WidgetInstance? SelectedWidget
+    {
+        get
+        {
+            if (WidgetList.SelectedItem is not ListBoxItem { Tag: string instanceId }) return null;
+            return ActivePanel?.Widgets.FirstOrDefault(w =>
+                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private string? SelectedWidgetId =>
+        (WidgetList.SelectedItem as ListBoxItem)?.Tag as string;
+
+    // =============================================================== navigation
+
+    private void OnNavChanged(object sender, RoutedEventArgs e)
+    {
+        if (Destinations is null || sender is not RadioButton { Tag: string index }) return;
+
+        var wanted = int.Parse(index);
+        for (var i = 0; i < Destinations.Children.Count; i++)
+            Destinations.Children[i].Visibility = i == wanted ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BuildPanelPicker()
+    {
+        var panels = _host.Config.Current.Panels;
+        PanelPicker.Visibility = panels.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (panels.Count <= 1) return;
+
+        _building = true;
+        try
+        {
+            PanelCombo.Items.Clear();
+            foreach (var panel in panels)
+                PanelCombo.Items.Add(new ComboBoxItem { Content = panel.Id, Tag = panel.Id });
+
+            PanelCombo.SelectedIndex = Math.Max(0, panels.ToList().FindIndex(p =>
+                string.Equals(p.Id, _activePanelId, StringComparison.OrdinalIgnoreCase)));
+        }
+        finally { _building = false; }
+    }
+
+    private void OnActivePanelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_building || PanelCombo.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+
+        _activePanelId = id;
+        RebuildAll();
+        Status($"Editing {id}.");
+    }
+
+    // ============================================================== Panel tab
 
     private void BuildPanelsTab()
     {
         PanelsHost.Children.Clear();
+
+        var panel = ActivePanel;
+        if (panel is null)
+        {
+            PanelsHost.Children.Add(new TextBlock
+            {
+                Text = "No panels are defined. Add one in config.json.",
+                Style = (Style)FindResource("Muted")
+            });
+            return;
+        }
+
+        _building = true;
+        try
+        {
+            PanelsHost.Children.Add(BuildPlacementCard(panel));
+            PanelsHost.Children.Add(BuildAppearanceCard(panel));
+            PanelsHost.Children.Add(BuildBehaviourCard(panel));
+        }
+        finally { _building = false; }
+    }
+
+    /// <summary>Where the band sits: which screen, which edge, how thick.</summary>
+    private Border BuildPlacementCard(PanelConfig panel)
+    {
+        var card = NewCard();
+        var stack = (StackPanel)card.Child;
+
+        stack.Children.Add(new TextBlock { Text = "Placement", Style = (Style)FindResource("Section") });
+        stack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 0, 0, 14),
+            Text = "Click a screen to move the band to it, or an edge of the highlighted screen to move it round."
+        });
+
         var monitors = MonitorResolver.Enumerate();
 
-        foreach (var panel in _host.Config.Current.Panels)
+        var map = new MonitorMap
         {
-            var card = NewCard();
-            var stack = (StackPanel)card.Child;
+            Background = (Brush)FindResource("Sunken"),
+            BorderBrush = (Brush)FindResource("RuleSoft"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14),
+            Margin = new Thickness(0, 0, 0, 16)
+        };
 
-            stack.Children.Add(new TextBlock
+        map.MonitorPicked += (_, devicePath) =>
+        {
+            var name = monitors.FirstOrDefault(m =>
+                string.Equals(m.DevicePath, devicePath, StringComparison.OrdinalIgnoreCase))?.FriendlyName;
+
+            EditPanel($"Moved to {name ?? "that display"}.", p =>
             {
-                Text = panel.Id,
-                FontSize = 15,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 10)
+                if (string.Equals(p.Monitor?.DevicePath, devicePath, StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                p.Monitor ??= new MonitorRef();
+                p.Monitor.DevicePath = devicePath;
+                p.Monitor.FriendlyName = name;
+                return true;
             });
 
-            // Monitor: shown as the real topology, with the resolved display named.
-            var monitorBox = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
-            foreach (var m in monitors)
-                monitorBox.Items.Add(new ComboBoxItem
+            BuildPanelsTab();
+        };
+
+        map.EdgePicked += (_, edge) =>
+        {
+            EditPanel($"Band moved to the {edge}.", p =>
+            {
+                if (string.Equals(p.Edge, edge, StringComparison.OrdinalIgnoreCase)) return false;
+                p.Edge = edge;
+                return true;
+            });
+
+            BuildPanelsTab();
+        };
+
+        map.Show(monitors, panel.Monitor?.DevicePath, panel.Edge, panel.ThicknessDip);
+        stack.Children.Add(map);
+
+        // Edge, as four segments laid out the way they sit on a screen.
+        var edgeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+        edgeRow.Children.Add(new TextBlock
+        {
+            Text = "Edge",
+            Style = (Style)FindResource("Eyebrow"),
+            Margin = new Thickness(0, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        var segments = new Border
+        {
+            Background = (Brush)FindResource("Sunken"),
+            BorderBrush = (Brush)FindResource("RuleSoft"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(2)
+        };
+        var segmentRow = new StackPanel { Orientation = Orientation.Horizontal };
+
+        foreach (var edge in new[] { "left", "top", "right", "bottom" })
+        {
+            var segment = new RadioButton
+            {
+                Content = char.ToUpperInvariant(edge[0]) + edge[1..],
+                Style = (Style)FindResource("Segment"),
+                GroupName = "edge",
+                IsChecked = string.Equals(panel.Edge, edge, StringComparison.OrdinalIgnoreCase),
+                MinWidth = 68
+            };
+
+            var picked = edge;
+            segment.Checked += (_, _) =>
+            {
+                if (EditPanel($"Band moved to the {picked}.", p =>
+                    {
+                        if (string.Equals(p.Edge, picked, StringComparison.OrdinalIgnoreCase)) return false;
+                        p.Edge = picked;
+                        return true;
+                    }))
                 {
-                    Content = $"{m.FriendlyName}  ·  {m.Bounds.Width}×{m.Bounds.Height}  ·  {m.Scale:P0}" +
-                              (m.IsPrimary ? "  ·  primary" : ""),
-                    Tag = m.DevicePath
-                });
-
-            var currentIndex = monitors.ToList().FindIndex(m =>
-                string.Equals(m.DevicePath, panel.Monitor?.DevicePath, StringComparison.OrdinalIgnoreCase));
-            monitorBox.SelectedIndex = currentIndex >= 0 ? currentIndex : 0;
-
-            monitorBox.SelectionChanged += (_, _) =>
-            {
-                if (monitorBox.SelectedItem is not ComboBoxItem item) return;
-                panel.Monitor ??= new MonitorRef();
-                panel.Monitor.DevicePath = item.Tag as string;
-                panel.Monitor.FriendlyName = monitors.FirstOrDefault(m =>
-                    string.Equals(m.DevicePath, panel.Monitor.DevicePath, StringComparison.OrdinalIgnoreCase))?.FriendlyName;
-                SaveAndApply($"[{panel.Id}] moved to {panel.Monitor.FriendlyName}");
+                    BuildPanelsTab();
+                }
             };
 
-            stack.Children.Add(Labelled("Display", monitorBox));
-
-            // Edge
-            var edgeBox = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
-            string[] edges = ["left", "top", "right", "bottom"];
-            foreach (var edge in edges) edgeBox.Items.Add(edge);
-            edgeBox.SelectedIndex = Array.IndexOf(edges, panel.Edge);
-            edgeBox.SelectionChanged += (_, _) =>
-            {
-                panel.Edge = (string)edgeBox.SelectedItem;
-                SaveAndApply($"[{panel.Id}] edge {panel.Edge}");
-            };
-            stack.Children.Add(Labelled("Edge", edgeBox));
-
-            // Thickness. Applied on release rather than per tick: every change
-            // re-registers the AppBar, which resizes every window on the desktop.
-            var thicknessLabel = new TextBlock
-            {
-                Text = $"{panel.ThicknessDip:0} dip",
-                Style = (Style)FindResource("Muted"),
-                Margin = new Thickness(0, 0, 0, 2)
-            };
-            var slider = new Slider
-            {
-                Minimum = 60,
-                Maximum = 720,
-                Value = panel.ThicknessDip,
-                TickFrequency = 10,
-                IsSnapToTickEnabled = true,
-                Margin = new Thickness(0, 0, 0, 8)
-            };
-            slider.ValueChanged += (_, e) => thicknessLabel.Text = $"{e.NewValue:0} dip";
-            slider.PreviewMouseUp += (_, _) =>
-            {
-                panel.ThicknessDip = Math.Round(slider.Value);
-                SaveAndApply($"[{panel.Id}] thickness {panel.ThicknessDip:0} dip");
-            };
-            stack.Children.Add(Labelled("Thickness", thicknessLabel));
-            stack.Children.Add(slider);
-
-            // Template
-            var templateBox = new ComboBox { Margin = new Thickness(0, 0, 0, 8) };
-            var templates = Templates.All();
-            foreach (var t in templates)
-                templateBox.Items.Add(new ComboBoxItem { Content = $"{t.Name} — {t.Description}", Tag = t.Id });
-            templateBox.SelectedIndex = Math.Max(0, templates.ToList()
-                .FindIndex(t => string.Equals(t.Id, panel.Template, StringComparison.OrdinalIgnoreCase)));
-            templateBox.SelectionChanged += (_, _) =>
-            {
-                if (templateBox.SelectedItem is not ComboBoxItem item) return;
-                panel.Template = (string)item.Tag!;
-                // Templates restyle in place; no window rebuild, so no AppBar churn.
-                if (_host.Panels.TryGetValue(panel.Id, out var live)) live.ApplyTemplate(panel.Template);
-                _host.Config.Save(_host.Config.Current);
-                Status($"[{panel.Id}] template {panel.Template}");
-            };
-            stack.Children.Add(Labelled("Template", templateBox));
-
-            // Reserve work area
-            var reserve = new CheckBox
-            {
-                Content = "Reserve screen space (maximized windows size around the band)",
-                IsChecked = panel.ReserveWorkArea,
-                Foreground = (Brush)FindResource("Ink"),
-                Margin = new Thickness(0, 6, 0, 4)
-            };
-            reserve.Checked += (_, _) => { panel.ReserveWorkArea = true; SaveAndApply($"[{panel.Id}] reserving"); };
-            reserve.Unchecked += (_, _) => { panel.ReserveWorkArea = false; SaveAndApply($"[{panel.Id}] floating"); };
-            stack.Children.Add(reserve);
-
-            var clickThrough = new CheckBox
-            {
-                Content = "Click through the whole band (disables widget clicks)",
-                IsChecked = panel.ClickThrough,
-                Foreground = (Brush)FindResource("Ink"),
-                Margin = new Thickness(0, 2, 0, 4)
-            };
-            clickThrough.Checked += (_, _) => { panel.ClickThrough = true; SaveAndApply($"[{panel.Id}] click-through"); };
-            clickThrough.Unchecked += (_, _) => { panel.ClickThrough = false; SaveAndApply($"[{panel.Id}] clickable"); };
-            stack.Children.Add(clickThrough);
-
-            PanelsHost.Children.Add(card);
+            segmentRow.Children.Add(segment);
         }
+
+        segments.Child = segmentRow;
+        edgeRow.Children.Add(segments);
+        stack.Children.Add(edgeRow);
+
+        // Thickness. Applied on release rather than per tick: every change re-registers
+        // the AppBar, which resizes every window on the desktop.
+        var readout = new TextBlock
+        {
+            Text = $"{panel.ThicknessDip:0}",
+            FontFamily = (FontFamily)FindResource("FontMono"),
+            FontSize = 13,
+            Foreground = (Brush)FindResource("Ink"),
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 34,
+            TextAlignment = TextAlignment.Right
+        };
+
+        var slider = new Slider
+        {
+            Minimum = 60,
+            Maximum = 720,
+            Value = panel.ThicknessDip,
+            TickFrequency = 10,
+            IsSnapToTickEnabled = true,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        // The map follows the slider live, so the size is chosen against a picture of it
+        // rather than against a number.
+        slider.ValueChanged += (_, e) =>
+        {
+            readout.Text = $"{e.NewValue:0}";
+            map.Show(monitors, ActivePanel?.Monitor?.DevicePath, ActivePanel?.Edge ?? panel.Edge, e.NewValue);
+        };
+
+        slider.PreviewMouseUp += (_, _) =>
+        {
+            var value = Math.Round(slider.Value);
+            EditPanel($"Thickness {value:0} dip.", p =>
+            {
+                if (Math.Abs(p.ThicknessDip - value) < 0.5) return false;
+                p.ThicknessDip = value;
+                return true;
+            });
+        };
+
+        var thicknessRow = new Grid();
+        thicknessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        thicknessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        thicknessRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var label = new TextBlock
+        {
+            Text = "Thickness",
+            Style = (Style)FindResource("Eyebrow"),
+            Margin = new Thickness(0, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(label, 0);
+        Grid.SetColumn(slider, 1);
+
+        var unit = new TextBlock
+        {
+            Text = " dip",
+            Style = (Style)FindResource("Mono"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var readoutRow = new StackPanel { Orientation = Orientation.Horizontal };
+        readoutRow.Children.Add(readout);
+        readoutRow.Children.Add(unit);
+        Grid.SetColumn(readoutRow, 2);
+
+        thicknessRow.Children.Add(label);
+        thicknessRow.Children.Add(slider);
+        thicknessRow.Children.Add(readoutRow);
+        stack.Children.Add(thicknessRow);
+
+        return card;
+    }
+
+    private Border BuildAppearanceCard(PanelConfig panel)
+    {
+        var card = NewCard();
+        var stack = (StackPanel)card.Child;
+
+        stack.Children.Add(new TextBlock { Text = "Appearance", Style = (Style)FindResource("Section") });
+        stack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 0, 0, 14),
+            Text = "Templates restyle the band in place. Colours reach the widgets too."
+        });
+
+        var templates = Templates.All().ToList();
+        var box = new ComboBox();
+        foreach (var template in templates)
+            box.Items.Add(new ComboBoxItem { Content = $"{template.Name} — {template.Description}", Tag = template.Id });
+
+        box.SelectedIndex = Math.Max(0, templates.FindIndex(t =>
+            string.Equals(t.Id, panel.Template, StringComparison.OrdinalIgnoreCase)));
+
+        box.SelectionChanged += (_, _) =>
+        {
+            if (_building || box.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+
+            var current = ActivePanel;
+            if (current is null || string.Equals(current.Template, id, StringComparison.OrdinalIgnoreCase)) return;
+
+            current.Template = id;
+
+            // Templates restyle in place; no window rebuild, so no AppBar churn and no
+            // reload — which is also why this does not go through EditPanel.
+            if (_host.Panels.TryGetValue(current.Id, out var live)) live.ApplyTemplate(id);
+            _host.Config.Save(_host.Config.Current);
+            Status($"Template: {templates.First(t => t.Id == id).Name}.");
+        };
+
+        stack.Children.Add(Labelled("Template", box));
+        return card;
+    }
+
+    private Border BuildBehaviourCard(PanelConfig panel)
+    {
+        var card = NewCard();
+        var stack = (StackPanel)card.Child;
+
+        stack.Children.Add(new TextBlock { Text = "Behaviour", Style = (Style)FindResource("Section") });
+        stack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 0, 0, 6),
+            Text = "Both take effect immediately."
+        });
+
+        stack.Children.Add(Toggle(
+            "Reserve screen space",
+            "Maximized windows size around the band instead of sitting under it.",
+            panel.ReserveWorkArea,
+            on => EditPanel(on ? "Reserving screen space." : "Floating over the desktop.", p =>
+            {
+                if (p.ReserveWorkArea == on) return false;
+                p.ReserveWorkArea = on;
+                return true;
+            })));
+
+        stack.Children.Add(Toggle(
+            "Click through the band",
+            "Clicks pass to whatever is underneath. Widgets stop responding.",
+            panel.ClickThrough,
+            on => EditPanel(on ? "Clicks pass through." : "Widgets are clickable.", p =>
+            {
+                if (p.ClickThrough == on) return false;
+                p.ClickThrough = on;
+                return true;
+            })));
+
+        return card;
+    }
+
+    /// <summary>A switch with a title and a line of explanation, laid out as one row.</summary>
+    private UIElement Toggle(string title, string detail, bool value, Action<bool> onChanged)
+    {
+        var text = new StackPanel { Margin = new Thickness(0, 0, 20, 0) };
+        text.Children.Add(new TextBlock { Text = title, FontSize = 13 });
+        text.Children.Add(new TextBlock
+        {
+            Text = detail,
+            Style = (Style)FindResource("Muted"),
+            Margin = new Thickness(0, 2, 0, 0)
+        });
+
+        var check = new CheckBox
+        {
+            Content = text,
+            IsChecked = value,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+
+        check.Checked += (_, _) => { if (!_building) onChanged(true); };
+        check.Unchecked += (_, _) => { if (!_building) onChanged(false); };
+        return check;
     }
 
     // =========================================================== Widgets tab
 
     private void RefreshWidgetList()
     {
+        var restore = SelectedWidgetId;
+
         WidgetList.Items.Clear();
         var panel = ActivePanel;
         if (panel is null) return;
@@ -191,18 +560,23 @@ public partial class SettingsWindow : Window
         foreach (var widget in panel.Widgets)
         {
             widget.Inputs.TryGetValue("value", out var address);
+
             // Never the building overload: this runs during window construction, and
             // BuildAddressListAsync calls back here once the catalog exists.
             var info = address is not null ? _host.Hub?.DescribeIfBuilt(address) : null;
             var live = address is not null ? _host.Hub?.Get(address) : null;
 
-            var text = $"{info?.DisplayName ?? widget.InstanceId}   ({widget.WidgetId})";
+            var title = $"{info?.DisplayName ?? widget.InstanceId}   ({widget.WidgetId})";
             var detail = live is not null
                 ? $"{address}  =  {live.AsText} {info?.Unit}".TrimEnd()
                 : address ?? "unbound";
 
-            WidgetList.Items.Add(NewRow(text, detail, info is { Available: false }, widget));
+            // Tagged with the id, not the object: the object is replaced wholesale by the
+            // next reload, and a stale one silently fails every edit made against it.
+            WidgetList.Items.Add(NewRow(title, detail, info is { Available: false }, widget.InstanceId));
         }
+
+        SelectByTag(WidgetList, restore);
     }
 
     /// <summary>
@@ -240,18 +614,7 @@ public partial class SettingsWindow : Window
         }
 
         if (InstalledWidgetList.Items.Count == 0)
-        {
-            InstalledWidgetList.Items.Add(new ListBoxItem
-            {
-                Content = new TextBlock
-                {
-                    Text = "No widgets installed. Use \"Open folder\" and copy one in.",
-                    Foreground = (Brush)FindResource("InkDim"),
-                    Margin = new Thickness(2, 6, 2, 6)
-                },
-                IsEnabled = false
-            });
-        }
+            InstalledWidgetList.Items.Add(EmptyRow("No widgets installed. Open the folder and copy one in."));
     }
 
     private void OnRescanWidgets(object sender, RoutedEventArgs e)
@@ -282,26 +645,26 @@ public partial class SettingsWindow : Window
     {
         if (InstalledWidgetList.SelectedItem is not ListBoxItem { Tag: InstalledWidget widget })
         {
-            Status("Select an installed widget first.");
+            Status("Pick something in the library first.");
             return;
         }
 
         var panel = ActivePanel;
         if (panel is null) { Status("No panel selected."); return; }
 
-        // Carries the address selected on the Data tab if there is one, so the common flow
-        // — find a value, pick a widget, add it — lands bound rather than blank.
+        // Carries the address selected on the Data destination if there is one, so the
+        // common flow — find a value, pick a widget, add it — lands bound rather than blank.
         var address = (AddressList.SelectedItem as ListBoxItem)?.Tag is AddressInfo info
             ? info.Address
             : null;
 
         var instanceId = _host.AddWidget(panel.Id, widget.Manifest.Id, address);
-        if (string.IsNullOrEmpty(instanceId)) { Status("Could not add the widget."); return; }
+        if (string.IsNullOrEmpty(instanceId)) { Status("Could not add that widget."); return; }
 
         RefreshWidgetList();
         Status(address is null
-            ? $"Added {instanceId}. Bind it to a value on the Data tab."
-            : $"Added {instanceId} bound to {address}.");
+            ? $"Added {widget.Manifest.Name}. Bind it to a value on Data."
+            : $"Added {widget.Manifest.Name}, bound to {address}.");
     }
 
     private void OnWidgetUp(object sender, RoutedEventArgs e) => MoveWidget(-1);
@@ -309,44 +672,70 @@ public partial class SettingsWindow : Window
 
     private void MoveWidget(int delta)
     {
-        var panel = ActivePanel;
-        if (panel is null || WidgetList.SelectedItem is not ListBoxItem { Tag: WidgetInstance widget }) return;
+        if (SelectedWidget is not { } widget) { Status("Pick a widget first."); return; }
 
-        var index = panel.Widgets.IndexOf(widget);
-        var target = index + delta;
-        if (index < 0 || target < 0 || target >= panel.Widgets.Count) return;
+        var moved = EditPanel($"Moved {widget.InstanceId}.", panel =>
+        {
+            var index = panel.Widgets.IndexOf(widget);
+            var target = index + delta;
+            if (index < 0 || target < 0 || target >= panel.Widgets.Count) return false;
 
-        panel.Widgets.RemoveAt(index);
-        panel.Widgets.Insert(target, widget);
-        SaveAndApply($"Moved {widget.InstanceId}");
+            panel.Widgets.RemoveAt(index);
+            panel.Widgets.Insert(target, widget);
+            return true;
+        });
+
+        if (!moved) { Status($"{widget.InstanceId} is already at the end."); return; }
+
         RefreshWidgetList();
         RefreshCommandList();
-        RefreshInstalledWidgets();
-        WidgetList.SelectedIndex = target;
     }
 
     private void OnWidgetToggleKind(object sender, RoutedEventArgs e)
     {
-        var panel = ActivePanel;
-        if (panel is null || WidgetList.SelectedItem is not ListBoxItem { Tag: WidgetInstance widget }) return;
+        if (SelectedWidget is not { } widget) { Status("Pick a widget first."); return; }
 
-        widget.WidgetId = widget.WidgetId == "meter" ? "readout" : "meter";
-        SaveAndApply($"{widget.InstanceId} → {widget.WidgetId}");
+        var next = widget.WidgetId == "meter" ? "readout" : "meter";
+
+        EditPanel($"{widget.InstanceId} is now a {next}.", panel =>
+        {
+            var live = panel.Widgets.FirstOrDefault(w =>
+                string.Equals(w.InstanceId, widget.InstanceId, StringComparison.OrdinalIgnoreCase));
+            if (live is null) return false;
+
+            live.WidgetId = next;
+            return true;
+        });
+
         RefreshWidgetList();
         RefreshCommandList();
-        RefreshInstalledWidgets();
     }
 
     private void OnWidgetRemove(object sender, RoutedEventArgs e)
     {
-        var panel = ActivePanel;
-        if (panel is null || WidgetList.SelectedItem is not ListBoxItem { Tag: WidgetInstance widget }) return;
+        if (SelectedWidgetId is not { } instanceId)
+        {
+            Status("Pick a widget to remove.");
+            return;
+        }
 
-        panel.Widgets.Remove(widget);
-        SaveAndApply($"Removed {widget.InstanceId}");
+        var removed = EditPanel($"Removed {instanceId}.", panel =>
+        {
+            // Matched by id rather than by reference. Removing by reference is what broke:
+            // the object in the list box came from a graph that the previous save had
+            // already replaced, so List.Remove found nothing and returned false unnoticed.
+            var index = panel.Widgets.FindIndex(w =>
+                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) return false;
+
+            panel.Widgets.RemoveAt(index);
+            return true;
+        });
+
+        if (!removed) Status($"{instanceId} is not on this panel any more.");
+
         RefreshWidgetList();
         RefreshCommandList();
-        RefreshInstalledWidgets();
     }
 
     // ============================================================== Data tab
@@ -354,8 +743,8 @@ public partial class SettingsWindow : Window
     private sealed record AddressRow(AddressInfo Info, string Search);
 
     /// <summary>
-    /// Fills the Data tab, building the address catalog off the UI thread if it does not
-    /// exist yet.
+    /// Fills the Data destination, building the address catalog off the UI thread if it
+    /// does not exist yet.
     ///
     /// Building it enumerates every provider's addresses, which for the sensor provider
     /// means walking the hardware tree under a lock. Doing that inline froze the settings
@@ -372,7 +761,7 @@ public partial class SettingsWindow : Window
         var catalog = hub.CatalogIfBuilt;
         if (catalog is null)
         {
-            AddressList.Items.Add("Reading available data sources…");
+            AddressList.Items.Add(EmptyRow("Reading available data sources…"));
             try
             {
                 catalog = await hub.BuildCatalogAsync();
@@ -381,18 +770,17 @@ public partial class SettingsWindow : Window
             {
                 Log.Error("Building the address catalog failed.", ex);
                 AddressList.Items.Clear();
-                AddressList.Items.Add("Could not read available data sources; see the log.");
+                AddressList.Items.Add(EmptyRow("Could not read available data sources; see the log."));
                 return;
             }
 
             // The window can be closed while the catalog is still being built.
             if (!IsLoaded) return;
 
-            // The Widgets tab rendered without metadata while this was in flight, so its
-            // entries showed instance ids instead of display names. Redraw it now.
+            // The other lists rendered without metadata while this was in flight, so their
+            // entries showed instance ids instead of display names. Redraw them now.
             RefreshWidgetList();
             RefreshCommandList();
-            RefreshInstalledWidgets();
         }
 
         Populate(catalog);
@@ -410,11 +798,16 @@ public partial class SettingsWindow : Window
                 $"{info.DisplayName} {info.Category} {info.Address}".ToLowerInvariant()));
         }
 
-        ApplyAddressFilter("");
+        ApplyAddressFilter(SearchBox.Text ?? "");
     }
 
-    private void OnSearchChanged(object sender, TextChangedEventArgs e) =>
+    private void OnSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        SearchHint.Visibility = string.IsNullOrEmpty(SearchBox.Text)
+            ? Visibility.Visible : Visibility.Collapsed;
+
         ApplyAddressFilter(SearchBox.Text ?? "");
+    }
 
     private void ApplyAddressFilter(string query)
     {
@@ -428,9 +821,7 @@ public partial class SettingsWindow : Window
             if (++shown > 400) break;   // the catalog can run to hundreds of entries
 
             var live = _host.Hub?.Get(row.Info.Address);
-            var value = live is null
-                ? "—"
-                : $"{live.AsText} {row.Info.Unit}".TrimEnd();
+            var value = live is null ? "—" : $"{live.AsText} {row.Info.Unit}".TrimEnd();
 
             var detail = row.Info.Available
                 ? $"{row.Info.Address}   =   {value}"
@@ -441,38 +832,43 @@ public partial class SettingsWindow : Window
                 detail, !row.Info.Available, row.Info));
         }
 
-        var total = _allRows.Count;
+        if (_allRows.Count == 0) return;
+
         var unavailable = _allRows.Count(r => !r.Info.Available);
-        Status($"{shown} of {total} addresses shown · {unavailable} unavailable in this process");
+        Status($"{shown} of {_allRows.Count} values shown · {unavailable} unavailable right now");
     }
 
     private void OnAddAddress(object sender, RoutedEventArgs e)
     {
-        var panel = ActivePanel;
-        if (panel is null || AddressList.SelectedItem is not ListBoxItem { Tag: AddressInfo info }) return;
+        if (AddressList.SelectedItem is not ListBoxItem { Tag: AddressInfo info })
+        {
+            Status("Pick a value first.");
+            return;
+        }
 
         if (!info.Available)
         {
             MessageBox.Show(
                 $"{info.DisplayName} cannot be read right now.\n\n{info.UnavailableReason}\n\n{info.FixHint}",
-                "Cutout", MessageBoxButton.OK, MessageBoxImage.Information);
+                "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
         // Bind by address alone. Label, unit and range resolve from the catalog, so no
         // form-filling is required to get a correct widget.
-        var instanceId = MakeInstanceId(panel, info);
-        panel.Widgets.Add(new WidgetInstance
+        EditPanel($"Added {info.DisplayName}.", panel =>
         {
-            WidgetId = info.Kind is ValueKind.Percentage or ValueKind.Temperature ? "meter" : "readout",
-            InstanceId = instanceId,
-            Inputs = { ["value"] = info.Address }
+            panel.Widgets.Add(new WidgetInstance
+            {
+                WidgetId = info.Kind is ValueKind.Percentage or ValueKind.Temperature ? "meter" : "readout",
+                InstanceId = MakeInstanceId(panel, info),
+                Inputs = { ["value"] = info.Address }
+            });
+            return true;
         });
 
-        SaveAndApply($"Added {info.DisplayName}");
         RefreshWidgetList();
         RefreshCommandList();
-        RefreshInstalledWidgets();
     }
 
     private static string MakeInstanceId(PanelConfig panel, AddressInfo info)
@@ -496,102 +892,78 @@ public partial class SettingsWindow : Window
     {
         SystemHost.Children.Clear();
 
-        var card = NewCard();
-        var stack = (StackPanel)card.Child;
-        stack.Children.Add(new TextBlock { Text = "Diagnostics", Style = (Style)FindResource("SectionHeader") });
-        stack.Children.Add(new TextBlock
-        {
-            Text = _host.FlickerReport(),
-            Style = (Style)FindResource("Muted"),
-            FontFamily = new FontFamily("Consolas"),
-            Margin = new Thickness(0, 0, 0, 10)
-        });
-
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(NewButton("Open log folder", (_, _) => _host.OpenLogFolder()));
-        row.Children.Add(NewButton("Open config", (_, _) => _host.OpenConfigInEditor()));
-        row.Children.Add(NewButton("Refresh", (_, _) => BuildSystemTab()));
-        stack.Children.Add(row);
-        SystemHost.Children.Add(card);
-
         var startup = NewCard();
         var startupStack = (StackPanel)startup.Child;
-        startupStack.Children.Add(new TextBlock { Text = "Startup", Style = (Style)FindResource("SectionHeader") });
+        startupStack.Children.Add(new TextBlock { Text = "Startup", Style = (Style)FindResource("Section") });
+        startupStack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            Text = "Registered for this user only, so it never needs administrator rights."
+        });
 
         var startupCheck = new CheckBox
         {
-            Content = "Start Cutout when I sign in",
+            Content = new TextBlock { Text = "Start Monitorly when I sign in", FontSize = 13 },
             IsChecked = StartupRegistration.IsEnabled,
-            Foreground = (Brush)FindResource("Ink")
+            Margin = new Thickness(0, 12, 0, 0)
         };
         startupCheck.Checked += (_, _) =>
         {
             if (!StartupRegistration.SetEnabled(true)) { startupCheck.IsChecked = false; Status("Could not enable startup."); }
-            else Status("Cutout will start when you sign in.");
+            else Status("Monitorly will start when you sign in.");
         };
         startupCheck.Unchecked += (_, _) =>
         {
             StartupRegistration.SetEnabled(false);
-            Status("Cutout will not start automatically.");
+            Status("Monitorly will not start automatically.");
         };
         startupStack.Children.Add(startupCheck);
-        startupStack.Children.Add(new TextBlock
-        {
-            Style = (Style)FindResource("Muted"),
-            Margin = new Thickness(0, 6, 0, 0),
-            Text = "Registered for this user only, so it never needs administrator rights."
-        });
         SystemHost.Children.Add(startup);
 
         var sensors = NewCard();
         var sensorStack = (StackPanel)sensors.Child;
-        sensorStack.Children.Add(new TextBlock { Text = "Hardware sensors", Style = (Style)FindResource("SectionHeader") });
+        sensorStack.Children.Add(new TextBlock { Text = "Hardware sensors", Style = (Style)FindResource("Section") });
         sensorStack.Children.Add(new TextBlock
         {
             Style = (Style)FindResource("Muted"),
             Text = SensorProvider.Ring0Usable
                 ? "Full sensor access. CPU package temperature and motherboard fans are available."
                 : SensorProvider.Ring0Available
-                    ? "The PawnIO driver is installed, but Cutout runs unelevated by design — it renders " +
+                    ? "The PawnIO driver is installed, but Monitorly runs unelevated by design — it renders " +
                       "user-authored content, so it must not hold administrator rights. GPU temperature, " +
                       "load, VRAM, fan and power all work regardless. CPU package temperature and " +
-                      "motherboard fan RPM need the sensor service, which is not shipped yet."
+                      "motherboard fan RPM need the sensor service."
                     : "No kernel driver is installed. GPU temperature, load, VRAM, fan and power work " +
                       "anyway through vendor APIs. CPU package temperature and motherboard fan RPM do not."
         });
         SystemHost.Children.Add(sensors);
+
+        var diagnostics = NewCard();
+        var diagnosticsStack = (StackPanel)diagnostics.Child;
+        diagnosticsStack.Children.Add(new TextBlock { Text = "Diagnostics", Style = (Style)FindResource("Section") });
+        diagnosticsStack.Children.Add(new TextBlock
+        {
+            Text = _host.FlickerReport(),
+            Style = (Style)FindResource("Mono"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 14)
+        });
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(NewButton("Open log folder", (_, _) => _host.OpenLogFolder()));
+        row.Children.Add(NewButton("Open config", (_, _) => _host.OpenConfigInEditor()));
+        row.Children.Add(NewButton("Refresh", (_, _) => BuildSystemTab()));
+        diagnosticsStack.Children.Add(row);
+        SystemHost.Children.Add(diagnostics);
     }
 
     // ================================================================ helpers
 
-    private void SaveAndApply(string message)
+    private Border NewCard() => new()
     {
-        try
-        {
-            _host.Config.Save(_host.Config.Current);
-            _host.ReloadNow();
-            Status(message);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Settings save failed", ex);
-            Status($"Could not save: {ex.Message}");
-        }
-    }
-
-    private Border NewCard()
-    {
-        return new Border
-        {
-            Background = (Brush)FindResource("Card"),
-            BorderBrush = (Brush)FindResource("Edge"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(16),
-            Margin = new Thickness(0, 0, 0, 12),
-            Child = new StackPanel()
-        };
-    }
+        Style = (Style)FindResource("Card"),
+        Child = new StackPanel()
+    };
 
     private Button NewButton(string text, RoutedEventHandler onClick)
     {
@@ -602,27 +974,32 @@ public partial class SettingsWindow : Window
 
     private UIElement Labelled(string label, UIElement content)
     {
-        var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
-        stack.Children.Add(new TextBlock
-        {
-            Text = label,
-            Style = (Style)FindResource("Muted"),
-            Margin = new Thickness(0, 0, 0, 3)
-        });
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = label.ToUpperInvariant(), Style = (Style)FindResource("Eyebrow") });
         stack.Children.Add(content);
         return stack;
     }
 
+    private ListBoxItem EmptyRow(string text) => new()
+    {
+        Content = new TextBlock
+        {
+            Text = text,
+            Foreground = (Brush)FindResource("InkDim"),
+            FontSize = 12.5
+        },
+        IsEnabled = false
+    };
+
     private UIElement BuildTwoLine(string title, string detail, bool dimmed)
     {
-        var stack = new StackPanel { Margin = new Thickness(2, 4, 2, 4), Opacity = dimmed ? 0.5 : 1.0 };
+        var stack = new StackPanel { Opacity = dimmed ? 0.5 : 1.0 };
         stack.Children.Add(new TextBlock { Text = title, FontSize = 13 });
         stack.Children.Add(new TextBlock
         {
             Text = detail,
-            FontFamily = new FontFamily("Consolas, Segoe UI"),
-            FontSize = 11,
-            Foreground = (Brush)FindResource("InkDim"),
+            Style = (Style)FindResource("Mono"),
+            Margin = new Thickness(0, 2, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis
         });
 
@@ -650,6 +1027,31 @@ public partial class SettingsWindow : Window
         return item;
     }
 
+    /// <summary>
+    /// Restores a selection across a rebuild, by tag rather than by index.
+    ///
+    /// Rebuilding cleared the selection, so a second click on Remove found nothing
+    /// selected and returned without a word — which reads exactly like the button not
+    /// working.
+    /// </summary>
+    private static void SelectByTag(ListBox list, object? tag)
+    {
+        if (tag is null) return;
+
+        foreach (var item in list.Items)
+        {
+            if (item is not ListBoxItem row) continue;
+            if (!Equals(row.Tag, tag)) continue;
+
+            list.SelectedItem = row;
+            return;
+        }
+
+        // The tagged item is gone — after a removal, typically. Selecting its neighbour
+        // keeps the keyboard where the user left it.
+        if (list.Items.Count > 0) list.SelectedIndex = 0;
+    }
+
     // ========================================================== Commands tab
 
     /// <summary>
@@ -658,7 +1060,7 @@ public partial class SettingsWindow : Window
     /// The command is shown <b>in full and never trimmed</b>, unlike every other list in
     /// this window. A truncated command is not something a person can consent to, and the
     /// whole purpose of this surface is informed consent — the ellipsis that makes the
-    /// Data tab tidy would here be a way to hide the second half of a command line.
+    /// Data list tidy would here be a way to hide the second half of a command line.
     /// </summary>
     private void RefreshCommandList()
     {
@@ -667,47 +1069,35 @@ public partial class SettingsWindow : Window
         var commands = _host.CommandBindings();
         if (commands.Count == 0)
         {
-            CommandList.Items.Add(new ListBoxItem
-            {
-                Content = new TextBlock
-                {
-                    Text = "No widget on any panel is bound to a command.",
-                    Foreground = (Brush)FindResource("InkDim"),
-                    Margin = new Thickness(2, 6, 2, 6)
-                },
-                IsEnabled = false
-            });
+            CommandList.Items.Add(EmptyRow("No widget on any panel is bound to a command."));
             return;
         }
 
         foreach (var command in commands.OrderBy(c => c.Approved).ThenBy(c => c.PanelId))
         {
-            var stack = new StackPanel { Margin = new Thickness(2, 6, 2, 6) };
+            var stack = new StackPanel();
 
             stack.Children.Add(new TextBlock
             {
-                Text = command.Approved ? "Allowed" : "Not allowed — will be refused",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
+                Text = command.Approved ? "ALLOWED" : "NOT ALLOWED — WILL BE REFUSED",
+                Style = (Style)FindResource("Eyebrow"),
                 Foreground = command.Approved
-                    ? (Brush)FindResource("Ink")
-                    : (Brush)FindResource("Accent")
+                    ? (Brush)FindResource("Live")
+                    : (Brush)FindResource("Warn")
             });
 
             stack.Children.Add(new TextBlock
             {
                 Text = $"{command.PanelId} · {command.InstanceId} · action \"{command.ActionId}\"",
-                FontSize = 12,
-                Margin = new Thickness(0, 2, 0, 2)
+                FontSize = 12.5,
+                Margin = new Thickness(0, 0, 0, 4)
             });
 
             stack.Children.Add(new TextBlock
             {
                 Text = command.Command,
-                FontFamily = new FontFamily("Consolas, Courier New"),
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,   // wrapped, never trimmed
-                Foreground = (Brush)FindResource("InkDim")
+                Style = (Style)FindResource("Mono"),
+                TextWrapping = TextWrapping.Wrap   // wrapped, never trimmed
             });
 
             CommandList.Items.Add(new ListBoxItem { Content = stack, Tag = command });
@@ -719,7 +1109,7 @@ public partial class SettingsWindow : Window
 
     private void OnApproveCommand(object sender, RoutedEventArgs e)
     {
-        if (SelectedCommand is not { } command) { Status("Select a command first."); return; }
+        if (SelectedCommand is not { } command) { Status("Pick a command first."); return; }
         if (command.Approved) { Status("That command is already allowed."); return; }
 
         // A second, explicit confirmation showing the command again. Selecting a row and
@@ -728,33 +1118,30 @@ public partial class SettingsWindow : Window
         var answer = MessageBox.Show(
             $"Allow this command to run when the \"{command.ActionId}\" action fires?\n\n" +
             $"{command.Command}\n\n" +
-            "It runs as you, with access to your files and network. Cutout will not ask " +
+            "It runs as you, with access to your files and network. Monitorly will not ask " +
             "again for this exact command, and editing it withdraws this approval.",
-            "Cutout — allow a command", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            "Monitorly — allow a command", MessageBoxButton.YesNo, MessageBoxImage.Warning,
             MessageBoxResult.No);
 
         if (answer != MessageBoxResult.Yes) { Status("Not allowed."); return; }
 
         _host.ApproveCommand(command);
         RefreshCommandList();
-        RefreshInstalledWidgets();
         Status($"Allowed: {command.ActionId}");
     }
 
     private void OnRevokeCommand(object sender, RoutedEventArgs e)
     {
-        if (SelectedCommand is not { } command) { Status("Select a command first."); return; }
+        if (SelectedCommand is not { } command) { Status("Pick a command first."); return; }
 
         _host.RevokeCommand(command);
         RefreshCommandList();
-        RefreshInstalledWidgets();
         Status($"Withdrawn: {command.ActionId}");
     }
 
     private void OnRefreshCommands(object sender, RoutedEventArgs e)
     {
         RefreshCommandList();
-        RefreshInstalledWidgets();
         Status("Command list refreshed.");
     }
 
@@ -762,13 +1149,20 @@ public partial class SettingsWindow : Window
     {
         _host.ReloadNow();
         _activePanelId = _host.Config.Current.Panels.FirstOrDefault()?.Id ?? "";
-        BuildPanelsTab();
+        RebuildAll();
         BuildAddressListAsync();
-        RefreshWidgetList();
-        RefreshCommandList();
-        RefreshInstalledWidgets();
         Status("Reloaded from disk.");
     }
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>
+    /// The address catalog is built once the window is up rather than in the constructor,
+    /// so the window paints immediately and the hardware walk happens behind it.
+    /// </summary>
+    protected override void OnContentRendered(EventArgs e)
+    {
+        base.OnContentRendered(e);
+        if (_allRows.Count == 0) BuildAddressListAsync();
+    }
 }

@@ -71,10 +71,10 @@ public sealed class AppHost : IAsyncDisposable
         {
             foreach (var e in load.Errors) Log.Error($"Config error: {e}");
             MessageBox.Show(
-                "Cutout could not start because config.json is invalid:\n\n" +
+                "Monitorly could not start because config.json is invalid:\n\n" +
                 string.Join("\n", load.Errors) +
                 $"\n\nFile: {_configStore.Path}",
-                "Cutout", MessageBoxButton.OK, MessageBoxImage.Error);
+                "Monitorly", MessageBoxButton.OK, MessageBoxImage.Error);
             Application.Current.Shutdown(1);
             return;
         }
@@ -325,14 +325,18 @@ public sealed class AppHost : IAsyncDisposable
 
         var vm = new PanelViewModel();
 
+        // What this machine can actually show, which is not always what config asks for.
+        var display = ForDisplay(panelConfig, _hub?.CatalogIfBuilt);
+        _shownWidgetCounts[panelConfig.Id] = display.Widgets.Count;
+
         // Catalog only if it has already been built. Building it walks the hardware tree
         // and takes the sensor provider's lock, and this runs on the UI thread — so a
         // first-run build here would stall the panel appearing behind a second or more of
         // hardware enumeration. The panel is seeded again once the catalog exists.
-        vm.LoadWidgets(panelConfig.Widgets, _hub?.CatalogIfBuilt);
+        vm.LoadWidgets(display.Widgets, _hub?.CatalogIfBuilt);
         vm.StatusLine = $"{monitor.FriendlyName} · {panelConfig.Edge} · {panelConfig.ThicknessDip:0}dip";
 
-        var panel = new PanelWindow(panelConfig, monitor, vm);
+        var panel = new PanelWindow(display, monitor, vm);
         panel.WidgetActivated += (_, tile) => OnWidgetActivated(panel, panelConfig, tile);
         panel.WidgetActionRequested += (_, request) => OnWidgetActionRequested(panelConfig, request);
         panel.Show();
@@ -415,7 +419,48 @@ public sealed class AppHost : IAsyncDisposable
         }
 
         _tray?.ClearError();
+        ConfigReloaded?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>
+    /// How many widgets each live panel was actually built with, so a later catalog can
+    /// tell whether the answer has changed.
+    /// </summary>
+    private readonly Dictionary<string, int> _shownWidgetCounts =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The panel as it should be rendered on this machine: the user's config, minus any
+    /// widget that opted out of appearing when the value it reads cannot be read.
+    ///
+    /// With no catalog nothing is hidden. That is deliberate — before the hardware has
+    /// been enumerated, "unavailable" and "not looked at yet" are the same state, and
+    /// hiding on the second one would make widgets flicker in on every start.
+    /// </summary>
+    private static PanelConfig ForDisplay(
+        PanelConfig panel, IReadOnlyDictionary<string, AddressInfo>? catalog)
+    {
+        if (catalog is null || !panel.Widgets.Any(w => w.HideIfUnavailable)) return panel;
+
+        var visible = panel.Widgets.Where(widget =>
+        {
+            if (!widget.HideIfUnavailable) return true;
+            if (!widget.Inputs.TryGetValue("value", out var address)) return true;
+            return catalog.TryGetValue(address, out var info) && info.Available;
+        }).ToList();
+
+        return visible.Count == panel.Widgets.Count ? panel : panel.WithWidgets(visible);
+    }
+
+    /// <summary>
+    /// Raised after config has been re-read and applied, whatever triggered it.
+    ///
+    /// A reload replaces <see cref="ConfigStore.Current"/> with a freshly deserialized
+    /// graph, so anything holding on to the old one is now editing objects that will never
+    /// be saved. The settings window listens and rebuilds rather than keeping a view of a
+    /// graph that no longer exists.
+    /// </summary>
+    public event EventHandler? ConfigReloaded;
 
     private static string Fingerprint(PanelConfig panel) =>
         JsonSerializer.Serialize(panel, CutoutConfig.JsonOptions);
@@ -441,7 +486,7 @@ public sealed class AppHost : IAsyncDisposable
                 "Why is this unavailable?", "",
                 () => MessageBox.Show(
                     tile.UnavailableReason ?? "This value cannot be read in this process.",
-                    "Cutout", MessageBoxButton.OK, MessageBoxImage.Information)));
+                    "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information)));
         }
 
         actions.Add(new PopoverAction("Copy value", "", () =>
@@ -547,7 +592,7 @@ public sealed class AppHost : IAsyncDisposable
         // Loud, not silent. A click that does nothing is indistinguishable from a broken
         // widget, and the user cannot find the review UI without being told it exists.
         _tray?.ShowMessage("Command needs approval",
-            $"'{request.ActionId}' is bound to a command Cutout has not been allowed to " +
+            $"'{request.ActionId}' is bound to a command Monitorly has not been allowed to " +
             "run. Open Settings > Commands to review it.");
     }
 
@@ -663,16 +708,38 @@ public sealed class AppHost : IAsyncDisposable
     /// </summary>
     private void ReseedPanelMetadata(IReadOnlyDictionary<string, AddressInfo> catalog)
     {
+        // A panel built before the catalog existed showed everything, because nothing was
+        // yet known to be missing. Now that it is, any panel whose visible set shrank has
+        // to be rebuilt — the widget renderer lays its cells out once, so a widget cannot
+        // be dropped from a running band in place.
+        foreach (var panelConfig in _configStore.Current.Panels.ToList())
+        {
+            if (!_panels.ContainsKey(panelConfig.Id)) continue;
+
+            var shown = ForDisplay(panelConfig, catalog).Widgets.Count;
+            if (_shownWidgetCounts.TryGetValue(panelConfig.Id, out var was) && was == shown) continue;
+
+            Log.Info($"[{panelConfig.Id}] rebuilding: {was} widget(s) placed, {shown} readable.");
+            DestroyPanel(panelConfig.Id);
+            CreatePanel(panelConfig, MonitorResolver.Enumerate());
+        }
+
         foreach (var (panelId, panel) in _panels)
         {
             var panelConfig = _configStore.Current.Panels
                 .FirstOrDefault(p => string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
             if (panelConfig is null) continue;
 
-            panel.ViewModel.LoadWidgets(panelConfig.Widgets, catalog);
+            panel.ViewModel.LoadWidgets(ForDisplay(panelConfig, catalog).Widgets, catalog);
             if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
             SeedFromSnapshot(panel.ViewModel);
             panel.ApplyLayout();
+
+            // The HTML widgets need the same correction. Re-seeding only the tiles left a
+            // widget bound with no explicit label showing its own instance id — which for
+            // anything added from the Data tab is the address slug, e.g.
+            // "SENSOR-MEMORY-MEMORY-USED-DATA".
+            panel.PushResolvedMetadataToWidgets();
         }
 
         Log.Debug($"Panel metadata re-seeded from {catalog.Count} address(es).");

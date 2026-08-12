@@ -110,7 +110,9 @@ public sealed class WidgetOverlay : IAsyncDisposable
         _dispatcher = dispatcher;
     }
 
-    public async Task<bool> TryStartAsync(nint ownerHwnd, RECT panelRect, MonitorInfo monitor, string themeJson)
+    public async Task<bool> TryStartAsync(
+        nint ownerHwnd, RECT panelRect, MonitorInfo monitor, string themeJson,
+        IReadOnlyDictionary<string, WidgetPanelHost.ResolvedMetadata>? metadata = null)
     {
         if (_config.Widgets.Count == 0)
         {
@@ -179,7 +181,7 @@ public sealed class WidgetOverlay : IAsyncDisposable
 
             var horizontal = PanelWindow.ParseEdge(_config.Edge) is PanelEdge.Top or PanelEdge.Bottom;
             var ok = await _host.InitialiseAsync(
-                _config.Widgets, horizontal, panelRect.Width, panelRect.Height, themeJson);
+                _config.Widgets, horizontal, panelRect.Width, panelRect.Height, themeJson, metadata);
 
             if (!ok)
             {
@@ -592,6 +594,11 @@ public sealed class WidgetOverlay : IAsyncDisposable
         // them stale with nothing left to re-report, leaving the overlay permanently
         // click-through after the first pause or idle-hide.
     }
+
+    /// <summary>Re-sends widget settings with freshly resolved address metadata.</summary>
+    public Task PushSettingsAsync(
+        IReadOnlyDictionary<string, WidgetPanelHost.ResolvedMetadata> metadata) =>
+        _host?.PushSettingsAsync(metadata) ?? Task.CompletedTask;
 
     /// <summary>Sends a new theme to the widgets, e.g. after a template change.</summary>
     public Task PushThemeAsync(string themeJson) =>

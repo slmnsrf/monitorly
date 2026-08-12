@@ -192,7 +192,7 @@ public sealed class WidgetContentServer
                 // Anything not addressed to a known widget origin is off-machine or
                 // cross-widget. Neither is permitted.
                 Log.Debug($"Blocked widget request to '{Truncate(e.Request.Uri)}'.");
-                e.Response = Deny(sender, "Blocked by Cutout widget isolation.");
+                e.Response = Deny(sender, "Blocked by Monitorly widget isolation.");
                 return;
             }
 

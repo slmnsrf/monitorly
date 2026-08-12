@@ -34,9 +34,23 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly record struct WidgetInputBinding(string Input, string Address);
+
+    /// <summary>Each instance's config, so its settings can be re-merged and re-sent.</summary>
+    private readonly Dictionary<string, Config.WidgetInstance> _configByInstance =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<WidgetRect>> _rectsByInstance = new(StringComparer.OrdinalIgnoreCase);
 
     private bool _ready;
+
+    /// <summary>
+    /// A settings push that arrived before the renderer was ready, held until it is.
+    ///
+    /// The catalog is built off the UI thread while the browser is still navigating, so
+    /// the resolved-metadata push routinely lands in that window. Dropping it left every
+    /// widget bound to an unlabelled address showing its own instance id — the address
+    /// slug — for the rest of the session, because nothing rebuilds the catalog again.
+    /// </summary>
+    private IReadOnlyDictionary<string, ResolvedMetadata>? _pendingMetadata;
 
     /// <summary>Diagnostic: when set, served HTML is written here for inspection.</summary>
     public string? DumpServedHtmlTo { get; set; }
@@ -130,12 +144,26 @@ public sealed class WidgetPanelHost : IAsyncDisposable
         };
     }
 
+    /// <summary>
+    /// Label, unit and range resolved from the bound address, per instance.
+    ///
+    /// Supplied by the panel rather than recomputed here, so both renderers get their
+    /// metadata from the same place: these come straight off the native tiles, which have
+    /// always done this resolution. Without them the promise in the README — bind a widget
+    /// to an address and the label, unit and range fill themselves in — held only for the
+    /// native renderer. An HTML widget saw the raw settings object and nothing else, so a
+    /// widget added from the Data tab, which writes no label at all, displayed its own
+    /// instance id: "SENSOR-MEMORY-MEMORY-USED-DATA".
+    /// </summary>
+    public sealed record ResolvedMetadata(string? Label, string? Unit, double? Min, double? Max);
+
     public async Task<bool> InitialiseAsync(
         IReadOnlyList<Config.WidgetInstance> instances,
         bool horizontal,
         int widthPx,
         int heightPx,
-        string themeJson)
+        string themeJson,
+        IReadOnlyDictionary<string, ResolvedMetadata>? metadata = null)
     {
         if (!await _web.InitialiseAsync(widthPx, heightPx)) return false;
 
@@ -152,11 +180,13 @@ public sealed class WidgetPanelHost : IAsyncDisposable
             }
 
             _byInstance[instance.InstanceId] = widget;
+            _configByInstance[instance.InstanceId] = instance;
             _inputsByInstance[instance.InstanceId] =
                 [.. instance.Inputs.Select(i => new WidgetInputBinding(i.Key, i.Value))];
 
             var binding = new WidgetInstanceBinding(
-                instance.InstanceId, widget, JsonSerializer.Serialize(instance.Settings));
+                instance.InstanceId, widget,
+                SettingsJsonFor(instance, metadata));
             bindings.Add(binding);
             placements.Add(new WidgetShell.Placement(binding, order++));
         }
@@ -210,6 +240,13 @@ public sealed class WidgetPanelHost : IAsyncDisposable
 
         _ready = await done.Task.WaitAsync(TimeSpan.FromSeconds(20));
         Log.Info($"Widget panel host {(_ready ? "ready" : "failed")} with {placements.Count} widget(s).");
+
+        if (_ready && _pendingMetadata is { } pending)
+        {
+            _pendingMetadata = null;
+            await PushSettingsAsync(pending);
+        }
+
         return _ready;
     }
 
@@ -289,6 +326,66 @@ public sealed class WidgetPanelHost : IAsyncDisposable
                 var stalePayload = JsonSerializer.Serialize(new { channel = "stale", value = stale });
                 await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {stalePayload})");
             }
+        }
+    }
+
+    /// <summary>
+    /// A widget's settings, with anything it did not specify filled in from the address it
+    /// is bound to.
+    ///
+    /// Explicit settings always win — this only supplies what is missing, exactly as the
+    /// native tiles do. Nothing is invented: if the catalog has no metadata for the address,
+    /// the widget gets what the user wrote and nothing more.
+    /// </summary>
+    private static string SettingsJsonFor(
+        Config.WidgetInstance instance,
+        IReadOnlyDictionary<string, ResolvedMetadata>? metadata)
+    {
+        if (metadata is null || !metadata.TryGetValue(instance.InstanceId, out var resolved))
+            return JsonSerializer.Serialize(instance.Settings);
+
+        var merged = new Dictionary<string, JsonElement>(instance.Settings, StringComparer.OrdinalIgnoreCase);
+
+        void Fill(string key, object? value)
+        {
+            if (value is null || merged.ContainsKey(key)) return;
+            merged[key] = JsonSerializer.SerializeToElement(value);
+        }
+
+        Fill("label", resolved.Label);
+        Fill("unit", resolved.Unit);
+        Fill("min", resolved.Min);
+        Fill("max", resolved.Max);
+
+        return JsonSerializer.Serialize(merged);
+    }
+
+    /// <summary>
+    /// Re-sends each widget's settings with freshly resolved address metadata.
+    ///
+    /// Needed because the catalog does not exist when the panel is built — enumerating it
+    /// walks the hardware tree, so it is deliberately deferred and the panel appears first.
+    /// The widget renderer therefore starts with whatever the tiles could work out with no
+    /// catalog, which for a binding carrying no explicit label is its instance id. This is
+    /// the correction that arrives a moment later, on the same 'settings' channel the
+    /// runtime already exposes for a user editing config.
+    /// </summary>
+    public async Task PushSettingsAsync(IReadOnlyDictionary<string, ResolvedMetadata> metadata)
+    {
+        if (!_ready || _web.WebView is null)
+        {
+            // Held rather than dropped; InitialiseAsync replays it once the shell loads.
+            _pendingMetadata = metadata;
+            return;
+        }
+
+        foreach (var (instanceId, instance) in _configByInstance)
+        {
+            if (!metadata.ContainsKey(instanceId)) continue;
+
+            var payload = $"{{\"channel\":\"settings\",\"value\":{SettingsJsonFor(instance, metadata)}}}";
+            Log.Debug($"settings -> {instanceId}: {payload}");
+            await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {payload})");
         }
     }
 

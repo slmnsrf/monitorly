@@ -47,7 +47,7 @@ public sealed class TrayIcon : IDisposable
         _icon = new NotifyIcon
         {
             Icon = BuildIcon(),
-            Text = "Cutout",
+            Text = "Monitorly",
             ContextMenuStrip = menu,
             Visible = false
         };
@@ -63,19 +63,19 @@ public sealed class TrayIcon : IDisposable
         _host.SetPaused(paused);
         _pauseItem.Text = paused ? "Resume" : "Pause";
         _statusItem.Text = paused ? "Paused" : "Running";
-        _icon.Text = paused ? "Cutout (paused)" : "Cutout";
+        _icon.Text = paused ? "Monitorly (paused)" : "Monitorly";
     }
 
     public void ShowConfigError(IReadOnlyList<string> errors)
     {
         _hasError = true;
         _statusItem.Text = "Config invalid — previous config still running";
-        _icon.Text = "Cutout — config error";
+        _icon.Text = "Monitorly — config error";
 
         var summary = string.Join(Environment.NewLine, errors.Take(4));
         if (errors.Count > 4) summary += $"{Environment.NewLine}(+{errors.Count - 4} more)";
 
-        _icon.ShowBalloonTip(6000, "Cutout: config not applied", summary, ToolTipIcon.Warning);
+        _icon.ShowBalloonTip(6000, "Monitorly: config not applied", summary, ToolTipIcon.Warning);
     }
 
     public void ShowProviderFault(ProviderFault fault)
@@ -83,7 +83,7 @@ public sealed class TrayIcon : IDisposable
         // Only the first failure is worth a balloon; after that the log is the record.
         if (fault.ConsecutiveFailures != 1) return;
 
-        _icon.Text = $"Cutout — {fault.Scheme} provider degraded";
+        _icon.Text = $"Monitorly — {fault.Scheme} provider degraded";
         Log.Debug($"Tray notified of fault in '{fault.Scheme}'.");
     }
 
@@ -93,14 +93,14 @@ public sealed class TrayIcon : IDisposable
     /// broken widget, and the user cannot find the review UI without being told it exists.
     /// </summary>
     public void ShowMessage(string title, string body) =>
-        _icon.ShowBalloonTip(8000, $"Cutout: {title}", body, ToolTipIcon.Info);
+        _icon.ShowBalloonTip(8000, $"Monitorly: {title}", body, ToolTipIcon.Info);
 
     public void ClearError()
     {
         if (!_hasError) return;
         _hasError = false;
         _statusItem.Text = _host.IsPaused ? "Paused" : "Running";
-        _icon.Text = "Cutout";
+        _icon.Text = "Monitorly";
     }
 
     private void ShowDiagnostics()
@@ -110,7 +110,7 @@ public sealed class TrayIcon : IDisposable
             $"{report}{Environment.NewLine}{Environment.NewLine}" +
             $"Config: {_host.Config.Path}{Environment.NewLine}" +
             $"Logs:   {Log.LogDirectory}",
-            "Cutout diagnostics",
+            "Monitorly diagnostics",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
     }

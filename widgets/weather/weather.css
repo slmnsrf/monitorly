@@ -15,8 +15,20 @@
   padding: 0;
 }
 
-/* Condition palette. Each is a small set of tokens the layers below refer to, so adding a
-   condition is a matter of choosing colours rather than rewriting shapes. */
+/*
+  Palette.
+
+  Daytime is painted bright whatever the panel's theme is. A dark card showing a noon sun is
+  a contradiction — the whole point of the scene is to say, at a glance and without reading,
+  what it is like outside. So the sky carries its own light and the card's surface does not
+  get a vote.
+
+  That has a consequence the theme cannot answer either: on a bright sky the theme's ink is
+  pale-on-pale and unreadable. The text therefore uses --wx-ink, which follows the sky rather
+  than the template — dark over daylight, the theme's own ink over a night sky. This is the
+  one place a widget deliberately overrides the theme, and only because the alternative is
+  text nobody can read.
+*/
 .weather {
   --wx-sun: #ffd074;
   --wx-moon: #dfe7f5;
@@ -26,29 +38,72 @@
   --wx-snow: #e8f2ff;
   --wx-fog: #93a0b4;
   --wx-bolt: #ffd94a;
-  --wx-wash: transparent;
+
+  --wx-sky-a: transparent;
+  --wx-sky-b: transparent;
+
+  /* Night and dark scenes: defer to the template. */
+  --wx-ink: var(--cutout-ink, #eef2f8);
+  --wx-ink-dim: var(--cutout-ink-dim, #93a0b4);
+  --wx-scrim: rgba(6, 10, 18, .55);
 }
+
+/* ---------------------------------------------------------------- daylight skies */
+
+.weather[data-day="1"] {
+  --wx-cloud-hi: #ffffff;
+  --wx-cloud-lo: #c6d2e0;
+  --wx-rain: #4f8fd0;
+  --wx-fog: #cbd3dc;
+
+  /* Ink dark enough to read on the lightest sky below, which is snow. */
+  --wx-ink: #10182a;
+  --wx-ink-dim: #46566e;
+  --wx-scrim: rgba(255, 255, 255, .42);
+}
+
+.weather[data-day="1"][data-cond="clear"]  { --wx-sky-a: #4ea3e8; --wx-sky-b: #b8e0f6; }
+.weather[data-day="1"][data-cond="partly"] { --wx-sky-a: #66aee6; --wx-sky-b: #c8e2f3; }
+.weather[data-day="1"][data-cond="cloudy"] { --wx-sky-a: #93a3b6; --wx-sky-b: #ccd6e0; }
+.weather[data-day="1"][data-cond="rain"]   { --wx-sky-a: #7286a0; --wx-sky-b: #aebdcd; }
+.weather[data-day="1"][data-cond="snow"]   { --wx-sky-a: #aebfd2; --wx-sky-b: #e9f1f8; }
+.weather[data-day="1"][data-cond="fog"]    { --wx-sky-a: #a7b0bb; --wx-sky-b: #d8dde3; }
+
+/* A thunderstorm is dark at noon. It keeps the light ink and a dark scrim, because making
+   it bright to match "it is daytime" would misreport the weather. */
+.weather[data-day="1"][data-cond="storm"] {
+  --wx-sky-a: #333c52;
+  --wx-sky-b: #59637d;
+  --wx-cloud-hi: #7d8aa1;
+  --wx-cloud-lo: #4c566d;
+  --wx-ink: var(--cutout-ink, #eef2f8);
+  --wx-ink-dim: var(--cutout-ink-dim, #93a0b4);
+  --wx-scrim: rgba(10, 14, 24, .48);
+}
+
+/* ------------------------------------------------------------------ night skies */
 
 .weather[data-day="0"] {
   --wx-cloud-hi: #55617a;
   --wx-cloud-lo: #39435a;
-  --wx-wash: rgba(18, 26, 45, .45);
+  --wx-sky-a: rgba(11, 18, 36, .58);
+  --wx-sky-b: rgba(24, 34, 58, .38);
 }
 
-.weather[data-cond="cloudy"]  { --wx-wash: rgba(70, 82, 102, .20); }
-.weather[data-cond="rain"]    { --wx-wash: rgba(40, 62, 92, .30); }
-.weather[data-cond="snow"]    { --wx-wash: rgba(96, 116, 142, .24); }
-.weather[data-cond="fog"]     { --wx-wash: rgba(88, 96, 110, .34); }
-.weather[data-cond="storm"]   { --wx-wash: rgba(28, 36, 58, .40); }
+.weather[data-day="0"][data-cond="cloudy"] { --wx-sky-a: rgba(26, 32, 46, .55); --wx-sky-b: rgba(44, 52, 70, .40); }
+.weather[data-day="0"][data-cond="rain"]   { --wx-sky-a: rgba(16, 26, 44, .62); --wx-sky-b: rgba(34, 48, 72, .44); }
+.weather[data-day="0"][data-cond="fog"]    { --wx-sky-a: rgba(38, 42, 52, .60); --wx-sky-b: rgba(60, 66, 78, .46); }
+.weather[data-day="0"][data-cond="storm"]  { --wx-sky-a: rgba(10, 14, 28, .66); --wx-sky-b: rgba(28, 36, 58, .48); }
 
 .sky {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  /* Behind the text but above the card background. The wash keeps the numbers legible over
-     a busy sky without needing a text shadow, which would fight the theme's ink colour. */
-  background: var(--wx-wash);
+  /* The sky itself, behind the readings. Opaque by day so the card reads as daylight
+     regardless of the template; translucent at night so the desktop still shows through
+     and the band keeps the glassy look the rest of the panel has. */
+  background: linear-gradient(to bottom, var(--wx-sky-a), var(--wx-sky-b));
   transition: background .8s ease;
 }
 
@@ -169,6 +224,12 @@
 /* ------------------------------------------------------------------------- fog */
 
 .fog rect { fill: var(--wx-fog); opacity: .28; }
+
+/* Fog by day is the one scene where the bars and the sky are both pale, and at .28 they
+   vanished into it — the card read as a blank light rectangle. Whiter and more opaque
+   against a slightly deeper sky gives the bank something to sit against. */
+.weather[data-day="1"][data-cond="fog"] { --wx-fog: #ffffff; --wx-sky-a: #8d97a4; --wx-sky-b: #c2c9d1; }
+.weather[data-day="1"][data-cond="fog"] .fog rect { opacity: .62; }
 .weather[data-cond="fog"] .fog { opacity: 1; }
 .weather[data-cond="fog"] .fog rect {
   animation: wx-fog 14s ease-in-out infinite alternate;
@@ -225,32 +286,51 @@
   justify-content: center;
   padding: 6px 10px;
   box-sizing: border-box;
+
+  /*
+    The scrim, and the reason it is here rather than in the SVG. It has to invert with the
+    sky — dark behind the text at night, light by day — and a CSS custom property does that
+    in one place, where an SVG gradient would need two sets of stops and a rule to swap
+    them. It fades out before the right-hand side, where the weather itself is drawn.
+  */
+  background: linear-gradient(to right,
+              var(--wx-scrim), var(--wx-scrim) 34%, transparent 82%);
+  transition: background .8s ease;
 }
+
+/* Everything below takes its colour from the sky, not the template. See the palette note. */
+.weather .label { color: var(--wx-ink-dim); }
+.weather .value { color: var(--wx-ink); }
 
 .wx-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 
 .wx-cond {
   font-size: 9px;
-  color: var(--cutout-ink-dim);
+  color: var(--wx-ink-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: .85;
+  opacity: .9;
 }
 
 .wx-read { display: flex; align-items: baseline; gap: 1px; }
 .wx-read .value { font-size: 26px; }
-.wx-read .unit { font-size: 11px; color: var(--cutout-ink-dim); }
+.wx-read .unit { font-size: 11px; color: var(--wx-ink-dim); }
 
 .wx-detail {
   font-size: 10px;
-  color: var(--cutout-ink-dim);
+  color: var(--wx-ink-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   margin-top: 1px;
   min-height: 12px;
 }
+
+/* The card's own border reads as a dark hairline against a bright sky. Lighten it so the
+   daytime card looks like a pane of sky rather than a dark tile with something painted in it. */
+.weather[data-day="1"] { border-color: rgba(255, 255, 255, .30); }
+.weather[data-day="1"][data-cond="storm"] { border-color: var(--cutout-edge); }
 
 /* Compact and minimal drop text before they drop the sky: the animation is the part that
    still communicates at 60px, and a truncated word is worse than no word. */

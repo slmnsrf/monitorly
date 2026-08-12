@@ -66,6 +66,30 @@ public sealed class PanelConfig
     public FullscreenPolicy FullscreenPolicy { get; set; } = FullscreenPolicy.ReassertTopmost;
 
     public List<WidgetInstance> Widgets { get; set; } = [];
+
+    /// <summary>
+    /// A shallow copy carrying a different widget list.
+    ///
+    /// Used to render a panel without the widgets whose data this machine cannot produce,
+    /// without editing what the user actually wrote. The copy is never saved: hiding a fan
+    /// tile on a board with no readable fan must not delete it from config, because the
+    /// same config may be on a machine — or a driver state — where the fan is there.
+    /// </summary>
+    public PanelConfig WithWidgets(List<WidgetInstance> widgets) => new()
+    {
+        Id = Id,
+        Title = Title,
+        Monitor = Monitor,
+        Edge = Edge,
+        ThicknessDip = ThicknessDip,
+        ReserveWorkArea = ReserveWorkArea,
+        ClickThrough = ClickThrough,
+        RoundedCorners = RoundedCorners,
+        Template = Template,
+        Renderer = Renderer,
+        FullscreenPolicy = FullscreenPolicy,
+        Widgets = widgets
+    };
 }
 
 public sealed class MonitorRef
@@ -109,6 +133,18 @@ public sealed class WidgetInstance
     public Dictionary<string, string> Actions { get; set; } = [];
 
     public GridPlacement? Grid { get; set; }
+
+    /// <summary>
+    /// Leave this widget off the panel entirely when the address it reads cannot be read
+    /// on this machine.
+    ///
+    /// The default is false, because a widget that silently disappears is worse than one
+    /// showing a dash: normally the dash plus the reason in Settings is how a user finds
+    /// out a sensor is missing. It is opt-in for the cases where the widget only makes
+    /// sense if the hardware answers — a chassis fan tile on a board that exposes no fan
+    /// is not information, it is a gap.
+    /// </summary>
+    public bool HideIfUnavailable { get; set; }
 
     public string? GetString(string key, string? fallback = null) =>
         Settings.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.String

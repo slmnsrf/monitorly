@@ -3,7 +3,7 @@
   "name": "Clock",
   "version": "1.0.0",
   "description": "Time and date.",
-  "author": "Cutout",
+  "author": "Monitorly",
   "entry": "index.html",
   "permissions": ["interactive"],
   "variants": ["full", "compact"],

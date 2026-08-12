@@ -1,13 +1,15 @@
-const s = cutout.settings;
-const cap = Math.max(8, s.samples || 90);
 const card = document.getElementById('card');
 const svg = document.getElementById('svg');
 const line = document.getElementById('line');
 const area = document.getElementById('area');
 const value = document.getElementById('value');
 const history = [];
-document.getElementById('label').textContent = (s.label || cutout.instanceId).toUpperCase();
-document.getElementById('unit').textContent = s.unit || '';
+const s = CutoutKit.bindSettings(cfg => {
+  document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
+  document.getElementById('unit').textContent = cfg.unit || '';
+});
+// Read once: resizing the ring buffer mid-flight would throw away history for no gain.
+const cap = Math.max(8, s.samples || 90);
 
 function draw() {
   const w = svg.clientWidth, h = svg.clientHeight;

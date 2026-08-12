@@ -14,8 +14,8 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
-  <Package Name="Cutout"
-           Manufacturer="Cutout"
+  <Package Name="Monitorly"
+           Manufacturer="Monitorly"
            Version="1.0.0.0"
            UpgradeCode="6f3c1a94-2b7e-4d51-9a0c-8e5d7b1f4c33"
            Scope="perMachine"
@@ -23,20 +23,20 @@
 
     <!-- Block downgrades rather than allowing a silent partial overwrite. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes"
-                  DowngradeErrorMessage="A newer version of Cutout is already installed." />
+                  DowngradeErrorMessage="A newer version of Monitorly is already installed." />
 
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Windows 10 21H2 is the floor; the AppBar and DPI behaviour below that is untested. -->
     <Launch Condition="Installed OR (VersionNT &gt;= 603)"
-            Message="Cutout requires Windows 10 or later." />
+            Message="Monitorly requires Windows 10 or later." />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cutout" />
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="AppShortcutFolder" Name="Cutout" />
+      <Directory Id="AppShortcutFolder" Name="Monitorly" />
     </StandardDirectory>
 
     <!--
@@ -50,7 +50,7 @@
     <ComponentGroup Id="Shortcuts" Directory="AppShortcutFolder">
       <Component Id="StartMenuShortcut" Guid="9c2e5f18-77a3-4b6d-8e91-2f4a6c0d3b57">
         <Shortcut Id="CutoutShortcut"
-                  Name="Cutout"
+                  Name="Monitorly"
                   Description="A permanent strip of your screen, filled with live system data."
                   Target="[INSTALLFOLDER]Cutout.exe"
                   WorkingDirectory="INSTALLFOLDER" />
@@ -116,7 +116,7 @@
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
 
-    <Feature Id="Main" Title="Cutout" Level="1">
+    <Feature Id="Main" Title="Monitorly" Level="1">
       <ComponentGroupRef Id="ApplicationFiles" />
       <ComponentGroupRef Id="Shortcuts" />
     </Feature>

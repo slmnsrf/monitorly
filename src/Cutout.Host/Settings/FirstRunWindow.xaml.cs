@@ -186,8 +186,8 @@ public partial class FirstRunWindow : Window
 
         MessageBox.Show(
             "The band is gone and your screen space is back.\n\n" +
-            "Cutout is still in your system tray — open Settings there whenever you want it back.",
-            "Cutout", MessageBoxButton.OK, MessageBoxImage.Information);
+            "Monitorly is still in your system tray — open Settings there whenever you want it back.",
+            "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information);
 
         Close();
     }

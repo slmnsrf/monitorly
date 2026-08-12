@@ -1,8 +1,9 @@
-const s = cutout.settings;
 const card = document.getElementById('card');
 const arc = document.getElementById('arc');
 const t = document.getElementById('t');
-document.getElementById('label').textContent = (s.label || cutout.instanceId).toUpperCase();
+const s = CutoutKit.bindSettings(cfg => {
+  document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
+});
 cutout.onData(d => {
   const f = CutoutKit.fraction(d.value, s);
   arc.setAttribute('stroke-dashoffset', (132 * (1 - f)).toFixed(1));

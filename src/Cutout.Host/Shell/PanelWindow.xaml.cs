@@ -73,7 +73,7 @@ public partial class PanelWindow : Window
         Width = config.ThicknessDip;
         Height = monitor.Bounds.Height / scale;
 
-        _vm.PanelTitle = config.Title ?? "Cutout";
+        _vm.PanelTitle = config.Title ?? "Monitorly";
     }
 
     /// <summary>
@@ -455,7 +455,16 @@ public partial class PanelWindow : Window
             if (tile is not null) WidgetActivated?.Invoke(this, tile);
         };
 
-        if (await overlay.TryStartAsync(_hwnd, rect, _monitor, themeJson))
+        // The native tiles have already resolved each binding's label, unit and range from
+        // the address catalog. Handing that across means both renderers describe a widget
+        // the same way, rather than the HTML one re-deriving it or, as before, doing
+        // without and showing the instance id.
+        var metadata = ViewModel.Tiles.ToDictionary(
+            t => t.InstanceId,
+            t => new Widgets.WidgetPanelHost.ResolvedMetadata(t.Label, t.Unit, t.Min, t.Max),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (await overlay.TryStartAsync(_hwnd, rect, _monitor, themeJson, metadata))
         {
             _overlay = overlay;
             // Hide the native tiles only once the widget renderer is genuinely up, so
@@ -473,6 +482,15 @@ public partial class PanelWindow : Window
             // template ever reached a widget — every one of them rendered kit.css defaults,
             // and switching template appeared to do nothing at all.
             _ = overlay.PushThemeAsync(themeJson);
+
+            // Re-read the tiles rather than reuse the snapshot above. Starting the renderer
+            // takes several seconds — a WebView2 environment, a composition controller and
+            // seven cross-origin frames — and the address catalog usually finishes first.
+            // Its re-seed arrives while `_overlay` is still null, so the push it makes is
+            // dropped on the floor, and nothing rebuilds the catalog to try again. Widgets
+            // bound to an address with no explicit label therefore showed their instance id
+            // — the address slug — for the rest of the session.
+            PushResolvedMetadataToWidgets();
         }
         else
         {
@@ -499,6 +517,27 @@ public partial class PanelWindow : Window
 
     /// <summary>True when the HTML widget renderer is the one on screen.</summary>
     public bool UsesWidgetRenderer => _overlay is not null;
+
+    /// <summary>
+    /// Hands the widgets the label, unit and range the tiles have resolved.
+    ///
+    /// Called again after the address catalog is built, because the panel is deliberately
+    /// shown before that work happens and the first pass has nothing to resolve against.
+    /// </summary>
+    public void PushResolvedMetadataToWidgets()
+    {
+        if (_overlay is null) return;
+
+        var metadata = ViewModel.Tiles.ToDictionary(
+            t => t.InstanceId,
+            t => new Widgets.WidgetPanelHost.ResolvedMetadata(t.Label, t.Unit, t.Min, t.Max),
+            StringComparer.OrdinalIgnoreCase);
+
+        Log.Debug($"[{_config.Id}] resolved metadata: " +
+            string.Join(", ", metadata.Select(kv => $"{kv.Key}=>'{kv.Value.Label}'")));
+
+        _ = _overlay.PushSettingsAsync(metadata);
+    }
 
     /// <summary>Drops an instance's interactive rects immediately, ahead of a rebuild.</summary>
     public void ForgetWidgetInstance(string instanceId) => _overlay?.ForgetInstance(instanceId);

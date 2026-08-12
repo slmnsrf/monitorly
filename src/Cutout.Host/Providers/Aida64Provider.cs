@@ -339,8 +339,8 @@ public sealed class Aida64Provider : IProvider, IDynamicCatalog
             }
             catch (UnauthorizedAccessException)
             {
-                reason = $"AIDA64 is publishing sensors but Cutout was refused access to " +
-                         $"'{name}'. This happens when AIDA64 runs elevated and Cutout does not.";
+                reason = $"AIDA64 is publishing sensors but Monitorly was refused access to " +
+                         $"'{name}'. This happens when AIDA64 runs elevated and Monitorly does not.";
                 return false;
             }
             catch (Exception ex)

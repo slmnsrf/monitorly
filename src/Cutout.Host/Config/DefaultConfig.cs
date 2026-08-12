@@ -22,7 +22,7 @@ public static class DefaultConfig
                 new PanelConfig
                 {
                     Id = "right-rail",
-                    Title = "Cutout",
+                    Title = "Monitorly",
                     Monitor = primary is null ? null : new MonitorRef
                     {
                         DevicePath = primary.DevicePath,
@@ -38,14 +38,29 @@ public static class DefaultConfig
                     FullscreenPolicy = FullscreenPolicy.ReassertTopmost,
                     Widgets =
                     [
-                        Meter("cpu", "CPU", "system:cpu.load", "%", 0, 100),
-                        Meter("mem", "MEMORY", "system:memory.usedPercent", "%", 0, 100),
+                        Weather("weather", "WEATHER"),
+
+                        // Utilization is the reading; temperature rides along in the
+                        // corner. Two tiles for CPU load and CPU temperature said the
+                        // same thing in twice the space, and the pair is always read
+                        // together anyway — a core at 100% is only interesting alongside
+                        // what it is costing in heat.
+                        Usage("cpu", "CPU", "system:cpu.load", "sensor:cpu.core-tctl-tdie.temperature"),
+
                         // GPU sensors need no driver and no elevation (ADR 0001), and
                         // sensor:gpu aliases the discrete card rather than an iGPU.
-                        Meter("gpu", "GPU", "sensor:gpu.gpu-core.load", "%", 0, 100),
-                        Meter("gpu-temp", "GPU TEMP", "sensor:gpu.gpu-core.temperature", "degC", 20, 95),
-                        Readout("net-down", "DOWN", "system:net.downMbps", "Mb/s"),
-                        Meter("disk", "DISK C:", "system:disk.system.usedPercent", "%", 0, 100),
+                        Usage("gpu", "GPU", "sensor:gpu.gpu-core.load", "sensor:gpu.gpu-core.temperature"),
+
+                        // Used against capacity, not a bare percentage: "24 / 32 GB" tells
+                        // you both how much is gone and how much there was, and the second
+                        // half is what makes the first mean anything.
+                        UsedOfTotal("memory", "MEMORY",
+                            "system:memory.usedGb", "system:memory.installedGb", "GB"),
+
+                        // Motherboard fan RPM needs ring0 access, so on an unelevated
+                        // install with no sensor service there is nothing to read. Marked
+                        // to disappear rather than sit there empty.
+                        Fan("cpu-fan", "CPU FAN", "sensor:mobo.cpu-fan.fan"),
                     ]
                 }
             ],
@@ -62,7 +77,11 @@ public static class DefaultConfig
                 // sensor. Ring0 sensors are suppressed by SensorProvider itself when it
                 // cannot read them, so enabling this is safe unelevated.
                 Sensor = new SensorProviderConfig { Enabled = true, IntervalMs = 1000 },
-                Http = new HttpProviderConfig { Enabled = true, Sources = [] }
+                Http = new HttpProviderConfig
+                {
+                    Enabled = true,
+                    Sources = { ["weather"] = DefaultWeatherSource() }
+                }
             }
         };
     }
@@ -78,33 +97,87 @@ public static class DefaultConfig
         return Math.Round(Math.Clamp(widthDip * 0.2, 240, 360));
     }
 
-    private static WidgetInstance Meter(
-        string instanceId, string label, string address, string unit, double min, double max) => new()
+    /// <summary>
+    /// Open-Meteo, which needs no API key and no account.
+    ///
+    /// The coordinates are a starting point, not a guess at where the user is: there is no
+    /// way to know that without asking or geolocating them, and quietly resolving someone's
+    /// location over the network on first run is not a decision this file gets to make.
+    /// Changing the two numbers in the URL is the whole edit.
+    /// </summary>
+    private static HttpSource DefaultWeatherSource() => new()
+    {
+        Url = "https://api.open-meteo.com/v1/forecast" +
+              "?latitude=41.0138&longitude=28.9497" +
+              "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day," +
+              "precipitation,weather_code,wind_speed_10m" +
+              "&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+        IntervalMs = 600_000,
+        Extract =
         {
-            WidgetId = "meter",
-            InstanceId = instanceId,
-            Inputs = { ["value"] = address },
-            Settings =
-            {
-                ["label"] = Str(label),
-                ["unit"] = Str(unit),
-                ["min"] = Num(min),
-                ["max"] = Num(max)
-            }
-        };
+            ["temp"] = "$.current.temperature_2m",
+            ["feels"] = "$.current.apparent_temperature",
+            ["humidity"] = "$.current.relative_humidity_2m",
+            ["wind"] = "$.current.wind_speed_10m",
+            ["code"] = "$.current.weather_code",
+            ["isDay"] = "$.current.is_day",
+            ["high"] = "$.daily.temperature_2m_max[0]",
+            ["low"] = "$.daily.temperature_2m_min[0]"
+        }
+    };
 
-    private static WidgetInstance Readout(
-        string instanceId, string label, string address, string unit) => new()
+    private static WidgetInstance Weather(string instanceId, string label) => new()
+    {
+        WidgetId = "weather",
+        InstanceId = instanceId,
+        Inputs =
         {
-            WidgetId = "readout",
-            InstanceId = instanceId,
-            Inputs = { ["value"] = address },
-            Settings =
-            {
-                ["label"] = Str(label),
-                ["unit"] = Str(unit)
-            }
-        };
+            ["value"] = "http:weather.temp",
+            ["code"] = "http:weather.code",
+            ["isDay"] = "http:weather.isDay",
+            ["feels"] = "http:weather.feels",
+            ["wind"] = "http:weather.wind",
+            ["humidity"] = "http:weather.humidity",
+            ["high"] = "http:weather.high",
+            ["low"] = "http:weather.low"
+        },
+        Settings = { ["label"] = Str(label), ["detail"] = Str("feels") }
+    };
+
+    private static WidgetInstance Usage(
+        string instanceId, string label, string load, string temperature) => new()
+    {
+        WidgetId = "usage",
+        InstanceId = instanceId,
+        Inputs = { ["value"] = load, ["temp"] = temperature },
+        Settings =
+        {
+            ["label"] = Str(label),
+            ["unit"] = Str("%"),
+            ["min"] = Num(0),
+            ["max"] = Num(100),
+            ["tempWarn"] = Num(70),
+            ["tempCritical"] = Num(80)
+        }
+    };
+
+    private static WidgetInstance UsedOfTotal(
+        string instanceId, string label, string used, string total, string unit) => new()
+    {
+        WidgetId = "readout",
+        InstanceId = instanceId,
+        Inputs = { ["value"] = used, ["total"] = total },
+        Settings = { ["label"] = Str(label), ["unit"] = Str(unit) }
+    };
+
+    private static WidgetInstance Fan(string instanceId, string label, string address) => new()
+    {
+        WidgetId = "readout",
+        InstanceId = instanceId,
+        Inputs = { ["value"] = address },
+        HideIfUnavailable = true,
+        Settings = { ["label"] = Str(label), ["unit"] = Str("RPM") }
+    };
 
     private static JsonElement Str(string v) =>
         JsonSerializer.SerializeToElement(v, CutoutConfig.JsonOptions);

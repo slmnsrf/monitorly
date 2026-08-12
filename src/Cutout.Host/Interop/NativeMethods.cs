@@ -187,6 +187,19 @@ internal static partial class NativeMethods
     internal static partial bool GetSystemTimes(
         out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
 
+    /// <summary>
+    /// Physically installed RAM, in kilobytes — read from SMBIOS, not from what the OS
+    /// kept for itself.
+    ///
+    /// GlobalMemoryStatusEx reports usable physical memory, which on a 32 GB machine is
+    /// about 31.1 GB once the firmware and integrated graphics have taken their share.
+    /// That is the right number for "how much is left", and the wrong one for "out of how
+    /// much" — nobody thinks of their machine as having 31.1 GB.
+    /// </summary>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetPhysicallyInstalledSystemMemory")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetPhysicallyInstalledSystemMemory(out ulong totalKilobytes);
+
     [LibraryImport("kernel32.dll", EntryPoint = "GlobalMemoryStatusEx")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
@@ -504,6 +517,10 @@ internal static class Win32
     public const uint SPI_GETWORKAREA = 0x0030;
 
     // DWM
+    //
+    // Without the dark-mode attribute the frame is drawn light regardless of the app's
+    // own colours, which on a dark window reads as a rendering fault rather than a choice.
+    public const uint DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     public const int DWMWCP_DEFAULT = 0;
     public const int DWMWCP_DONOTROUND = 1;

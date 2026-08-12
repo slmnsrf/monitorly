@@ -18,7 +18,7 @@ public static class DiagnosticsDump
         var w = Console.Out;
 
         w.WriteLine();
-        w.WriteLine("Cutout diagnostics");
+        w.WriteLine("Monitorly diagnostics");
         w.WriteLine("==================");
         w.WriteLine();
 

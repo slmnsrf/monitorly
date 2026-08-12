@@ -401,7 +401,7 @@ public sealed class WidgetTile : Observable
 
 public sealed class PanelViewModel : Observable
 {
-    private string _panelTitle = "Cutout";
+    private string _panelTitle = "Monitorly";
     private string _clock = "";
     private string _statusLine = "";
     private bool _isHorizontal;

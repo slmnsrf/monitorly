@@ -1,0 +1,81 @@
+/*
+  Utilization as a segmented level meter, the way a mixing desk or a rack unit shows one.
+
+  Two earlier attempts failed at the same end of the range. A continuous three-pixel bar
+  showed a two-pixel stub at 7% load, and filling the card behind the number put a bright
+  waterline a few pixels off the bottom edge — both of which read as a rendering fault
+  rather than as "idle", and idle is where a desktop CPU spends most of its life.
+
+  Segments do not have that problem. One lit segment is visibly one segment lit. It is
+  discrete, so it can never be mistaken for a border, and it stays honest across the whole
+  range: you can read roughly where a part is without reading a digit, which is the entire
+  point of a glanceable band.
+*/
+
+.usage { justify-content: flex-start; }
+
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Centred in what is left between the label and the meter, so the tile is balanced at
+   every reading rather than only at full. */
+.read {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 0;
+}
+
+.read > .value { line-height: 1; margin-top: 0; }
+
+.ladder {
+  position: relative;
+  height: 5px;
+  flex: none;
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--cutout-ink) 14%, transparent);
+
+  /* One mask cuts both the track and the lit overlay into the same ticks, so the two
+     always line up. Doing it with a row of elements meant the count changed with the
+     tile's width and the last segment was routinely clipped in half. */
+  -webkit-mask: repeating-linear-gradient(to right, #000 0 4px, transparent 4px 7px);
+  mask: repeating-linear-gradient(to right, #000 0 4px, transparent 4px 7px);
+}
+
+.ladder > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: var(--cutout-accent);
+  transition: width .4s cubic-bezier(.33, 1, .68, 1), background .4s linear;
+}
+
+.usage.warn     .ladder > i { background: var(--cutout-warn); }
+.usage.critical .ladder > i { background: var(--cutout-critical); }
+
+/*
+  Temperature is a note in the margin. The brief was "without disturbing" — so it sits on
+  the label's baseline at the label's size and weight, and stays the colour of dimmed text
+  until the part is actually hot. It earns attention only by changing colour, which is the
+  one thing a number in a corner can do without pulling the eye off the value beside it.
+*/
+.temp {
+  flex: none;
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .2px;
+  color: var(--cutout-ink-dim);
+  transition: color .4s linear;
+}
+
+.temp i { font-style: normal; opacity: .6; margin-left: .5px; }
+
+/* Past critical the badge stops being a note. Still small, still in the corner — but no
+   longer ignorable. */
+.temp.hot { font-weight: 600; }

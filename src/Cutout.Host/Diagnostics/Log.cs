@@ -42,7 +42,7 @@ public static class Log
         _log = Serilog.Log.Logger;
         _initialized = true;
 
-        Info($"Cutout starting. Logs at {LogDirectory}");
+        Info($"Monitorly starting. Logs at {LogDirectory}");
     }
 
     /// <summary>Set by Program when a console is attached via --diagnostics or --console.</summary>

@@ -3,7 +3,7 @@
   "name": "Text",
   "version": "1.0.0",
   "description": "Any string value, such as uptime or a shell command result.",
-  "author": "Cutout",
+  "author": "Monitorly",
   "entry": "index.html",
   "permissions": ["interactive"],
   "variants": ["full", "compact"],

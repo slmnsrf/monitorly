@@ -3,7 +3,7 @@
   "name": "Sparkline",
   "version": "1.0.0",
   "description": "Recent history as a filled line. Scales to what it has seen.",
-  "author": "Cutout",
+  "author": "Monitorly",
   "entry": "index.html",
   "permissions": ["interactive"],
   "variants": ["full", "compact"],

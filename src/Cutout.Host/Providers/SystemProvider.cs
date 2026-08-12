@@ -49,6 +49,7 @@ public sealed class SystemProvider : IProvider
             new("memory.usedGb", "Memory Used", "Memory", ValueKind.Gigabytes),
             new("memory.availableGb", "Memory Available", "Memory", ValueKind.Gigabytes),
             new("memory.totalGb", "Memory Total", "Memory", ValueKind.Gigabytes),
+            new("memory.installedGb", "Memory Installed", "Memory", ValueKind.Gigabytes),
 
             new("net.downMbps", "Download", "Network", ValueKind.BitsPerSecond),
             new("net.upMbps", "Upload", "Network", ValueKind.BitsPerSecond),
@@ -64,7 +65,7 @@ public sealed class SystemProvider : IProvider
 
             new("uptime.text", "Uptime", "System", ValueKind.Text),
             new("uptime.seconds", "Uptime", "System", ValueKind.Duration),
-            new("uptime.appSeconds", "Cutout Uptime", "System", ValueKind.Duration),
+            new("uptime.appSeconds", "Monitorly Uptime", "System", ValueKind.Duration),
         };
 
         // Drives are enumerated live so the picker offers the letters that exist on
@@ -190,6 +191,13 @@ public sealed class SystemProvider : IProvider
         v["memory.totalGb"] = Math.Round(total, 1);
         v["memory.availableGb"] = Math.Round(avail, 1);
         v["memory.usedGb"] = Math.Round(total - avail, 1);
+
+        // The number on the DIMMs, so "15.7 / 32 GB" reads the way the machine was bought
+        // rather than "15.7 / 31.1". Falls back to usable memory on the rare system where
+        // the firmware does not answer.
+        v["memory.installedGb"] = NativeMethods.GetPhysicallyInstalledSystemMemory(out var kb)
+            ? Math.Round(kb / (1024d * 1024d))
+            : Math.Round(total);
     }
 
     // ------------------------------------------------------------------- disks

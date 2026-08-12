@@ -32,6 +32,30 @@
     report();
   };
 
+  /**
+   * Runs `apply` against the widget's settings now and again whenever the host pushes a
+   * new set, and returns the settings object it keeps up to date.
+   *
+   * Settings are not final at load. A widget bound to a sensor the catalog has not
+   * enumerated yet starts with nothing but its address, and the host fills in the
+   * label, unit and range once the provider reports them — reading `cutout.settings`
+   * once would leave that widget showing its raw address forever.
+   *
+   * The returned object keeps its identity across pushes, so closures that captured it
+   * (threshold and range reads, typically) see the new values without rewiring.
+   */
+  Cutout.bindSettings = function (apply) {
+    const s = cutout.settings || {};
+    apply(s);
+    cutout.onSettingsChange(function (next) {
+      // Replaced rather than merged: a setting the user cleared has to actually clear.
+      for (const key in s) delete s[key];
+      Object.assign(s, next || {});
+      apply(s);
+    });
+    return s;
+  };
+
   /** Applies the host's theme tokens as CSS custom properties. */
   Cutout.applyTheme = function (theme) {
     if (!theme) return;

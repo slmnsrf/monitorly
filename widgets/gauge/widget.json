@@ -3,7 +3,7 @@
   "name": "Radial Gauge",
   "version": "1.0.0",
   "description": "A value as a radial arc.",
-  "author": "Cutout",
+  "author": "Monitorly",
   "entry": "index.html",
   "permissions": ["interactive"],
   "variants": ["full", "compact"],

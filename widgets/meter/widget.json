@@ -3,7 +3,7 @@
   "name": "Meter",
   "version": "1.0.0",
   "description": "A value with a bar and threshold colouring.",
-  "author": "Cutout",
+  "author": "Monitorly",
   "entry": "index.html",
   "permissions": ["interactive"],
   "variants": ["full", "compact"],

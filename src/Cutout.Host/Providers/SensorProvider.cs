@@ -265,7 +265,7 @@ public sealed class SensorProvider : IProvider
                                     ? "Requires elevation. The PawnIO driver is installed but this process runs unelevated by design."
                                     : "Requires the PawnIO kernel driver, which is not installed.")
                                 : null,
-                            FixHint: suppressed ? "Install the Cutout sensor service" : null));
+                            FixHint: suppressed ? "Install the Monitorly sensor service" : null));
                     }
                 }
             }

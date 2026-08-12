@@ -1,9 +1,10 @@
-const s = cutout.settings;
 const card = document.getElementById('card');
 const value = document.getElementById('value');
 const fill = document.getElementById('fill');
-document.getElementById('label').textContent = (s.label || cutout.instanceId).toUpperCase();
-document.getElementById('unit').textContent = s.unit || '';
+const s = CutoutKit.bindSettings(cfg => {
+  document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
+  document.getElementById('unit').textContent = cfg.unit || '';
+});
 
 cutout.onData(d => {
   value.textContent = CutoutKit.format(d.value);

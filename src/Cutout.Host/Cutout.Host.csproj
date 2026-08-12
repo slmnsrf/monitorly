@@ -8,8 +8,20 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
 
+    <!--
+      The product is Monitorly; the binary is still Cutout.exe. The name the user reads
+      lives in the metadata below, which is what Windows shows in file properties, the
+      Task Manager description column and the shortcut. The file name is identity rather
+      than branding — the startup registry value and the installer both point at it — so
+      renaming it would orphan an existing install for a cosmetic gain.
+    -->
     <AssemblyName>Cutout</AssemblyName>
     <RootNamespace>Cutout</RootNamespace>
+
+    <Product>Monitorly</Product>
+    <AssemblyTitle>Monitorly</AssemblyTitle>
+    <Company>Monitorly</Company>
+    <Description>A permanent band on a monitor edge, filled with live hardware readouts.</Description>
 
     <!-- x64 only, per spec section 10 -->
     <Platforms>x64</Platforms>

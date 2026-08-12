@@ -1,4 +1,4 @@
-# Cutout
+# Monitorly
 
 A Windows application that reserves a permanent band of a chosen monitor and fills it
 with monitoring widgets. The reserved region behaves as if that part of the screen does

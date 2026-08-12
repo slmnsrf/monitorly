@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="usage.css">
+<script src="kit.js"></script>
+</head><body>
+<div class="card usage" id="card">
+  <div class="top">
+    <div class="label" id="label"></div>
+    <!-- Hidden until a temperature actually arrives, so a part with no readable
+         sensor shows a clean tile rather than an empty badge. -->
+    <div class="temp" id="temp" hidden><span id="tempValue">—</span><i id="tempUnit">°</i></div>
+  </div>
+
+  <div class="read"><span class="value" id="value">—</span><span class="unit" id="unit">%</span></div>
+
+  <div class="ladder"><i id="lit"></i></div>
+</div>
+<script src="widget.js"></script>
+</body></html>
