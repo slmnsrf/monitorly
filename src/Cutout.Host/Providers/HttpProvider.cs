@@ -311,8 +311,21 @@ public sealed class HttpProvider : IProvider, IDynamicCatalog
             var cached = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
             if (cached is null) return;
 
+            // Only keys belonging to a source that still exists.
+            //
+            // Everything on disk used to be restored unconditionally, so a source the user
+            // deleted came back from the cache and kept publishing its last readings —
+            // addresses that config no longer mentions, which nothing would ever refresh or
+            // retire. Deleting a source has to actually delete it.
             foreach (var (key, element) in cached)
+            {
+                var dot = key.IndexOf('.');
+                if (dot <= 0) continue;
+
+                if (!_config.Sources.ContainsKey(key[..dot])) continue;
+
                 _lastValues[key] = JsonPath.Unwrap(element);
+            }
 
             // Attribute each cached key back to its source and mark every source
             // unfresh. Restored values are last session's; they must render as stale

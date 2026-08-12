@@ -27,7 +27,16 @@ public sealed record WidgetInstanceBinding(
     InstalledWidget Widget,
     string SettingsJson)
 {
-    public string VirtualHost => $"w-{Sanitise(InstanceId)}.invalid";
+    /// <summary>
+    /// This instance's own origin. Isolation between widgets rests entirely on these being
+    /// distinct, so the readable part is followed by a hash of the id it came from.
+    ///
+    /// Sanitising alone was not enough: every character that is not a letter or a digit
+    /// becomes a hyphen, so <c>cell_1</c> and <c>cell-1</c> and <c>cell 1</c> all produced
+    /// the same host. Two cells sharing an origin are same-origin to each other, which is
+    /// the one property the whole widget sandbox is built on.
+    /// </summary>
+    public string VirtualHost => $"w-{Sanitise(InstanceId)}-{Discriminator(InstanceId)}.invalid";
     public string Origin => $"https://{VirtualHost}";
     public string EntryUrl => $"{Origin}/{Widget.Manifest.Entry.TrimStart('/')}";
 
@@ -36,6 +45,21 @@ public sealed record WidgetInstanceBinding(
 
     private static string Sanitise(string value) =>
         new(value.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
+
+    /// <summary>
+    /// Six hex characters of SHA-256 over the exact instance id.
+    ///
+    /// Not <c>string.GetHashCode</c>, which is randomised per process in .NET Core — the
+    /// origin would then differ between runs, and the widget's own storage and permissions
+    /// are keyed to it.
+    /// </summary>
+    private static string Discriminator(string value)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(value));
+
+        return Convert.ToHexString(hash)[..6].ToLowerInvariant();
+    }
 }
 
 /// <summary>

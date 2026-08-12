@@ -14,7 +14,7 @@ stays out of Alt+Tab and the taskbar.
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](#build-from-source)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-188%20passing-22C55E)](#build-from-source)
+[![Tests](https://img.shields.io/badge/tests-193%20passing-22C55E)](#build-from-source)
 
 <br/>
 
