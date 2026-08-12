@@ -19,7 +19,7 @@ namespace Cutout.Providers;
 /// memory already work unelevated in-process, and round-tripping them through a pipe
 /// would add latency and a failure mode for no benefit.
 /// </summary>
-public sealed class SensorServiceProvider : IProvider
+public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
 {
     public string Scheme => "sensor";
     public int IntervalMs { get; }
@@ -132,8 +132,22 @@ public sealed class SensorServiceProvider : IProvider
         _enumerated = true;
 
         Log.Info($"Sensor service enumerated {_addressById.Count} ring0 address(es).");
+
+        // The catalog is built once and cached, and this provider learns its addresses
+        // several seconds after that — the service is demand-started, connects, and only
+        // then reports what it can read. Without this the ring0 sensors existed and were
+        // being polled while the catalog denied they were there, so CPU package temperature
+        // worked on a panel that was already bound to it, but could not be found in the
+        // picker or resolve its own label until the next restart.
+        CatalogChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
+
+    /// <summary>
+    /// Raised once the service has told us what it can read. See <see cref="IDynamicCatalog"/>:
+    /// this provider's address set is discovered, not fixed.
+    /// </summary>
+    public event EventHandler? CatalogChanged;
 
     public IReadOnlyList<AddressInfo> Describe() => _catalog;
 

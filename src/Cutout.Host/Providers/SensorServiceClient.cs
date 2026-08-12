@@ -3,6 +3,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Cutout.Diagnostics;
+using Cutout.Interop;
 
 namespace Cutout.Providers;
 
@@ -36,10 +37,28 @@ public sealed class SensorServiceClient : IDisposable
     /// <summary>Why the last connection attempt failed, for the settings UI.</summary>
     public string? LastError { get; private set; }
 
+    /// <summary>The service is demand-start, so the first connection has to ask for it.</summary>
+    private bool _startAttempted;
+
     public async Task<bool> TryConnectAsync(CancellationToken ct, int timeoutMs = 1500)
     {
         if (IsConnected) return true;
         Cleanup();
+
+        // Nothing was ever starting the service.
+        //
+        // It is registered demand-start with a security descriptor widened by the installer
+        // to grant START to the interactive user — precisely so the unelevated UI can bring
+        // it up without a UAC prompt, which is what makes elevation a one-time install step
+        // rather than a prompt on every launch. The client only ever connected to the pipe
+        // and reported "not running" when nothing answered, so on a machine with both the
+        // PawnIO driver and the service correctly installed, CPU package temperature and
+        // motherboard fan RPM stayed missing forever with no way for the user to act on it.
+        if (!_startAttempted)
+        {
+            _startAttempted = true;
+            if (TryStartService()) await Task.Delay(400, ct).ConfigureAwait(false);
+        }
 
         try
         {
@@ -114,6 +133,70 @@ public sealed class SensorServiceClient : IDisposable
             Log.Debug($"Sensor service connect failed: {ex.Message}");
             Cleanup();
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Asks the service control manager to start the sensor service, on demand.
+    ///
+    /// Requests START and QUERY_STATUS only. SERVICE_ALL_ACCESS would be denied to an
+    /// unelevated caller against a descriptor the installer widened for exactly these two,
+    /// and that failure would read as "no permission" rather than "wrong request".
+    ///
+    /// Every failure here is expected on some machine — the service is optional, and a user
+    /// who never installed it is not in an error state. So this reports through
+    /// <see cref="LastError"/> and logs at Debug rather than raising anything.
+    /// </summary>
+    private bool TryStartService()
+    {
+        var scm = NativeMethods.OpenSCManager(null, null, Win32.SC_MANAGER_CONNECT);
+        if (scm == 0)
+        {
+            Log.Debug("Could not open the service control manager; the sensor service stays down.");
+            return false;
+        }
+
+        nint service = 0;
+        try
+        {
+            service = NativeMethods.OpenService(
+                scm, SensorProtocol.ServiceName, Win32.SERVICE_START | Win32.SERVICE_QUERY_STATUS);
+
+            if (service == 0)
+            {
+                var error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                LastError = error switch
+                {
+                    Win32.ERROR_SERVICE_DOES_NOT_EXIST =>
+                        "The sensor service is not installed. CPU package temperature and " +
+                        "motherboard fans need it; everything else works without it.",
+                    Win32.ERROR_ACCESS_DENIED =>
+                        "The sensor service is installed but this account may not start it. " +
+                        "Reinstalling the service repairs its permissions.",
+                    _ => $"The sensor service could not be opened (error {error})."
+                };
+
+                Log.Debug($"OpenService failed: {LastError}");
+                return false;
+            }
+
+            if (NativeMethods.StartService(service, 0, 0))
+            {
+                Log.Info("Sensor service started on demand.");
+                return true;
+            }
+
+            var startError = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            if (startError == Win32.ERROR_SERVICE_ALREADY_RUNNING) return true;
+
+            LastError = $"The sensor service would not start (error {startError}).";
+            Log.Debug(LastError);
+            return false;
+        }
+        finally
+        {
+            if (service != 0) NativeMethods.CloseServiceHandle(service);
+            NativeMethods.CloseServiceHandle(scm);
         }
     }
 

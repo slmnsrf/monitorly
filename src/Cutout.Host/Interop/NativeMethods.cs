@@ -204,6 +204,27 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
 
+    // ---------------------------------------------------------------- service
+
+    // Starting the sensor service, which is registered demand-start with a security
+    // descriptor widened just enough to let the unelevated UI start it. That widening is
+    // the entire reason elevation is a one-time install step rather than a prompt on every
+    // launch, so this path must never need administrator rights.
+
+    [LibraryImport("advapi32.dll", EntryPoint = "OpenSCManagerW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    internal static partial nint OpenSCManager(string? machineName, string? databaseName, uint access);
+
+    [LibraryImport("advapi32.dll", EntryPoint = "OpenServiceW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    internal static partial nint OpenService(nint scManager, string serviceName, uint access);
+
+    [LibraryImport("advapi32.dll", EntryPoint = "StartServiceW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool StartService(nint service, uint argc, nint argv);
+
+    [LibraryImport("advapi32.dll", EntryPoint = "CloseServiceHandle", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CloseServiceHandle(nint handle);
+
     // -------------------------------------------------------------- cpu clock
 
     /// <summary>
@@ -574,6 +595,17 @@ internal static class Win32
 
     // PDH
     public const uint PDH_FMT_DOUBLE = 0x00000200;
+
+    // Service control. Only the two rights this actually needs are requested — asking for
+    // SERVICE_ALL_ACCESS would fail for an unelevated caller against a descriptor that was
+    // widened for exactly START and QUERY_STATUS.
+    public const uint SC_MANAGER_CONNECT = 0x0001;
+    public const uint SERVICE_START = 0x0010;
+    public const uint SERVICE_QUERY_STATUS = 0x0004;
+
+    public const int ERROR_SERVICE_ALREADY_RUNNING = 1056;
+    public const int ERROR_SERVICE_DOES_NOT_EXIST = 1060;
+    public const int ERROR_ACCESS_DENIED = 5;
 
     // DWM
     //

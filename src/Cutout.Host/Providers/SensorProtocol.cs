@@ -27,6 +27,12 @@ public static class SensorProtocol
     public const string PipeName = "Cutout.Sensors";
 
     /// <summary>
+    /// The Windows service name, as registered by <c>tools/Install-SensorService.ps1</c>.
+    /// The two must agree: the UI starts the service by this name on demand.
+    /// </summary>
+    public const string ServiceName = "CutoutSensors";
+
+    /// <summary>
     /// Bumped on any breaking change. The updater is unelevated and the service binary
     /// needs elevation to replace, so UI-newer-than-service is the steady state rather
     /// than an edge case; both sides negotiate and the UI degrades with an actionable
