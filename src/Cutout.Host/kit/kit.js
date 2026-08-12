@@ -56,6 +56,50 @@
     return s;
   };
 
+  /**
+   * A panel of secondary readings that fades in while the pointer is over the tile.
+   *
+   * Returns a function taking `[{ label, value, unit }]`. Rows whose value has not
+   * arrived are dropped rather than shown as a dash, and a call with nothing left hides
+   * the panel entirely — a part with no readable fan should show no fan row on hover, not
+   * an empty labelled space.
+   *
+   * Built as elements rather than assigned through innerHTML: the labels come from the
+   * user's own config, and config is not markup.
+   */
+  Cutout.details = function (card) {
+    const panel = document.createElement('div');
+    panel.className = 'cutout-details';
+    panel.hidden = true;
+    card.appendChild(panel);
+
+    return function (rows) {
+      const live = (rows || []).filter(r =>
+        r && r.value !== null && r.value !== undefined && !isNaN(Number(r.value)));
+
+      panel.hidden = live.length === 0;
+
+      // Marks the card so its resting content knows to step aside on hover. A tile with no
+      // second tier keeps its reading visible under the pointer, as it always did.
+      card.classList.toggle('has-details', live.length > 0);
+      panel.replaceChildren();
+
+      for (const row of live) {
+        const line = document.createElement('div');
+        line.className = 'cutout-detail';
+
+        const label = document.createElement('b');
+        label.textContent = String(row.label || '').toUpperCase();
+
+        const value = document.createElement('span');
+        value.textContent = Cutout.format(row.value) + (row.unit ? ' ' + row.unit : '');
+
+        line.append(label, value);
+        panel.appendChild(line);
+      }
+    };
+  };
+
   /** Applies the host's theme tokens as CSS custom properties. */
   Cutout.applyTheme = function (theme) {
     if (!theme) return;

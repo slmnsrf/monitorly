@@ -3,12 +3,27 @@ const value = document.getElementById('value');
 const of = document.getElementById('of');
 const total = document.getElementById('total');
 
-CutoutKit.bindSettings(s => {
-  document.getElementById('label').textContent = (s.label || cutout.instanceId).toUpperCase();
-  document.getElementById('unit').textContent = s.unit || '';
+// Secondary readings, revealed only on hover — memory speed beside a memory cell, say.
+const showDetails = CutoutKit.details(card);
+const detail = {};
+
+const s = CutoutKit.bindSettings(cfg => {
+  document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
+  document.getElementById('unit').textContent = cfg.unit || '';
 });
 
 cutout.onData(d => {
+  for (const n of [1, 2, 3]) {
+    if (d['detail' + n] === undefined) continue;
+    detail[n] = d['detail' + n];
+  }
+
+  showDetails([1, 2, 3].map(n => ({
+    label: s['detail' + n + 'Label'] || '',
+    value: detail[n],
+    unit: s['detail' + n + 'Unit'] || ''
+  })));
+
   if (d.value !== undefined) value.textContent = CutoutKit.format(d.value);
 
   // Capacity is optional and only appears once it has actually arrived. "16.1 / —" for

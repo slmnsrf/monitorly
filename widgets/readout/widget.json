@@ -1,7 +1,7 @@
 {
   "id": "readout",
   "name": "Readout",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A plain value with no bar. Good for text and rates.",
   "author": "Monitorly",
   "entry": "index.html",
@@ -21,6 +21,18 @@
     "total": {
       "type": "number",
       "description": "Capacity. Renders the value as \"16.1 / 32 GB\"."
+    },
+    "detail1": {
+      "type": "number",
+      "description": "Extra reading 1, shown only while the pointer is over the tile."
+    },
+    "detail2": {
+      "type": "number",
+      "description": "Extra reading 2, shown only while the pointer is over the tile."
+    },
+    "detail3": {
+      "type": "number",
+      "description": "Extra reading 3, shown only while the pointer is over the tile."
     }
   },
   "settings": {
@@ -28,6 +40,24 @@
       "type": "string"
     },
     "unit": {
+      "type": "string"
+    },
+    "detail1Label": {
+      "type": "string"
+    },
+    "detail1Unit": {
+      "type": "string"
+    },
+    "detail2Label": {
+      "type": "string"
+    },
+    "detail2Unit": {
+      "type": "string"
+    },
+    "detail3Label": {
+      "type": "string"
+    },
+    "detail3Unit": {
       "type": "string"
     }
   }

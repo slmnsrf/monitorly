@@ -35,6 +35,7 @@ html, body {
 
 .card {
   box-sizing: border-box;
+  position: relative;
   height: 100%;
   padding: var(--cutout-pad);
   background: var(--cutout-surface);
@@ -95,3 +96,90 @@ html, body {
 .meter > i.critical { background: var(--cutout-critical); }
 
 .stale { opacity: .45; }
+
+/*
+  Detail shown only while the pointer is over the tile.
+
+  A monitoring band is read at a glance from across a room, so the tile's resting state has
+  to stay uncluttered — but a fan's duty or a memory speed is worth having when you have
+  already walked over and are looking straight at it. Hover is the natural place for the
+  second tier: it costs nothing when you are not asking, and it is already how the panel
+  signals that a widget is interactive.
+
+  It covers the lower part of the card rather than the whole of it, so the tile's identity
+  and its main reading stay visible the entire time and the reveal never feels like a
+  different tile appearing.
+*/
+.cutout-details {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  padding: var(--cutout-pad);
+  border-radius: 0 0 var(--cutout-radius) var(--cutout-radius);
+
+  /* Opaque, and it replaces rather than overlays.
+     A translucent panel let the utilization figure show straight through the fan rows —
+     two numbers occupying the same pixels, both unreadable. On a tile this short there is
+     no room to lay the second tier beside the first, so the tile cross-fades instead:
+     what it was showing goes, what you asked for arrives, and the label and temperature
+     stay put the whole time so you never lose track of which tile you are reading. */
+  background: var(--cutout-surface);
+
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 3px;
+
+  opacity: 0;
+  transform: translateY(5px);
+  transition: opacity .2s ease, transform .2s ease;
+
+  /* Never a hit target. Swallowing the pointer would make the card think the cursor had
+     left the moment the panel appeared, which flickers it on and off forever. */
+  pointer-events: none;
+}
+
+.card.hot .cutout-details { opacity: 1; transform: none; }
+
+.cutout-details[hidden] { display: none; }
+
+/* The other half of the cross-fade. Scoped to `.has-details` so a tile with nothing extra
+   to say does not blank its own reading when the pointer crosses it. */
+.card.has-details.hot .read,
+.card.has-details.hot .meter,
+.card.has-details.hot .ladder {
+  opacity: 0;
+  transition: opacity .18s ease;
+}
+
+.card .read,
+.card .meter,
+.card .ladder { transition: opacity .18s ease; }
+
+.cutout-detail {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  line-height: 1.15;
+}
+
+.cutout-detail > b {
+  font-weight: 400;
+  font-size: 9.5px;
+  letter-spacing: .4px;
+  color: var(--cutout-ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cutout-detail > span {
+  font-family: var(--cutout-font-num);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cutout-ink);
+  white-space: nowrap;
+}

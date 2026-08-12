@@ -6,6 +6,11 @@ const tempValue = document.getElementById('tempValue');
 const tempUnit = document.getElementById('tempUnit');
 const clockEl = document.getElementById('clock');
 
+// Secondary readings, revealed only on hover. Fan duty, pump duty, whatever the panel's
+// author bound — the tile stays uncluttered at a glance and answers in full up close.
+const showDetails = CutoutKit.details(card);
+const detail = {};
+
 const s = CutoutKit.bindSettings(cfg => {
   document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
   document.getElementById('unit').textContent = cfg.unit ?? '%';
@@ -13,6 +18,17 @@ const s = CutoutKit.bindSettings(cfg => {
 });
 
 cutout.onData(d => {
+  for (const n of [1, 2, 3]) {
+    if (d['detail' + n] === undefined) continue;
+    detail[n] = d['detail' + n];
+  }
+
+  showDetails([1, 2, 3].map(n => ({
+    label: s['detail' + n + 'Label'] || '',
+    value: detail[n],
+    unit: s['detail' + n + 'Unit'] || ''
+  })));
+
   if (d.value !== undefined) {
     value.textContent = CutoutKit.format(d.value);
 
