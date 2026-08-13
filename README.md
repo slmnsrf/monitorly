@@ -100,7 +100,7 @@ The same registration, from an elevated PowerShell in the Monitorly folder:
 & ".\Cutout.SensorService.exe" --register     # --unregister to remove it
 ```
 
-Or during an MSI install: `msiexec /i Cutout-1.0.0-x64.msi SENSORSERVICE=1`
+Or during an MSI install: `msiexec /i Cutout-1.1.0-x64.msi SENSORSERVICE=1`
 </details>
 
 Already running [AIDA64](https://www.aida64.com/)? Turn on its shared-memory export and

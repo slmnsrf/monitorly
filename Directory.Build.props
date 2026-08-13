@@ -1,0 +1,34 @@
+<Project>
+
+  <!--
+    The version, in one place.
+
+    It was in five: the MSI's Version attribute, the MSI filename in the publish script, the
+    same filename again in the signing script, an example command in the README — and
+    nowhere at all in the assemblies, which meant Settings, the diagnostics dump and the
+    sensor service's protocol handshake all reported 1.0.0.0 for a shipped 1.0.0 build by
+    coincidence rather than by intent, and would have gone on reporting it forever.
+
+    Everything downstream now derives from this. The publish script reads it to name the
+    package and passes it to WiX as a preprocessor variable, so a release whose installer and
+    binaries disagree about what it is cannot be built by forgetting a file.
+
+    AssemblyVersion moves with the rest, rather than being pinned to the major version as a
+    library's would be. Nothing binds against these assemblies — the only reference to
+    Cutout.dll is the test project, which is rebuilt alongside it — and Settings reads
+    AssemblyVersion to put a number on screen. Pinning it would mean the About line quietly
+    said 1.0.0 for the rest of the product's life.
+  -->
+  <PropertyGroup>
+    <MonitorlyVersion>1.1.0</MonitorlyVersion>
+
+    <Version>$(MonitorlyVersion)</Version>
+    <FileVersion>$(MonitorlyVersion).0</FileVersion>
+    <AssemblyVersion>$(MonitorlyVersion).0</AssemblyVersion>
+
+    <Product>Monitorly</Product>
+    <Company>Monitorly</Company>
+    <Copyright>MIT licensed</Copyright>
+  </PropertyGroup>
+
+</Project>

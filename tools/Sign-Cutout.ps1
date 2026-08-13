@@ -75,8 +75,12 @@ try {
     $targets = @()
     $targets += Get-ChildItem $Path -Filter 'Cutout*.exe' -ErrorAction SilentlyContinue
     $targets += Get-ChildItem $Path -Filter 'Cutout*.dll' -ErrorAction SilentlyContinue
-    $msi = Join-Path (Split-Path $Path -Parent) 'Cutout-1.0.0-x64.msi'
-    if (Test-Path $msi) { $targets += Get-Item $msi }
+    # Whatever package is sitting beside the published folder, rather than a version this
+    # script has to be remembered to update. It hardcoded 1.0.0, so the first release after
+    # a version bump would have shipped an unsigned MSI next to signed binaries — and
+    # silently, because the signing run would still report success for everything it found.
+    $targets += Get-ChildItem (Split-Path $Path -Parent) -Filter 'Cutout-*-x64.msi' `
+                              -ErrorAction SilentlyContinue
 
     if (-not $targets) { throw "Nothing to sign under '$Path'. Publish first." }
 

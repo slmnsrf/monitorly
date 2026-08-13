@@ -17,7 +17,7 @@
 
   <Package Name="Monitorly"
            Manufacturer="Monitorly"
-           Version="1.0.0.0"
+           Version="$(var.Version)"
            UpgradeCode="6f3c1a94-2b7e-4d51-9a0c-8e5d7b1f4c33"
            Scope="perMachine"
            Compressed="yes">
@@ -100,7 +100,7 @@
       2. The sensor service. A LocalSystem process outliving the application that
          installed it is the one genuinely serious leftover here, so uninstall stops and
          deletes it. Whoever registered it — the button in Settings, the service binary's
-         own --register, or this package with SENSORSERVICE=1 — removing it is this
+         own register verb, or this package with SENSORSERVICE=1 — removing it is this
          package's responsibility.
       3. %AppData%\Cutout, which includes the WebView2 user data folder and can reach
          hundreds of MB. Deliberately NOT removed: it also holds the user's config, and

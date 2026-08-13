@@ -28,20 +28,34 @@
     cannot read CPU package temperature or motherboard fans.
 
 .PARAMETER Msi
-    Also build dist\Cutout-1.0.0-x64.msi. Needs the WiX 5 dotnet tool.
+    Also build the Windows Installer package. Needs the WiX 5 dotnet tool.
+
+.PARAMETER Zip
+    Also build the portable archive: the same folder, zipped, named for the version.
 
 .EXAMPLE
-    .\Publish-Cutout.ps1 -Msi
+    .\Publish-Cutout.ps1 -Msi -Zip
 #>
 [CmdletBinding()]
 param(
     [string] $Output = "dist\Cutout",
     [switch] $SkipService,
-    [switch] $Msi
+    [switch] $Msi,
+    [switch] $Zip
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+
+# The one place the version lives. Read rather than repeated: this script used to hardcode
+# the package filename, as did Sign-Cutout.ps1 and an example in the README, and a release
+# whose installer disagrees with its binaries is built by forgetting one of them.
+$propsPath = Join-Path $root 'Directory.Build.props'
+$version = ([xml](Get-Content $propsPath -Raw)).Project.PropertyGroup.MonitorlyVersion
+if (-not $version) { throw "Could not read MonitorlyVersion from $propsPath." }
+$version = $version.Trim()
+
+Write-Host "Monitorly $version" -ForegroundColor Cyan
 Push-Location $root
 try {
     # A running service locks its own binary, so republishing over a live install fails
@@ -180,7 +194,7 @@ if ($Msi) {
     # Absolute paths: this block sits outside the Push-Location above, so relative paths
     # would resolve against the caller's working directory rather than the repo.
     $wxs = Join-Path $root "installer\Cutout.wxs"
-    $msiPath = Join-Path $root "dist\Cutout-1.0.0-x64.msi"
+    $msiPath = Join-Path $root "dist\Cutout-$version-x64.msi"
 
     Write-Host "Building $msiPath..."
 
@@ -192,7 +206,9 @@ if ($Msi) {
     # cause.
     Push-Location (Split-Path $wxs -Parent)
     try {
-        & wix build $wxs -arch x64 -o $msiPath
+        # -d Version=... feeds the wxs's $(var.Version), so the package version and the
+        # assemblies inside it come from the same number.
+        & wix build $wxs -arch x64 -d "Version=$version.0" -o $msiPath
         if ($LASTEXITCODE -ne 0) { throw "wix build failed." }
     }
     finally { Pop-Location }
@@ -200,5 +216,31 @@ if ($Msi) {
     $size = (Get-Item $msiPath).Length / 1MB
     Write-Host ("  {0}  {1:N1} MB" -f (Split-Path $msiPath -Leaf), $size) -ForegroundColor Green
     Write-Host "  Installs per-machine to Program Files. The app itself still runs unelevated."
-    Write-Host "  The sensor service is NOT registered by the MSI; that stays an explicit opt-in."
+    Write-Host "  The sensor service is NOT registered by the MSI unless SENSORSERVICE=1."
+}
+
+# ------------------------------------------------------------------------- portable
+
+# The folder alone is already a valid distribution, so this is only the folder in an
+# envelope. Scripted rather than zipped by hand, because the release before this one was
+# assembled at a prompt and an archive whose name or contents drift from the MSI beside it
+# is the kind of mistake nobody notices until a user reports it.
+if ($Zip) {
+    $zipPath = Join-Path $root "dist\Monitorly-$version-x64-portable.zip"
+
+    Write-Host "Building $zipPath..."
+
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory(
+        (Resolve-Path (Join-Path $root $Output)).Path,
+        $zipPath,
+        [System.IO.Compression.CompressionLevel]::Optimal,
+        # The folder itself is the root entry, so unzipping produces one folder rather than
+        # spraying six hundred files into whatever the user was standing in.
+        $true)
+
+    $zipSize = (Get-Item $zipPath).Length / 1MB
+    Write-Host ("  {0}  {1:N1} MB" -f (Split-Path $zipPath -Leaf), $zipSize) -ForegroundColor Green
 }
