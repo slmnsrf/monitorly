@@ -64,7 +64,19 @@ public sealed class SensorServiceClient : IDisposable
         // and reported "not running" when nothing answered, so on a machine with both the
         // PawnIO driver and the service correctly installed, CPU package temperature and
         // motherboard fan RPM stayed missing forever with no way for the user to act on it.
-        if (!_startAttempted)
+        //
+        // Tried again whenever the service is not installed or would not let us start it,
+        // rather than exactly once per client lifetime. The client outlives any number of
+        // changes to the machine underneath it, and installing the service is now a button
+        // in Settings — so "we asked the SCM once, at startup, and it said no" was a state
+        // the app could never leave. The user granted UAC, the service appeared, and the
+        // panel went on showing blanks until they restarted the whole application.
+        //
+        // Only for those two states. Once the service exists and is startable, a failure to
+        // connect is the service being wedged or its pipe squatted, and hammering the SCM
+        // every poll would neither fix that nor be free.
+        if (!_startAttempted ||
+            State is SensorServiceState.NotInstalled or SensorServiceState.NotPermitted)
         {
             _startAttempted = true;
             if (TryStartService()) await Task.Delay(400, ct).ConfigureAwait(false);

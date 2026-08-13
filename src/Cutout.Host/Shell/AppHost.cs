@@ -316,7 +316,7 @@ public sealed class AppHost : IAsyncDisposable
         vm.StatusLine = $"{monitor.FriendlyName} · {panelConfig.Edge} · {panelConfig.ThicknessDip:0}dip";
 
         var panel = new PanelWindow(display, monitor, vm);
-        panel.WidgetActivated += (_, tile) => OnWidgetActivated(panel, panelConfig, tile);
+        panel.CellContextRequested += (_, id) => OnCellContextRequested(panel, panelConfig, id);
         panel.WidgetActionRequested += (_, request) => OnWidgetActionRequested(panelConfig, request);
 
         // Shown first, then hidden if it should be. Show is what creates the window handle
@@ -626,42 +626,115 @@ public sealed class AppHost : IAsyncDisposable
     /// string — so that a widget can neither invent an action nor fire one without a
     /// real click. See PLAN section 4.
     /// </summary>
-    private void OnWidgetActivated(PanelWindow panel, PanelConfig panelConfig, WidgetTile tile)
+    private void OnCellContextRequested(PanelWindow panel, PanelConfig panelConfig, string instanceId)
+    {
+        var instance = panelConfig.Widgets.FirstOrDefault(w =>
+            string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+        if (instance is null) return;
+
+        var actions = MenuFor(panelConfig, instance);
+
+        // The popover reads the cell's own value, history and source off the tile. A cell
+        // hidden for being unreadable has no tile, and nothing to say.
+        var tile = panel.ViewModel.Tiles.FirstOrDefault(t =>
+            string.Equals(t.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+        if (tile is null) return;
+
+        // Open when there is either a reading to show or something to do. The reading is the
+        // reason it opens on a CPU or GPU cell: the popover charts the last three minutes of
+        // that value, which is the one thing a band 150 pixels tall has no room for and the
+        // only reason to point at a number that is already on screen. A cell that is neither
+        // a reading nor one of the two configurable ones — a picture, a video — has nothing
+        // in it and does not open.
+        if (actions.Count == 0 && !instance.Inputs.ContainsKey("value")) return;
+
+        panel.ShowPopover(tile, actions);
+    }
+
+    /// <summary>
+    /// What right-clicking this particular cell offers, which for most cells is nothing.
+    ///
+    /// Keyed on the widget, because that is the only thing that makes a contextual menu
+    /// contextual. The menu this replaced was the same six entries over every cell on the
+    /// band -- copy the value, copy the address, next template, hide it, open settings -- and
+    /// not one of them is a question anyone asks of the cell they are pointing at. Template
+    /// and visibility are properties of the panel, and they already live in the tray menu and
+    /// in Settings; copying a number off a band nobody had asked to copy from was filling a
+    /// menu rather than answering a need.
+    ///
+    /// What is left is the two cells that are *about* something a user changes their mind
+    /// about while looking at the band: a weather cell is about a place, an ambient cell is
+    /// about which animation is playing. Both were several screens deep in Settings before.
+    /// </summary>
+    private List<PopoverAction> MenuFor(PanelConfig panelConfig, WidgetInstance instance)
     {
         var actions = new List<PopoverAction>();
 
-        if (tile.Unavailable)
+        switch (instance.WidgetId.ToLowerInvariant())
         {
-            actions.Add(new PopoverAction(
-                "Why is this unavailable?", "",
-                () => MessageBox.Show(
-                    tile.UnavailableReason ?? "This value cannot be read in this process.",
-                    "Monitorly", MessageBoxButton.OK, MessageBoxImage.Information)));
+            case "animation":
+            {
+                var current = Settings.Animations.Find(instance.GetString("preset")).Id;
+
+                foreach (var preset in Settings.Animations.All)
+                {
+                    var id = preset.Id;
+
+                    // The tick goes in the glyph column every entry already has, so the list
+                    // can say which one is playing without a second kind of row.
+                    actions.Add(new PopoverAction(
+                        preset.Name,
+                        string.Equals(id, current, StringComparison.OrdinalIgnoreCase) ? "" : "",
+                        () => SetWidgetSetting(panelConfig.Id, instance.InstanceId, "preset",
+                                               JsonSerializer.SerializeToElement(id)),
+                        Detail: preset.Detail));
+                }
+
+                break;
+            }
+
+            case "weather":
+            {
+                if (Settings.WeatherSources.MovableSourceFor(_configStore.Current, instance)
+                    is not { } sourceName) break;
+
+                actions.Add(new PopoverAction("Change location…", "",
+                    () => ChangeWeatherLocation(sourceName)));
+
+                break;
+            }
         }
 
-        actions.Add(new PopoverAction("Copy value", "", () =>
+        return actions;
+    }
+
+    /// <summary>
+    /// Asks for a place and points the weather at it, from the band rather than from
+    /// Settings.
+    ///
+    /// The dialog is deliberately ownerless. The only window that could own it here is a
+    /// panel, every panel is WS_EX_NOACTIVATE, and a dialog owned by one of those cannot take
+    /// focus properly -- the same reason the popover refuses to be owned by its panel.
+    /// </summary>
+    private void ChangeWeatherLocation(string sourceName)
+    {
+        try
         {
-            try { Clipboard.SetText($"{tile.DisplayValue} {tile.Unit}".Trim()); }
-            catch (Exception ex) { Log.Debug($"Clipboard set failed: {ex.Message}"); }
-        }));
+            var dialog = new Settings.LocationWindow(
+                Settings.WeatherSources.LabelOf(_configStore.Current, sourceName),
+                Settings.DesignTokens.Load());
 
-        actions.Add(new PopoverAction("Copy address", "", () =>
+            if (dialog.ShowDialog() != true || dialog.Chosen is not { } place) return;
+
+            if (Settings.WeatherSources.MoveTo(this, sourceName, place) is { } message)
+                _tray?.ShowMessage("Weather moved", message);
+        }
+        catch (Exception ex)
         {
-            try { Clipboard.SetText(tile.SourceDescription); }
-            catch (Exception ex) { Log.Debug($"Clipboard set failed: {ex.Message}"); }
-        }));
-
-        // Cycling the template from the panel is the fastest way to see the four looks,
-        // and it writes back to config so the choice survives a restart.
-        actions.Add(new PopoverAction("Next template", "",
-            () => CycleTemplate(panelConfig.Id)));
-
-        actions.Add(new PopoverAction("Hide this widget", "",
-            () => RemoveWidget(panelConfig.Id, tile.InstanceId)));
-
-        actions.Add(new PopoverAction("Edit config…", "", OpenSettings));
-
-        panel.ShowPopover(tile, actions);
+            Log.Error("Changing the weather location from the panel failed", ex);
+        }
     }
 
     /// <summary>
@@ -839,6 +912,111 @@ public sealed class AppHost : IAsyncDisposable
         Log.Info($"[{panelId}] template -> {templateId}");
     }
 
+    /// <summary>
+    /// Changes one setting on one cell and shows it immediately, without rebuilding
+    /// anything.
+    ///
+    /// The counterpart to <see cref="SetTemplate"/>, and it exists for the same reason.
+    /// Every other route to a widget's settings went through the settings window, which
+    /// saves and lets the file watcher work out what changed — and any difference in a
+    /// panel's fingerprint means that panel is destroyed and built again: the AppBar is
+    /// re-registered, a WebView2 environment is created from nothing, and one cross-origin
+    /// frame per cell is loaded. For picking a different ambient that is several seconds of
+    /// the whole band going away and coming back, to change one word in one cell's config.
+    /// Worse than slow, it was lossy: widgets are only ever sent values that <i>changed</i>,
+    /// so any cell whose reading is slow to move came back empty and stayed empty.
+    ///
+    /// So: mutate, apply live, refresh the fingerprint, and only then save. The watcher
+    /// still fires, compares, finds nothing to do, and leaves the panel alone.
+    ///
+    /// Only for settings a widget can genuinely adopt in place. Changing which widget a cell
+    /// runs, or how many cells there are, changes the shell document itself and is still a
+    /// rebuild — see <see cref="RemoveWidget"/>.
+    /// </summary>
+    public void SetWidgetSetting(string panelId, string instanceId, string key, JsonElement value)
+    {
+        var config = _configStore.Current;
+        var panelConfig = config.Panels.FirstOrDefault(p =>
+            string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+
+        var instance = panelConfig?.Widgets.FirstOrDefault(w =>
+            string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+        if (panelConfig is null || instance is null) return;
+
+        // Unchanged is not a no-op worth doing loudly, but it is worth not doing: a save
+        // rewrites the file and wakes the watcher for nothing.
+        //
+        // Compared as raw text rather than with JsonElement.DeepEquals, which is .NET 9.
+        // Adequate because everything that reaches here is a scalar written by this app —
+        // the risk text comparison carries is 1.0 against 1.00, and no caller produces one.
+        if (instance.Settings.TryGetValue(key, out var existing) &&
+            string.Equals(existing.GetRawText(), value.GetRawText(), StringComparison.Ordinal))
+            return;
+
+        instance.Settings[key] = value;
+
+        ApplyWidgetSettingsLive(panelConfig, instance);
+
+        _configStore.Save(config);
+        Log.Info($"[{panelId}] widget '{instanceId}' setting '{key}' -> {value}");
+    }
+
+    /// <summary>
+    /// Re-applies cells whose settings a caller has already edited in the live graph, then
+    /// saves once.
+    ///
+    /// For an edit that spans cells or panels — moving the weather renames every cell
+    /// reading that source — where saving per cell would rewrite the file and wake the
+    /// watcher once per rename.
+    /// </summary>
+    public void CommitWidgetSettings(IEnumerable<(string PanelId, string InstanceId)> touched)
+    {
+        var config = _configStore.Current;
+
+        foreach (var (panelId, instanceId) in touched)
+        {
+            var panelConfig = config.Panels.FirstOrDefault(p =>
+                string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+
+            var instance = panelConfig?.Widgets.FirstOrDefault(w =>
+                string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+            if (panelConfig is not null && instance is not null)
+                ApplyWidgetSettingsLive(panelConfig, instance);
+        }
+
+        _configStore.Save(config);
+    }
+
+    /// <summary>
+    /// Shows a cell's edited settings on the band, and records that the panel now matches
+    /// what config says.
+    ///
+    /// The fingerprint refresh is the load-bearing half. Without it the save that follows
+    /// wakes the file watcher, the reload finds the panel's fingerprint no longer matches
+    /// config, and it destroys and rebuilds the very panel this just updated in place — so
+    /// the change would appear instantly and then cost a full rebuild half a second later
+    /// anyway. Same trap <see cref="SetTemplate"/> documents.
+    /// </summary>
+    private void ApplyWidgetSettingsLive(PanelConfig panelConfig, WidgetInstance instance)
+    {
+        if (!_panels.TryGetValue(panelConfig.Id, out var panel)) return;
+
+        // The native tiles first, because the metadata the widget is about to be sent is
+        // read off them — a setting that renames a cell has to reach the tile before the
+        // push, or the widget is handed the label it is replacing.
+        var display = ForDisplay(panelConfig, _hub?.CatalogIfBuilt);
+        panel.ViewModel.LoadWidgets(display.Widgets, _hub?.CatalogIfBuilt);
+        if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
+        SeedFromSnapshot(panel.ViewModel);
+        panel.ApplyLayout();
+
+        panel.PushWidgetSettings(instance);
+
+        _panelFingerprints[panelConfig.Id] = Fingerprint(panelConfig);
+    }
+
     private void RemoveWidget(string panelId, string instanceId)
     {
         var config = _configStore.Current;
@@ -926,6 +1104,26 @@ public sealed class AppHost : IAsyncDisposable
             // anything added from the Data tab is the address slug, e.g.
             // "SENSOR-MEMORY-MEMORY-USED-DATA".
             panel.PushResolvedMetadataToWidgets();
+
+            // ...and their values, which is the difference between a labelled cell and a
+            // labelled empty cell.
+            //
+            // A panel rebuilt while the providers were also restarting seeded nothing at
+            // all. ApplyReloadedConfig starts the provider restart first, and
+            // RestartProvidersAsync clears _hub *before* its first await — so the panel
+            // loop below it runs with no hub, and every seed in CreatePanel is skipped by
+            // its own null check. The renderer then comes up empty and stays empty: widgets
+            // are only ever sent values that *changed*, the one-shot snapshot seed has
+            // already been skipped, and nothing retries. Any cell whose address is slow to
+            // move — weather on a ten-minute poll above all — is blank for the rest of the
+            // session, which is exactly the reported "it resetted, then there is no data at
+            // all". This runs after the catalog is built, by which point the new hub exists,
+            // and so is the retry that path never had.
+            if (_hub is { } hub)
+            {
+                var seed = hub.Snapshot().Values.ToList();
+                if (seed.Count > 0) _ = panel.PushToWidgetsAsync(seed);
+            }
         }
 
         Log.Debug($"Panel metadata re-seeded from {catalog.Count} address(es).");

@@ -457,14 +457,27 @@ public sealed class WidgetOverlay : IAsyncDisposable
     /// </summary>
     private void OnRightClickReleased(nint lParam)
     {
-        if (_host is null) return;
-
         var (x, y) = PointFrom(lParam);
-        var hit = HitTest(_host.InteractiveRects, x, y);
-        if (hit is null) return;
-
-        ContextRequested?.Invoke(this, hit.InstanceId);
+        if (InstanceAt(x, y) is { } instanceId) ContextRequested?.Invoke(this, instanceId);
     }
+
+    /// <summary>
+    /// Which cell owns a point in overlay client coordinates, whether or not its widget
+    /// takes clicks.
+    ///
+    /// The whole cell, not the widget's reported rects. An interactive widget usually
+    /// reports one card inset from its cell, and a menu that only opens over the card while
+    /// the strip around it does nothing is a menu users conclude is broken.
+    ///
+    /// Called from the panel window as well as from here, because the two of them see
+    /// different halves of the band. Over a widget that reported no interactive rects the
+    /// overlay is WS_EX_TRANSPARENT — that is the click-through tracker doing its job — so
+    /// the click lands on the panel underneath and never reaches this window's WndProc at
+    /// all. Over an interactive widget the overlay is hit-testable and swallows it. Both
+    /// routes end at the same place, which is why this is public.
+    /// </summary>
+    public string? InstanceAt(double x, double y) =>
+        _host is null ? null : HitTest(_host.CellRects, x, y)?.InstanceId;
 
     /// <summary>
     /// Client-relative point from a mouse message's lParam. Signed 16-bit halves, not
@@ -540,6 +553,15 @@ public sealed class WidgetOverlay : IAsyncDisposable
         var rects = _host.InteractiveRects
             .Where(r => string.Equals(r.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase))
             .ToList();
+
+        // A widget that reports no interactive rects still has a cell, and now also has a
+        // menu. Without this fallback the union below was empty for exactly those widgets,
+        // the panel's anchor lookup fell through to a collapsed native tile, and the menu
+        // opened at the band's top-left corner however far along the band the user clicked.
+        if (rects.Count == 0)
+            rects = _host.CellRects
+                .Where(r => string.Equals(r.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
         if (rects.Count == 0) return null;
         if (!NativeMethods.GetWindowRect(_hwnd, out var window)) return null;
@@ -650,6 +672,12 @@ public sealed class WidgetOverlay : IAsyncDisposable
     public Task PushSettingsAsync(
         IReadOnlyDictionary<string, WidgetPanelHost.ResolvedMetadata> metadata) =>
         _host?.PushSettingsAsync(metadata) ?? Task.CompletedTask;
+
+    /// <summary>Sends one widget its settings, without disturbing any other cell.</summary>
+    public Task PushSettingsForAsync(
+        Config.WidgetInstance instance,
+        IReadOnlyDictionary<string, WidgetPanelHost.ResolvedMetadata>? metadata) =>
+        _host?.PushSettingsForAsync(instance, metadata) ?? Task.CompletedTask;
 
     /// <summary>Sends a new theme to the widgets, e.g. after a template change.</summary>
     public Task PushThemeAsync(string themeJson) =>

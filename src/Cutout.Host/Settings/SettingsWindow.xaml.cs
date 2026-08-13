@@ -125,7 +125,17 @@ public partial class SettingsWindow : Window
     /// </summary>
     private void RefreshSensorBanner()
     {
-        _sensorBanner ??= new SensorBanner(Resources);
+        if (_sensorBanner is null)
+        {
+            _sensorBanner = new SensorBanner(Resources);
+
+            // An install changes the answer to every question the banner asks, but nothing
+            // else is going to redraw at that moment — the user pressed a button inside the
+            // banner and stayed where they were. Without this it went on saying the service
+            // was missing until something unrelated happened to rebuild the page.
+            _sensorBanner.InstallCompleted += (_, _) => RefreshSensorBanner();
+        }
+
         BannerHost.Content = _sensorBanner;
 
         _sensorBanner.Show(_host.Hub?.Providers.OfType<SensorServiceProvider>().FirstOrDefault());
@@ -597,21 +607,8 @@ public partial class SettingsWindow : Window
     /// The HTTP source this cell reads, if its location can be moved. Null for everything
     /// else, which is most cells.
     /// </summary>
-    private string? MovableSourceFor(WidgetInstance widget)
-    {
-        if (!widget.Inputs.TryGetValue("value", out var bound) ||
-            !bound.StartsWith("http:", StringComparison.OrdinalIgnoreCase)) return null;
-
-        // "http:weather.temp" — the source name is between the scheme and the first dot.
-        var path = bound["http:".Length..];
-        var dot = path.IndexOf('.');
-        var name = dot < 0 ? path : path[..dot];
-
-        return _host.Config.Current.Providers.Http.Sources.TryGetValue(name, out var source) &&
-               WeatherLocation.IsMovable(source)
-            ? name
-            : null;
-    }
+    private string? MovableSourceFor(WidgetInstance widget) =>
+        WeatherSources.MovableSourceFor(_host.Config.Current, widget);
 
     /// <summary>
     /// Everything about the weather that is not a property of a cell's box: where the
@@ -729,23 +726,8 @@ public partial class SettingsWindow : Window
     /// reverse into a name without asking the network again. The label is what the user sees
     /// on the band anyway, so it is the honest answer to "where is this".
     /// </summary>
-    private string? LocationLabel(string sourceName)
-    {
-        var prefix = $"http:{sourceName}.";
-
-        foreach (var panel in _host.Config.Current.Panels)
-        {
-            foreach (var cell in panel.Widgets)
-            {
-                if (!cell.Inputs.TryGetValue("value", out var bound) ||
-                    !bound.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-
-                if (cell.GetString("label") is { Length: > 0 } label) return label;
-            }
-        }
-
-        return null;
-    }
+    private string? LocationLabel(string sourceName) =>
+        WeatherSources.LabelOf(_host.Config.Current, sourceName);
 
     /// <summary>
     /// Asks for a place and points the source at it, renaming every cell that reads it.
@@ -756,7 +738,7 @@ public partial class SettingsWindow : Window
     /// </summary>
     private void ChangeWeatherLocation(string sourceName)
     {
-        if (!_host.Config.Current.Providers.Http.Sources.TryGetValue(sourceName, out var source))
+        if (!_host.Config.Current.Providers.Http.Sources.ContainsKey(sourceName))
         {
             Status($"There is no source called {sourceName} any more.");
             return;
@@ -767,34 +749,16 @@ public partial class SettingsWindow : Window
 
         try
         {
-            var config = _host.Config.Current;
-
-            if (!config.Providers.Http.Sources.TryGetValue(sourceName, out var live))
+            // The move itself is shared with the band's own right-click menu, which reaches
+            // it with no settings window in existence. What is left here is what only makes
+            // sense with one open: saying so, and redrawing the rows that now read wrong.
+            if (WeatherSources.MoveTo(_host, sourceName, place) is not { } message)
             {
                 Status($"There is no source called {sourceName} any more.");
                 return;
             }
 
-            WeatherLocation.MoveTo(live, place);
-
-            var prefix = $"http:{sourceName}.";
-            foreach (var panel in config.Panels)
-            {
-                foreach (var cell in panel.Widgets)
-                {
-                    if (!cell.Inputs.TryGetValue("value", out var bound) ||
-                        !bound.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-
-                    cell.Settings["label"] = System.Text.Json.JsonSerializer.SerializeToElement(place.Name);
-                }
-            }
-
-            _host.Config.Save(config);
-            _host.ReloadNow();
-
-            // The forecast interval is ten minutes, so the tile keeps the old reading until
-            // the next poll. Saying so stops it reading as a change that did not take.
-            Status($"Weather set to {place.Full}. The reading updates on the next fetch.");
+            Status(message);
             RebuildAll();
         }
         catch (Exception ex)
@@ -1338,6 +1302,23 @@ public partial class SettingsWindow : Window
 
         if (content.Kind == CellKind.Animation)
         {
+            // Already an animation, so this is one word of one cell's config changing and
+            // the widget can adopt it where it stands. Going through EditPanel would save,
+            // reload, find the panel's fingerprint changed and rebuild the whole band —
+            // several seconds of every cell disappearing to swap one canvas.
+            if (ActivePanel is { } current &&
+                Find(current, instanceId) is { WidgetId: "animation" } &&
+                content.Preset is { } chosen)
+            {
+                _host.SetWidgetSetting(current.Id, instanceId, "preset",
+                    System.Text.Json.JsonSerializer.SerializeToElement(chosen));
+
+                Status($"{instanceId} plays {chosen}.");
+                BuildPanelsTab();
+                BuildLibrary();
+                return;
+            }
+
             EditPanel($"{instanceId} plays {content.Preset}.", panel =>
             {
                 var live = Find(panel, instanceId);

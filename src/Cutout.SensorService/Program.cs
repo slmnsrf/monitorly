@@ -14,6 +14,11 @@ using Microsoft.Extensions.Logging;
 // Runs equally as a console app for development — `dotnet run` and it serves the same
 // pipe, which is how the client path can be exercised without installing anything.
 
+// --register / --unregister, handled before anything else is constructed. Registering the
+// service is the one privileged step Monitorly needs, and this is where it lives so that the
+// UI never has a reason to elevate. Returns null for a normal start.
+if (ServiceRegistration.Run(args) is { } exitCode) return exitCode;
+
 var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddWindowsService(options => options.ServiceName = "CutoutSensors");
@@ -28,6 +33,7 @@ builder.Logging.AddEventLog(settings =>
 
 var host = builder.Build();
 await host.RunAsync();
+return 0;
 
 namespace Cutout.SensorService
 {

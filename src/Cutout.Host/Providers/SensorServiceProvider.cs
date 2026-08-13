@@ -42,6 +42,15 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
     public SensorServiceState State => _client.State;
 
     /// <summary>
+    /// Whether the service can actually reach ring0, as opposed to merely answering.
+    ///
+    /// The two come apart whenever the service is installed and PawnIO is not, and that gap
+    /// is the difference between a working install and one that looks identical from every
+    /// angle except the readings. The banner needs it in order to say so.
+    /// </summary>
+    public bool Ring0Usable => _client.Ring0Usable;
+
+    /// <summary>
     /// Everything this provider supplies, once the service stops answering.
     ///
     /// Returning an empty dictionary from a failed poll is not enough. The hub only visits

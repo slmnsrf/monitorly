@@ -220,8 +220,21 @@ public partial class PanelWindow : Window
     private PopoverWindow? _popover;
     private WidgetTile? _pressedTile;
 
-    /// <summary>Raised when a widget is clicked, so the host can supply contextual actions.</summary>
-    public event EventHandler<WidgetTile>? WidgetActivated;
+    /// <summary>
+    /// Raised when the user right-clicks a cell, with that cell's instance id.
+    ///
+    /// The host decides whether there is anything to offer; most cells have nothing, and
+    /// for those nothing opens. It replaces a menu that appeared on every cell and said the
+    /// same six things about all of them — copy this value, copy its address, next template,
+    /// hide it, open settings — none of which is a question anyone asks of the cell they are
+    /// pointing at. What is left is per-widget and specific: where the weather is, and which
+    /// ambient is playing.
+    ///
+    /// Three routes reach it, because the band is three things at once: the overlay for a
+    /// widget that takes clicks, this window's WndProc for one that does not, and the native
+    /// tiles when the HTML renderer is not the one on screen.
+    /// </summary>
+    public event EventHandler<string>? CellContextRequested;
 
     /// <summary>
     /// Raised when an HTML widget invokes a declared action with a valid gesture token.
@@ -244,6 +257,19 @@ public partial class PanelWindow : Window
         TilesHost.AddHandler(MouseLeaveEvent, new MouseEventHandler(OnTileMouseLeave), true);
         TilesHost.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(OnTileMouseDown), true);
         TilesHost.AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler(OnTileMouseUp), true);
+
+        // Right-click on the native renderer means what it means on the HTML one. This path
+        // is the fallback the app lands on when a screen reader is running or the browser
+        // has crashed, and a feature that quietly is not there in the accessible renderer is
+        // the wrong kind of fallback.
+        TilesHost.AddHandler(MouseRightButtonUpEvent, new MouseButtonEventHandler(OnTileRightClick), true);
+    }
+
+    private void OnTileRightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (TileOf(e.OriginalSource) is not { } tile) return;
+        e.Handled = true;
+        CellContextRequested?.Invoke(this, tile.InstanceId);
     }
 
     private static WidgetTile? TileOf(object? source) =>
@@ -272,21 +298,20 @@ public partial class PanelWindow : Window
         e.Handled = true;
     }
 
+    /// <summary>
+    /// Ends the press feedback. Left-click no longer opens anything.
+    ///
+    /// It used to open the generic contextual menu, which made the native renderer behave
+    /// unlike the HTML one — there a left click belongs to the widget, and only right-click
+    /// is the host's. Now both renderers agree: the primary click is the widget's, the
+    /// secondary one is the host's.
+    /// </summary>
     private void OnTileMouseUp(object sender, MouseButtonEventArgs e)
     {
-        var tile = TileOf(e.OriginalSource);
         if (_pressedTile is null) return;
 
         _pressedTile.IsPressed = false;
-
-        // Only a press and release on the same tile counts, matching normal button
-        // semantics: press, drag away, release must not fire.
-        var activated = ReferenceEquals(tile, _pressedTile) ? _pressedTile : null;
         _pressedTile = null;
-
-        if (activated is null) return;
-        e.Handled = true;
-        WidgetActivated?.Invoke(this, activated);
     }
 
     /// <summary>
@@ -414,7 +439,7 @@ public partial class PanelWindow : Window
     public async Task TryStartWidgetRendererAsync(Widgets.WidgetRegistry registry, string appDataDir)
     {
         if (!string.Equals(_config.Renderer, "widgets", StringComparison.OrdinalIgnoreCase)) return;
-        if (_overlay is not null) return;
+        if (_overlay is not null || _closed) return;
 
         // A screen reader changes which renderer is correct, not just how this one looks.
         // The HTML renderer is composition-hosted, so the browser has no HWND and its
@@ -446,14 +471,11 @@ public partial class PanelWindow : Window
 
         overlay.ActionRequested += (_, request) => WidgetActionRequested?.Invoke(this, request);
 
-        // Right-click on a widget raises the same contextual menu the native tiles use, so
-        // the two renderers behave alike from the user's side.
+        // Right-click over a widget that takes clicks. The overlay is hit-testable there, so
+        // the message never reaches this window's WndProc; over everything else the overlay
+        // is transparent and the WndProc case handles it. Same event either way.
         overlay.ContextRequested += (_, instanceId) =>
-        {
-            var tile = ViewModel.Tiles.FirstOrDefault(t =>
-                string.Equals(t.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
-            if (tile is not null) WidgetActivated?.Invoke(this, tile);
-        };
+            CellContextRequested?.Invoke(this, instanceId);
 
         // The native tiles have already resolved each binding's label, unit and range from
         // the address catalog. Handing that across means both renderers describe a widget
@@ -464,7 +486,26 @@ public partial class PanelWindow : Window
             t => new Widgets.WidgetPanelHost.ResolvedMetadata(t.Label, t.Unit, t.Min, t.Max),
             StringComparer.OrdinalIgnoreCase);
 
-        if (await overlay.TryStartAsync(_hwnd, rect, _monitor, themeJson, metadata))
+        var started = await overlay.TryStartAsync(_hwnd, rect, _monitor, themeJson, metadata);
+
+        // The window can have been destroyed while that ran, and routinely is: starting the
+        // renderer takes seconds — a WebView2 environment, a composition controller and one
+        // cross-origin frame per cell — and any config edit in that window tears the panel
+        // down and builds a new one. Without this the continuation assigned `_overlay` on a
+        // closed window, so OnClosed had already seen null and disposed nothing: the browser
+        // process and its composition host leaked, and in the worst interleaving the start
+        // was still inside its 20-second navigation timeout. The overlay's HWND is owned by
+        // this window's, so Windows had already torn the visible part away — leaving a band
+        // that showed nothing and a renderer nobody could reach.
+        if (_closed)
+        {
+            Log.Info($"[{_config.Id}] the panel closed while its renderer was starting; " +
+                     "discarding it.");
+            await overlay.DisposeAsync();
+            return;
+        }
+
+        if (started)
         {
             _overlay = overlay;
             // Hide the native tiles only once the widget renderer is genuinely up, so
@@ -537,6 +578,34 @@ public partial class PanelWindow : Window
             string.Join(", ", metadata.Select(kv => $"{kv.Key}=>'{kv.Value.Label}'")));
 
         _ = _overlay.PushSettingsAsync(metadata);
+    }
+
+    /// <summary>
+    /// Sends one widget its settings, for a change that alters a single cell and nothing
+    /// else — picking a different ambient, or renaming the weather cell after a move.
+    ///
+    /// The metadata is built from this instance's tile rather than retained from the last
+    /// full push, so the label, unit and range the widget receives are the ones the native
+    /// renderer has resolved right now. Callers that also changed the tile must reload the
+    /// view model first; otherwise the widget is handed the metadata it is replacing.
+    /// </summary>
+    public void PushWidgetSettings(Config.WidgetInstance instance)
+    {
+        if (_overlay is null) return;
+
+        var tile = ViewModel.Tiles.FirstOrDefault(t =>
+            string.Equals(t.InstanceId, instance.InstanceId, StringComparison.OrdinalIgnoreCase));
+
+        var metadata = tile is null
+            ? null
+            : new Dictionary<string, Widgets.WidgetPanelHost.ResolvedMetadata>(
+                StringComparer.OrdinalIgnoreCase)
+              {
+                  [tile.InstanceId] =
+                      new(tile.Label, tile.Unit, tile.Min, tile.Max)
+              };
+
+        _ = _overlay.PushSettingsForAsync(instance, metadata);
     }
 
     /// <summary>Drops an instance's interactive rects immediately, ahead of a rebuild.</summary>
@@ -721,6 +790,29 @@ public partial class PanelWindow : Window
                 handled = true;
                 return 1;
 
+            // The contextual menu for a cell whose widget takes no clicks.
+            //
+            // Raw WndProc rather than a WPF MouseRightButtonUp handler, because while the
+            // widget renderer is up the entire native visual tree is collapsed and WPF has
+            // nothing left to hit-test — the tile handlers below are dead in that mode. This
+            // window is still an ordinary opaque HWND underneath, so the message arrives here
+            // regardless of what is or is not in its visual tree.
+            //
+            // It arrives at all because the overlay above is WS_EX_TRANSPARENT wherever the
+            // widget under the cursor reported no interactive rects, which is most of them.
+            // Where the widget IS interactive the overlay is hit-testable and handles its own
+            // right-click; both routes end at CellContextRequested.
+            case Win32.WM_RBUTTONUP when _overlay is not null && !ClickThrough:
+                var rx = unchecked((short)(lParam & 0xFFFF));
+                var ry = unchecked((short)((lParam >> 16) & 0xFFFF));
+                if (_overlay.InstanceAt(rx, ry) is { } hitInstance)
+                {
+                    CellContextRequested?.Invoke(this, hitInstance);
+                    handled = true;
+                    return 0;
+                }
+                break;
+
             case Win32.WM_NCHITTEST:
                 handled = true;
                 // HTCLIENT, not HTNOWHERE. HTNOWHERE tells Windows the point is not in
@@ -843,8 +935,16 @@ public partial class PanelWindow : Window
 
     private IDisposable? _themeSubscription;
 
+    /// <summary>
+    /// Set by <see cref="OnClosed"/> so work that was already in flight can tell that the
+    /// window it was started for is gone. Starting the widget renderer takes seconds, and
+    /// a config edit arriving in that window destroys the panel underneath it.
+    /// </summary>
+    private bool _closed;
+
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
         ClosePopover();
 
         _themeSubscription?.Dispose();

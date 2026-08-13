@@ -134,6 +134,29 @@
                   Execute="immediate" Impersonate="yes" Return="ignore" />
 
     <!--
+      Registering the sensor service during the install, for anyone who wants it that way.
+
+      Off unless asked for: msiexec /i Monitorly.msi SENSORSERVICE=1
+
+      No checkbox, and that is a decision rather than an omission. A checkbox needs
+      WixToolset.UI.wixext, which means a `wix extension add` step in the build script and a
+      wizard where the package currently has none — and the natural place to put one, the
+      exit dialog, runs its action impersonated as the unelevated user, so it would raise a
+      second UAC prompt and buy nothing. The ask belongs in the app instead: Settings has an
+      "Install sensor service" button that explains what it is next to the readings it
+      unlocks, and that path is also the only one that serves the portable zip. This is here
+      for scripted and managed installs, where a property is the right interface anyway.
+
+      Deferred and not impersonated, so it runs as SYSTEM inside the elevated install and
+      costs no prompt at all. NOT UPGRADINGPRODUCTCODE and NOT Installed keep it to a real
+      first install rather than every repair.
+    -->
+    <CustomAction Id="RegisterSensorService"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLFOLDER]Cutout.SensorService.exe&quot; --register"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <!--
       Stop and delete the service on uninstall only, and NOT during the uninstall half of
       a major upgrade: REMOVE="ALL" is true then too, so without the UPGRADINGPRODUCTCODE
       guard every upgrade would silently remove a sensor service the user opted into and
@@ -150,6 +173,10 @@
                   Execute="deferred" Impersonate="no" Return="ignore" />
 
     <InstallExecuteSequence>
+      <!-- After InstallFiles: the exe it runs has to be on disk before it can be run. -->
+      <Custom Action="RegisterSensorService" After="InstallFiles"
+              Condition="SENSORSERVICE=&quot;1&quot; AND NOT Installed" />
+
       <Custom Action="StopSensorService" Before="DeleteSensorService"
               Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="DeleteSensorService" Before="RemoveFiles"

@@ -63,7 +63,8 @@ did, and sets itself to start when you sign in — which that same window tells 
 
 Move the band to another monitor, or another edge, from **tray → Settings → Panel**.
 
-> Config, logs and widgets live in `%AppData%\Cutout`, and the uninstaller removes them.
+> Config, logs and widgets live in `%AppData%\Cutout`. Uninstalling leaves that folder
+> alone — it holds your settings — so delete it by hand if you want a clean sweep.
 > Nothing is written to `HKLM` except the optional sensor service.
 
 ---
@@ -80,16 +81,27 @@ Everything here works with no driver and no elevation:
 `any JSON API`
 
 A few readings need kernel-level access — **CPU package temperature, motherboard fan RPM
-and duty, voltages**. A small service reads those and hands them back over a pipe. Install
-it once and the app starts it on demand afterwards, never asking for elevation again:
+and duty, voltages**. A small service reads those and hands them back over a pipe.
+
+Open **Settings** and press **Install sensor service** in the banner at the top. Windows
+asks for administrator once; the app starts the service on demand from then on and never
+asks again. It also needs the [PawnIO](https://pawnio.eu) driver, and the banner says so if
+it is missing.
+
+Without the service, those sensors appear in Settings **greyed with the reason** rather than
+hidden — a missing sensor should never look the same as a bug.
+
+<details>
+<summary>Installing it without the button</summary>
+
+The same registration, from an elevated PowerShell in the Monitorly folder:
 
 ```powershell
-# once, from an elevated PowerShell
-.\tools\Install-SensorService.ps1
+& ".\Cutout.SensorService.exe" --register     # --unregister to remove it
 ```
 
-Without it, those sensors appear in Settings **greyed with the reason** rather than hidden —
-a missing sensor should never look the same as a bug.
+Or during an MSI install: `msiexec /i Cutout-1.0.0-x64.msi SENSORSERVICE=1`
+</details>
 
 Already running [AIDA64](https://www.aida64.com/)? Turn on its shared-memory export and
 Monitorly reads those sensors too, no service needed.

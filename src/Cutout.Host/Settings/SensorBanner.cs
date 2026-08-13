@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using Cutout.Diagnostics;
 using Cutout.Providers;
 
 namespace Cutout.Settings;
@@ -72,7 +73,7 @@ public sealed class SensorBanner : Border
             return;
         }
 
-        var (headline, steps, footnote) = state.Value;
+        var (headline, steps, footnote, _) = state.Value;
 
         Visibility = Visibility.Visible;
         Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xF0, 0xA6, 0x3C));
@@ -117,8 +118,18 @@ public sealed class SensorBanner : Border
         {
             var details = new StackPanel { Margin = new Thickness(0, 13, 0, 3) };
 
+            // The button first, because it is the answer. The numbered steps below it are
+            // the fallback for a machine where UAC is blocked by policy or where someone
+            // would rather read the command before running it — which is a preference worth
+            // serving, not the default path.
+            if (state.Value.OffersInstall && SensorInstall.ServicePresent)
+                details.Children.Add(InstallRow());
+
             for (var i = 0; i < steps.Length; i++)
                 details.Children.Add(Step(i + 1, steps[i]));
+
+            if (state.Value.OffersInstall && SensorInstall.ServicePresent)
+                details.Children.Add(CommandRow());
 
             details.Children.Add(new TextBlock
             {
@@ -133,6 +144,124 @@ public sealed class SensorBanner : Border
         }
 
         Child = body;
+    }
+
+    /// <summary>Raised after an install finishes, so the window can re-read the state.</summary>
+    public event EventHandler? InstallCompleted;
+
+    /// <summary>
+    /// The one-click path: a button that raises a single UAC prompt and registers the
+    /// service. It replaced three numbered steps that began "open PowerShell as
+    /// administrator" and ended with a path that was wrong on every installed machine.
+    /// </summary>
+    private UIElement InstallRow()
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 13)
+        };
+
+        var install = new Button
+        {
+            Content = "Install sensor service",
+            Style = _tokens["Primary"] as Style,
+            MinWidth = 168
+        };
+
+        var note = new TextBlock
+        {
+            Style = _tokens["Muted"] as Style,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0),
+            Text = "Windows asks for administrator once."
+        };
+
+        install.Click += async (_, _) =>
+        {
+            // The click that starts it must not also toggle the banner shut underneath it.
+            install.IsEnabled = false;
+            install.Content = "Installing…";
+
+            var outcome = await SensorInstall.RegisterAsync();
+
+            install.Content = "Install sensor service";
+            install.IsEnabled = true;
+
+            note.Text = outcome switch
+            {
+                SensorInstallOutcome.Installed =>
+                    "Installed. The readings appear within a few seconds.",
+                SensorInstallOutcome.Declined =>
+                    "Cancelled at the Windows prompt. Nothing was changed.",
+                SensorInstallOutcome.Missing =>
+                    "Cutout.SensorService.exe is not in this folder.",
+                _ => "That did not work. See the log — System, then Open log folder."
+            };
+
+            InstallCompleted?.Invoke(this, EventArgs.Empty);
+        };
+
+        row.Children.Add(install);
+        row.Children.Add(note);
+        return row;
+    }
+
+    /// <summary>
+    /// The same operation as a command, selectable and with a copy button.
+    ///
+    /// The path is built from where this executable actually is, which is the fix for the
+    /// old text: it named <c>tools\Install-SensorService.ps1</c>, a relative path that
+    /// resolved against whatever folder the user's prompt happened to be in and that does
+    /// not exist in either distribution — the publish script copies that file to the install
+    /// root, and the MSI puts it in Program Files.
+    /// </summary>
+    private UIElement CommandRow()
+    {
+        var row = new DockPanel { Margin = new Thickness(0, 9, 0, 0), MaxWidth = 660 };
+
+        var copy = new Button
+        {
+            Content = "Copy",
+            Style = _tokens["Ghost"] as Style,
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        copy.Click += (_, _) =>
+        {
+            try
+            {
+                Clipboard.SetText(SensorInstall.ManualCommand);
+                copy.Content = "Copied";
+            }
+            catch (Exception ex)
+            {
+                Log.Debug($"Clipboard set failed: {ex.Message}");
+                copy.Content = "Copy failed";
+            }
+        };
+
+        DockPanel.SetDock(copy, Dock.Right);
+        row.Children.Add(copy);
+
+        // Read-only rather than a TextBlock: selectable text is the difference between a
+        // command a user can take away and a picture of one.
+        row.Children.Add(new TextBox
+        {
+            Text = SensorInstall.ManualCommand,
+            IsReadOnly = true,
+            IsReadOnlyCaretVisible = true,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
+            FontSize = 11.5,
+            Background = System.Windows.Media.Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = _tokens["InkDim"] as Brush,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap
+        });
+
+        return row;
     }
 
     /// <summary>
@@ -176,22 +305,43 @@ public sealed class SensorBanner : Border
     /// Which of the four situations this machine is in, or null when there is nothing to
     /// report.
     /// </summary>
-    private static (string Headline, string[] Steps, string Footnote)? Assess(
+    private static (string Headline, string[] Steps, string Footnote, bool OffersInstall)? Assess(
         SensorServiceProvider? service)
     {
         // Running elevated with the driver present. Not the recommended shape, but the
         // readings are all there, so there is nothing to warn about.
         if (SensorProvider.Ring0Usable) return null;
 
-        // The service is answering, which is the whole point of it.
-        if (service is { ServiceAvailable: true }) return null;
-
         const string Elevation =
             "Monitorly does not run as administrator on purpose: it renders HTML and " +
             "JavaScript that you or a widget author wrote, and that code must never hold " +
-            "administrator rights. Starting it elevated does work, and it is your machine — " +
-            "but the service is the safer way to the same readings, and it only asks for " +
-            "administrator once.";
+            "administrator rights. The service holds them instead, it is the only part that " +
+            "needs them, and it asks exactly once.";
+
+        // The service answers but cannot reach ring0, which on a normal machine means the
+        // kernel driver is missing.
+        //
+        // This state said nothing at all before, and saying nothing was the worst possible
+        // answer: the old code returned null the moment the service was available, so a user
+        // who installed it and had no PawnIO saw the warning disappear and their CPU
+        // temperature stay blank. The banner going quiet reads as "fixed". It became far
+        // more likely to happen the moment installing the service was one button rather than
+        // a script whose output said this in yellow.
+        if (service is { ServiceAvailable: true })
+        {
+            return service.Ring0Usable
+                ? null
+                : ("The sensor service is running, but the kernel driver it reads through is not installed.",
+                    [
+                        "Download PawnIO 2.2.0 or newer from https://pawnio.eu and install it.",
+                        "Come back and press Refresh on the System page."
+                    ],
+                    "PawnIO is a separate, shared kernel driver — LibreHardwareMonitor and " +
+                    "FanControl install the same one — so Monitorly deliberately does not " +
+                    "bundle it. Do not install 2.1.0: that build is reported to boot-loop " +
+                    "Windows 10 1809 (LibreHardwareMonitor issue #2483).",
+                    false);
+        }
 
         var state = service?.State ?? SensorServiceState.NotInstalled;
 
@@ -200,38 +350,37 @@ public sealed class SensorBanner : Border
             SensorServiceState.NotPermitted => (
                 "The sensor service is installed but will not let this account start it.",
                 [
-                    "Open PowerShell as administrator.",
-                    "Run tools\\Install-SensorService.ps1 from the Monitorly folder again. " +
-                    "It repairs the service's permissions, which is what is wrong here.",
+                    "Press Install sensor service above. It repairs the service's " +
+                    "permissions, which is what is wrong here.",
                     "Come back and press Refresh on the System page."
                 ],
                 "This usually means the service was installed by hand, or by an older " +
                 "version that did not widen its security descriptor to let you start it " +
-                "without a prompt."),
+                "without a prompt.",
+                true),
 
             SensorServiceState.NotAnswering => (
                 "The sensor service is installed but not responding.",
                 [
-                    "Open PowerShell as administrator.",
-                    "Run: Restart-Service CutoutSensorService",
-                    "If that fails, run tools\\Install-SensorService.ps1 again to reinstall it."
+                    "Press Install sensor service above, which re-registers and restarts it."
                 ],
                 "Monitorly starts the service on demand, so it not answering means it " +
                 "stopped, crashed, or something else is using its pipe name. The log has " +
-                "the exact error — System, then Open log folder."),
+                "the exact error — System, then Open log folder.",
+                true),
 
             // NotInstalled, and Unknown, which on this path means the same thing in practice.
             _ => (
                 "CPU package temperature, fan RPM and voltages are unavailable.",
                 [
-                    "Open PowerShell as administrator in the Monitorly folder.",
-                    "Run: .\\tools\\Install-SensorService.ps1",
-                    "That is the only time administrator rights are needed. Monitorly starts " +
-                    "the service by itself from then on, and never asks again."
+                    "Press Install sensor service above. Windows asks for administrator " +
+                    "once, and never again — Monitorly starts the service by itself from " +
+                    "then on."
                 ],
                 "Everything else already works without this: GPU temperature, load, VRAM, " +
                 "fan and power, CPU load and clock, memory, disk, network and weather. " +
-                Elevation)
+                Elevation,
+                true)
         };
     }
 }

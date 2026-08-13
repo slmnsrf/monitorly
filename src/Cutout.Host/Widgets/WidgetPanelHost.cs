@@ -71,6 +71,22 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     public IReadOnlyList<WidgetRect> InteractiveRects { get; private set; } = [];
 
     /// <summary>
+    /// Every cell's rect, in the same host units as <see cref="InteractiveRects"/>.
+    ///
+    /// Distinct from the interactive rects, and deliberately so: those are the regions a
+    /// widget <i>asked</i> to receive the pointer in, and most widgets ask for none. These
+    /// are simply where each cell is, which the shell reports for all of them regardless.
+    ///
+    /// The host needs both because they answer different questions. "Should the band capture
+    /// the cursor here" is the interactive set, and widening it would break the contract that
+    /// makes the band safe to live under — the weather widget goes out of its way to report
+    /// nothing so that it never takes a click. "Which cell did the user just right-click" is
+    /// this one, and it has to include cells that take no clicks at all, because those are
+    /// exactly the ones the contextual menu is for.
+    /// </summary>
+    public IReadOnlyList<WidgetRect> CellRects { get; private set; } = [];
+
+    /// <summary>
     /// Publishes the interactive rects in the host's own units.
     ///
     /// Everything the page reports — cell layout and widget rects alike — is in CSS pixels,
@@ -90,20 +106,29 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     private void RebuildInteractiveRects()
     {
         var scale = _web.RasterizationScale;
-        var flat = _rectsByInstance.Values.SelectMany(r => r);
 
-        InteractiveRects = scale is > 0.999 and < 1.001
-            ? [.. flat]
-            : [.. flat.Select(r => r with
+        InteractiveRects = Scaled(_rectsByInstance.Values.SelectMany(r => r), scale);
+
+        LayoutChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Re-publishes <see cref="CellRects"/> after the shell reports a new layout.</summary>
+    private void RebuildCellRects() =>
+        CellRects = Scaled(
+            _cells.Select(kv => new WidgetRect(kv.Key, kv.Value.X, kv.Value.Y,
+                                               kv.Value.Width, kv.Value.Height)),
+            _web.RasterizationScale);
+
+    private static IReadOnlyList<WidgetRect> Scaled(IEnumerable<WidgetRect> rects, double scale) =>
+        scale is > 0.999 and < 1.001
+            ? [.. rects]
+            : [.. rects.Select(r => r with
               {
                   X = r.X * scale,
                   Y = r.Y * scale,
                   Width = r.Width * scale,
                   Height = r.Height * scale,
               })];
-
-        LayoutChanged?.Invoke(this, EventArgs.Empty);
-    }
 
     /// <summary>
     /// Drops every trace of an instance that is no longer on the panel.
@@ -114,8 +139,12 @@ public sealed class WidgetPanelHost : IAsyncDisposable
     public void ForgetInstance(string instanceId)
     {
         _byInstance.Remove(instanceId);
-        _cells.Remove(instanceId);
         _inputsByInstance.Remove(instanceId);
+
+        // The cell goes the same way as the interactive rects, and for the same reason one
+        // step further along: leaving it would offer a contextual menu for a widget that is
+        // no longer on the band.
+        if (_cells.Remove(instanceId)) RebuildCellRects();
 
         if (_rectsByInstance.Remove(instanceId)) RebuildInteractiveRects();
     }
@@ -274,6 +303,7 @@ public sealed class WidgetPanelHost : IAsyncDisposable
                             r.GetProperty("x").GetDouble(), r.GetProperty("y").GetDouble(),
                             r.GetProperty("width").GetDouble(), r.GetProperty("height").GetDouble());
                     }
+                    RebuildCellRects();
                     break;
 
                 case "fromWidget":
@@ -410,6 +440,42 @@ public sealed class WidgetPanelHost : IAsyncDisposable
             Log.Debug($"settings -> {instanceId}: {payload}");
             await Execute($"window.__cutoutToWidget({JsonSerializer.Serialize(instanceId)}, {payload})");
         }
+    }
+
+    /// <summary>
+    /// Sends one widget its settings, so a single cell can change without the panel being
+    /// torn down and rebuilt.
+    ///
+    /// The instance arrives as a <b>parameter</b> rather than being looked up in
+    /// <see cref="_configByInstance"/>, and that is the whole point. Every reload replaces
+    /// <c>ConfigStore.Current</c> with a freshly deserialized graph — including the reload
+    /// the caller's own save triggers, which the fingerprint check then correctly suppresses.
+    /// The panel survives that, still holding instances from the graph before it, so the map
+    /// here goes stale the first time anything saves. Reading from it would serialize the
+    /// value as it was one edit ago: change the ambient twice and the band shows the first
+    /// choice, then the second, always one behind.
+    ///
+    /// The map is refreshed on the way past for the same reason in reverse — a later
+    /// catalog-driven <see cref="PushSettingsAsync"/> serializes from it, and a stale entry
+    /// there would quietly undo this change the next time AIDA64 started or a display moved.
+    ///
+    /// The full settings object is sent, never a patch of the one key that changed. The
+    /// frame script derives its injected stylesheet from <c>border</c> on every settings
+    /// message, and the kit's <c>bindSettings</c> replaces rather than merges — so a partial
+    /// push reads as "the user cleared everything else".
+    /// </summary>
+    public async Task PushSettingsForAsync(
+        Config.WidgetInstance instance,
+        IReadOnlyDictionary<string, ResolvedMetadata>? metadata)
+    {
+        _configByInstance[instance.InstanceId] = instance;
+
+        if (!_ready || _web.WebView is null) return;
+
+        var payload = $"{{\"channel\":\"settings\",\"value\":{SettingsJsonFor(instance, metadata)}}}";
+        Log.Debug($"settings -> {instance.InstanceId}: {payload}");
+        await Execute(
+            $"window.__cutoutToWidget({JsonSerializer.Serialize(instance.InstanceId)}, {payload})");
     }
 
     /// <summary>

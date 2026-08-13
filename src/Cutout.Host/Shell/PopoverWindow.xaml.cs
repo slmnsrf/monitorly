@@ -12,7 +12,14 @@ using Cutout.Theming;
 namespace Cutout.Shell;
 
 /// <summary>One entry in a popover's action list.</summary>
-public sealed record PopoverAction(string Label, string Glyph, Action Invoke, bool IsWidgetAuthored = false);
+/// <param name="Detail">
+/// One line under the label, for a list where the labels alone are not enough to choose
+/// between. The eleven ambient presets are the case: "aurora / dunes / swirl" asks the user
+/// to pick between eleven words and find out what they meant by trying each one on a band
+/// they are already looking at.
+/// </param>
+public sealed record PopoverAction(
+    string Label, string Glyph, Action Invoke, bool IsWidgetAuthored = false, string? Detail = null);
 
 /// <summary>
 /// Contextual UI for a clicked widget.
@@ -144,6 +151,26 @@ public partial class PopoverWindow : Window
     private UIElement BuildActionContent(PopoverAction action)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
+
+        // A detail line turns the row into two, with the label and the description sharing
+        // the column the label alone would have used. Built by recursion rather than by a
+        // branch through the whole method: the top row is exactly the row this builds
+        // without a detail, and duplicating it to add a line under it is how the two drift.
+        if (action.Detail is { Length: > 0 } detail)
+        {
+            var stacked = new StackPanel();
+            stacked.Children.Add(BuildActionContent(action with { Detail = null }));
+            stacked.Children.Add(new TextBlock
+            {
+                Text = detail,
+                FontSize = 10.5,
+                Margin = new Thickness(22, 1, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Opacity = 0.65,
+                Foreground = new SolidColorBrush(_theme.InkDim)
+            });
+            return stacked;
+        }
 
         row.Children.Add(new TextBlock
         {

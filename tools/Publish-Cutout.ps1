@@ -113,14 +113,20 @@ CPU package temperature and motherboard fan RPM need kernel-level access, which 
 app deliberately does not have -- it renders user-authored content and must never run
 elevated. Those sensors come from a small background service instead.
 
-To enable them, once, from an elevated PowerShell in this folder:
+To enable them: open Settings and press "Install sensor service" in the banner at the
+top. Windows asks for administrator once, and the panel starts the service on demand
+from then on with no further prompts.
 
-    .\Install-SensorService.ps1 -Path .
+The same thing from an elevated PowerShell in this folder, if you prefer:
 
-You will be prompted for administrator rights exactly once. After that the panel
-starts the service on demand with no further prompts. To remove it:
+    & ".\Cutout.SensorService.exe" --register
 
-    .\Install-SensorService.ps1 -Uninstall
+To remove it:
+
+    & ".\Cutout.SensorService.exe" --unregister
+
+These sensors also need the PawnIO driver (https://pawnio.eu). The banner in Settings
+says so if it is missing.
 
 Troubleshooting
 ---------------
