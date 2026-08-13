@@ -16,3 +16,17 @@
 }
 
 .of > span { margin-left: 3px; }
+
+/*
+  The capacity bar, which most readouts do not have.
+
+  Explicit rather than relying on the browser's own [hidden] rule: this widget is styled by
+  three sheets it does not own — the kit, the host's injected frame rules, and whatever a
+  template adds — and a display declaration arriving from any of them would beat a UA
+  default and leave an empty track on every rate and text cell on the band.
+
+  The bar itself is .meter from the kit, unchanged. A capacity readout and a meter are the
+  same picture, so they are the same three pixels, and a template that restyles one restyles
+  both without knowing this widget exists.
+*/
+.meter[hidden] { display: none; }

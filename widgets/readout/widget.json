@@ -1,8 +1,8 @@
 {
   "id": "readout",
   "name": "Readout",
-  "version": "1.1.0",
-  "description": "A plain value with no bar. Good for text and rates.",
+  "version": "1.2.0",
+  "description": "A plain value. Good for text and rates. Bind a capacity to total and it also draws the proportion as a bar.",
   "author": "Monitorly",
   "entry": "index.html",
   "permissions": [
@@ -20,7 +20,7 @@
     },
     "total": {
       "type": "number",
-      "description": "Capacity. Renders the value as \"16.1 / 32 GB\"."
+      "description": "Capacity. Renders the value as \"16.1 / 32 GB\" and draws a bar of value/total. Without it there is no bar, because there is nothing for the value to be a fraction of."
     },
     "detail1": {
       "type": "number",
