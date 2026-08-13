@@ -13,3 +13,8 @@ TestResults/
 # build, run or understand Monitorly. The finished video and its poster are committed under
 # assets/, which is the only part anyone reading this repo has any use for.
 promo/
+# The explainer video. The README shows a still from it instead: a 2.7 MB binary that
+# every clone has to pull, to autoplay nothing on a page GitHub renders as a download
+# link anyway, is not worth what it costs a reader. The file stays in the working tree
+# and in promo/out; it is simply not the repository's to carry.
+assets/*.mp4

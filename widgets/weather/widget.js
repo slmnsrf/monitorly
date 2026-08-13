@@ -476,11 +476,24 @@
       case 'range':
         return (state.high != null && state.low != null)
           ? `${round(state.high)}° / ${round(state.low)}°` : '';
-      default:
-        // "Feels like" is only worth the space when it disagrees with the reading.
+      default: {
+        // "Feels like" is only worth the space when it disagrees with the reading — but
+        // "disagrees" has to be judged at the precision the reading is actually shown to,
+        // and it was not. The temperature renders through CutoutKit.format, which gives one
+        // decimal below 100; the comparison rounded both numbers to whole degrees. So 38.3
+        // against an apparent 37.8 was declared identical and the line vanished, while the
+        // cell displayed 38.3 next to nothing at all. Half a degree suppressed for looking
+        // the same as a number the user was never shown.
+        //
+        // In a dry, windy summer the two agree to the degree most of the time, which is why
+        // this read as a missing reading rather than a rounding quirk: the slot was simply
+        // always empty. Comparing the rendered strings means the line is hidden only when it
+        // would genuinely repeat what is already on screen, character for character.
         if (state.feels == null || state.value == null) return '';
-        return round(state.feels) === round(state.value)
-          ? '' : `feels ${round(state.feels)}°`;
+
+        const feels = CutoutKit.format(state.feels);
+        return feels === CutoutKit.format(state.value) ? '' : `feels ${feels}°`;
+      }
     }
   }
 
