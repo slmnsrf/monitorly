@@ -85,7 +85,7 @@
                            Visibility="Collapsed"/>
             </DockPanel>
 
-            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+            <StackPanel x:Name="ValueRow" Orientation="Horizontal" Margin="0,2,0,0">
                 <TextBlock x:Name="ValueText"
                            Foreground="{DynamicResource Theme.Ink}"
                            FontFamily="{DynamicResource Theme.NumericFontFamily}"
@@ -101,11 +101,11 @@
 
             <!-- Drill-down: the history behind the number is the reason a click exists.
                  Configuration lives below it, not instead of it. -->
-            <Border Height="56" Margin="0,8,0,0" ClipToBounds="True">
+            <Border x:Name="SparkFrame" Height="56" Margin="0,8,0,0" ClipToBounds="True">
                 <Canvas x:Name="SparkCanvas" ClipToBounds="True"/>
             </Border>
 
-            <DockPanel Margin="0,2,0,0" LastChildFill="False">
+            <DockPanel x:Name="RangeRow" Margin="0,2,0,0" LastChildFill="False">
                 <TextBlock x:Name="MinText" DockPanel.Dock="Left"
                            Foreground="{DynamicResource Theme.InkDim}" FontSize="10"/>
                 <TextBlock x:Name="MaxText" DockPanel.Dock="Right"

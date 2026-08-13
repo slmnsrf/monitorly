@@ -356,6 +356,15 @@ public sealed class WidgetTile : Observable
     /// <summary>The address this tile reads, shown in the drill-down so the number is traceable.</summary>
     public string SourceDescription => string.IsNullOrEmpty(ValueAddress) ? "unbound" : ValueAddress;
 
+    /// <summary>
+    /// Whether this cell reads anything at all.
+    ///
+    /// False for the cells that are their own picture — an ambient animation, an image, a
+    /// video. They have no number, no history and no source, so the popover's whole reading
+    /// panel is four ways of saying nothing about them.
+    /// </summary>
+    public bool HasReading => !string.IsNullOrEmpty(ValueAddress);
+
     public DateTimeOffset LastUpdated { get; private set; }
 
     /// <summary>Labels are cased by the template, not hard-coded in config.</summary>

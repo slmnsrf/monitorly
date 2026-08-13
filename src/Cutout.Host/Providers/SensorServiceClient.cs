@@ -50,6 +50,27 @@ public sealed class SensorServiceClient : IDisposable
     /// <summary>The service is demand-start, so the first connection has to ask for it.</summary>
     private bool _startAttempted;
 
+    /// <summary>Polls since the last time the SCM was asked, for the backoff above.</summary>
+    private int _sinceStartAttempt;
+
+    /// <summary>
+    /// The last failure already written to the log, so a permanent condition is reported
+    /// once rather than once per poll.
+    ///
+    /// The same latch the squatter warning uses, and for the same reason: "the sensor
+    /// service is not installed" is true every second of every session on a machine that
+    /// does not have it, and at one line a second that is eighty-odd thousand lines a day
+    /// burying everything worth reading.
+    /// </summary>
+    private string? _loggedError;
+
+    private void LogOnce(string message)
+    {
+        if (_loggedError == message) return;
+        _loggedError = message;
+        Log.Debug(message);
+    }
+
     public async Task<bool> TryConnectAsync(CancellationToken ct, int timeoutMs = 1500)
     {
         if (IsConnected) return true;
@@ -75,10 +96,19 @@ public sealed class SensorServiceClient : IDisposable
         // Only for those two states. Once the service exists and is startable, a failure to
         // connect is the service being wedged or its pipe squatted, and hammering the SCM
         // every poll would neither fix that nor be free.
+        // Backed off rather than tried on every poll. The provider polls once a second, and
+        // on the overwhelmingly common machine — one where the user never installs the
+        // service — retrying meant an OpenSCManager and a failed OpenService every second
+        // forever, for a feature they declined. The first attempt is still immediate, so the
+        // start that matters at launch is unchanged; after that it is every thirtieth poll,
+        // which finds a freshly installed service well inside the time the install button
+        // spends waiting for exactly that.
         if (!_startAttempted ||
-            State is SensorServiceState.NotInstalled or SensorServiceState.NotPermitted)
+            (State is SensorServiceState.NotInstalled or SensorServiceState.NotPermitted &&
+             ++_sinceStartAttempt >= 30))
         {
             _startAttempted = true;
+            _sinceStartAttempt = 0;
             if (TryStartService()) await Task.Delay(400, ct).ConfigureAwait(false);
         }
 
@@ -212,13 +242,14 @@ public sealed class SensorServiceClient : IDisposable
                     _ => SensorServiceState.NotAnswering
                 };
 
-                Log.Debug($"OpenService failed: {LastError}");
+                LogOnce($"OpenService failed: {LastError}");
                 return false;
             }
 
             if (NativeMethods.StartService(service, 0, 0))
             {
                 Log.Info("Sensor service started on demand.");
+                _loggedError = null;   // whatever was wrong no longer is; say so if it returns
                 return true;
             }
 
@@ -227,7 +258,7 @@ public sealed class SensorServiceClient : IDisposable
 
             LastError = $"The sensor service would not start (error {startError}).";
             State = SensorServiceState.NotAnswering;
-            Log.Debug(LastError);
+            LogOnce(LastError);
             return false;
         }
         finally

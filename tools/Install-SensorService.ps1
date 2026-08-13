@@ -73,5 +73,7 @@ $verb = if ($Uninstall) { '--unregister' } else { '--register' }
 & $exe $verb
 if ($LASTEXITCODE -ne 0) { throw "$exe $verb failed with exit code $LASTEXITCODE." }
 
-Write-Host ""
-Write-Host "Verify with:  sc.exe qc CutoutSensors   and   sc.exe sdshow CutoutSensors"
+if (-not $Uninstall) {
+    Write-Host ""
+    Write-Host "Verify with:  sc.exe qc CutoutSensors   and   sc.exe sdshow CutoutSensors"
+}

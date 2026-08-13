@@ -275,11 +275,18 @@ public partial class PanelWindow : Window
     private static WidgetTile? TileOf(object? source) =>
         (source as FrameworkElement)?.DataContext as WidgetTile;
 
+    /// <summary>
+    /// Hover feedback, without the hand cursor.
+    ///
+    /// A hand says "clicking this does something", and on the native renderer a left click
+    /// now does nothing — the contextual menu moved to the right button so that both
+    /// renderers agree about whose gesture the primary click is. The highlight stays,
+    /// because it tells the user which cell the pointer is on, which is still true.
+    /// </summary>
     private void OnTileMouseEnter(object sender, MouseEventArgs e)
     {
         if (TileOf(e.OriginalSource) is not { } tile || !tile.Interactive) return;
         tile.IsHovered = true;
-        Mouse.OverrideCursor = Cursors.Hand;
     }
 
     private void OnTileMouseLeave(object sender, MouseEventArgs e)
@@ -287,9 +294,13 @@ public partial class PanelWindow : Window
         if (TileOf(e.OriginalSource) is not { } tile) return;
         tile.IsHovered = false;
         tile.IsPressed = false;
-        if (_vm.Tiles.All(t => !t.IsHovered)) Mouse.OverrideCursor = null;
     }
 
+    /// <summary>
+    /// Press feedback only. Nothing is activated on release any more, but a cell that does
+    /// not acknowledge being pressed reads as a dead panel — and this one is WS_EX_NOACTIVATE,
+    /// so Windows gives the user no other confirmation that the click landed at all.
+    /// </summary>
     private void OnTileMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (TileOf(e.OriginalSource) is not { } tile || !tile.Interactive) return;

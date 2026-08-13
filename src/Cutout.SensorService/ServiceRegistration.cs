@@ -113,7 +113,13 @@ public static class ServiceRegistration
         // start= demand, not auto. The panel starts the service when a user actually binds a
         // ring0 sensor; a SYSTEM process polling SMBus around the clock for a UI that may not
         // be running is a defect, not a feature.
-        Sc($"create {ServiceName} binPath= \"{exe}\" DisplayName= \"{DisplayName}\" " +
+        //
+        // The binary path is quoted *inside* the argument as well as around it. The outer
+        // quotes are consumed by sc.exe's own argument parsing, so passing them alone stores
+        // an unquoted ImagePath — and "C:\Program Files\..." unquoted is the textbook
+        // unquoted-service-path finding, on a LocalSystem service. The PowerShell script this
+        // replaced embedded literal quotes deliberately; porting it lost them.
+        Sc($"create {ServiceName} binPath= \"\\\"{exe}\\\"\" DisplayName= \"{DisplayName}\" " +
            "start= demand obj= LocalSystem");
 
         Sc($"description {ServiceName} \"{Description}\"");
@@ -155,6 +161,19 @@ public static class ServiceRegistration
         }
 
         Sc($"stop {ServiceName}", tolerateFailure: true);
+
+        // sc stop only posts the stop control and returns; the service is still running, or
+        // STOP_PENDING, when it comes back. Deleting one in that state succeeds but only
+        // marks it delete-pending, and the sc create that follows a re-register then fails
+        // with 1072, ERROR_SERVICE_MARKED_FOR_DELETE.
+        //
+        // Which is the path the banner sends people down: "the service is installed but not
+        // responding" is a *running* process, and the button offered to re-register it. On a
+        // clean machine — service absent — none of this happens, so the button tests fine
+        // and fails exactly for the users it was meant to rescue. The script this replaced
+        // waited (WaitForStatus 20s, then two more seconds); porting it dropped the wait.
+        WaitForStopped(TimeSpan.FromSeconds(20));
+
         Sc($"delete {ServiceName}");
 
         Console.WriteLine($"Removed '{ServiceName}'.");
@@ -165,6 +184,52 @@ public static class ServiceRegistration
     }
 
     private static bool Exists() => Sc($"query {ServiceName}", tolerateFailure: true) == 0;
+
+    /// <summary>
+    /// Polls until the service has actually stopped, or the wait runs out.
+    ///
+    /// Running out is not an error here. The caller is about to delete the service anyway,
+    /// and a service wedged inside a hardware read — which is the failure this whole path
+    /// exists to recover from — may genuinely never reach STOPPED. Deleting a wedged service
+    /// still works; it just takes effect when its process finally exits.
+    /// </summary>
+    private static void WaitForStopped(TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            if (QueryState() is null or "STOPPED") return;
+            Thread.Sleep(250);
+        }
+
+        Console.WriteLine($"'{ServiceName}' did not stop within {timeout.TotalSeconds:0}s; " +
+                          "removing it anyway.");
+    }
+
+    /// <summary>
+    /// The service's current state as sc.exe names it, or null when it does not exist.
+    ///
+    /// Scraped from `sc query` output rather than read through ServiceController, which is
+    /// in System.ServiceProcess and would be one more assembly in a self-contained build for
+    /// a string this code already has in front of it.
+    /// </summary>
+    private static string? QueryState()
+    {
+        var (exitCode, output) = ScWithOutput($"query {ServiceName}");
+        if (exitCode != 0) return null;
+
+        // "        STATE              : 1  STOPPED"
+        foreach (var line in output.Split('\n'))
+        {
+            if (!line.Contains("STATE", StringComparison.Ordinal)) continue;
+
+            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length == 0 ? null : parts[^1].Trim();
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Whether the kernel driver the ring0 reads actually go through is installed. Without
@@ -179,6 +244,19 @@ public static class ServiceRegistration
     }
 
     private static int Sc(string arguments, bool tolerateFailure = false)
+    {
+        var (exitCode, output) = ScWithOutput(arguments);
+
+        if (exitCode != 0 && !tolerateFailure)
+        {
+            throw new InvalidOperationException(
+                $"sc.exe {arguments.Split(' ')[0]} failed with exit code {exitCode}. {output.Trim()}");
+        }
+
+        return exitCode;
+    }
+
+    private static (int ExitCode, string Output) ScWithOutput(string arguments)
     {
         var start = new ProcessStartInfo
         {
@@ -196,17 +274,16 @@ public static class ServiceRegistration
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Could not start sc.exe.");
 
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
+        // Read asynchronously rather than one stream then the other: a child that fills the
+        // pipe this end is not reading deadlocks both. sc.exe never writes enough to do that,
+        // but a blocking sequential read is the wrong pattern to leave lying around.
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
 
-        if (process.ExitCode != 0 && !tolerateFailure)
-        {
-            throw new InvalidOperationException(
-                $"sc.exe {arguments.Split(' ')[0]} failed with exit code {process.ExitCode}. " +
-                (string.IsNullOrWhiteSpace(error) ? output : error).Trim());
-        }
+        var output = stdout.Result;
+        var error = stderr.Result;
 
-        return process.ExitCode;
+        return (process.ExitCode, string.IsNullOrWhiteSpace(error) ? output : error);
     }
 }

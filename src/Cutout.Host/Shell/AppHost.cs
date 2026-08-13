@@ -316,7 +316,7 @@ public sealed class AppHost : IAsyncDisposable
         vm.StatusLine = $"{monitor.FriendlyName} · {panelConfig.Edge} · {panelConfig.ThicknessDip:0}dip";
 
         var panel = new PanelWindow(display, monitor, vm);
-        panel.CellContextRequested += (_, id) => OnCellContextRequested(panel, panelConfig, id);
+        panel.CellContextRequested += (_, id) => OnCellContextRequested(panel, panelConfig.Id, id);
         panel.WidgetActionRequested += (_, request) => OnWidgetActionRequested(panelConfig, request);
 
         // Shown first, then hidden if it should be. Show is what creates the window handle
@@ -626,12 +626,24 @@ public sealed class AppHost : IAsyncDisposable
     /// string — so that a widget can neither invent an action nor fire one without a
     /// real click. See PLAN section 4.
     /// </summary>
-    private void OnCellContextRequested(PanelWindow panel, PanelConfig panelConfig, string instanceId)
+    private void OnCellContextRequested(PanelWindow panel, string panelId, string instanceId)
     {
-        var instance = panelConfig.Widgets.FirstOrDefault(w =>
+        // Resolved from the live graph on every open, never from the PanelConfig this
+        // panel was built with.
+        //
+        // That object stops being the current one the first time anything saves: every
+        // reload replaces ConfigStore.Current wholesale, including the reload this commit's
+        // own scheme deliberately provokes and then suppresses by fingerprint. The panel
+        // rightly survives it, so a captured config is one edit stale from then on — and the
+        // menu reads the setting it is about to put a tick against. Change the ambient twice
+        // and the tick sits on the first choice while the band plays the second.
+        var panelConfig = _configStore.Current.Panels.FirstOrDefault(p =>
+            string.Equals(p.Id, panelId, StringComparison.OrdinalIgnoreCase));
+
+        var instance = panelConfig?.Widgets.FirstOrDefault(w =>
             string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
 
-        if (instance is null) return;
+        if (panelConfig is null || instance is null) return;
 
         var actions = MenuFor(panelConfig, instance);
 
@@ -956,11 +968,23 @@ public sealed class AppHost : IAsyncDisposable
 
         instance.Settings[key] = value;
 
-        ApplyWidgetSettingsLive(panelConfig, instance);
+        ApplyWidgetSettingsLive(panelConfig, instance, AffectsTile(key));
 
         _configStore.Save(config);
         Log.Info($"[{panelId}] widget '{instanceId}' setting '{key}' -> {value}");
     }
+
+    /// <summary>
+    /// Whether a setting is one the native tile displays, and so whether changing it means
+    /// rebuilding the view model.
+    ///
+    /// These four are what <c>SettingsJsonFor</c> resolves from the address catalog and what
+    /// a <see cref="WidgetTile"/> is built out of. Everything else — an ambient preset, a
+    /// widget's own options — is the widget's business and reaches it on the settings
+    /// channel without the tiles being touched.
+    /// </summary>
+    private static bool AffectsTile(string key) =>
+        key is "label" or "unit" or "min" or "max";
 
     /// <summary>
     /// Re-applies cells whose settings a caller has already edited in the live graph, then
@@ -974,6 +998,12 @@ public sealed class AppHost : IAsyncDisposable
     {
         var config = _configStore.Current;
 
+        // Every caller of this is renaming cells, so the tiles do need rebuilding — but once
+        // per panel, not once per cell. LoadWidgets rebuilds every tile on the panel, so
+        // doing it per rename threw away and re-seeded the same view model N times, and N is
+        // "how many cells read this weather source".
+        var reloaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var (panelId, instanceId) in touched)
         {
             var panelConfig = config.Panels.FirstOrDefault(p =>
@@ -982,8 +1012,9 @@ public sealed class AppHost : IAsyncDisposable
             var instance = panelConfig?.Widgets.FirstOrDefault(w =>
                 string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
 
-            if (panelConfig is not null && instance is not null)
-                ApplyWidgetSettingsLive(panelConfig, instance);
+            if (panelConfig is null || instance is null) continue;
+
+            ApplyWidgetSettingsLive(panelConfig, instance, reloadTiles: reloaded.Add(panelId));
         }
 
         _configStore.Save(config);
@@ -999,18 +1030,32 @@ public sealed class AppHost : IAsyncDisposable
     /// the change would appear instantly and then cost a full rebuild half a second later
     /// anyway. Same trap <see cref="SetTemplate"/> documents.
     /// </summary>
-    private void ApplyWidgetSettingsLive(PanelConfig panelConfig, WidgetInstance instance)
+    /// <param name="reloadTiles">
+    /// Whether the native view model has to be rebuilt as well.
+    ///
+    /// Only for settings the <i>tile</i> reads — its label, unit or range. Rebuilding it
+    /// constructs new WidgetTiles, and each one carries the last 180 samples of its value:
+    /// the history the popover charts, which is now the only reason to right-click a CPU or
+    /// GPU cell at all. Doing it unconditionally meant changing the ambient reset every
+    /// other cell's chart to "collecting…", which is neither seamless nor "only that cell
+    /// updates".
+    /// </param>
+    private void ApplyWidgetSettingsLive(
+        PanelConfig panelConfig, WidgetInstance instance, bool reloadTiles)
     {
         if (!_panels.TryGetValue(panelConfig.Id, out var panel)) return;
 
-        // The native tiles first, because the metadata the widget is about to be sent is
-        // read off them — a setting that renames a cell has to reach the tile before the
-        // push, or the widget is handed the label it is replacing.
-        var display = ForDisplay(panelConfig, _hub?.CatalogIfBuilt);
-        panel.ViewModel.LoadWidgets(display.Widgets, _hub?.CatalogIfBuilt);
-        if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
-        SeedFromSnapshot(panel.ViewModel);
-        panel.ApplyLayout();
+        if (reloadTiles)
+        {
+            // The native tiles first, because the metadata the widget is about to be sent is
+            // read off them — a setting that renames a cell has to reach the tile before the
+            // push, or the widget is handed the label it is replacing.
+            var display = ForDisplay(panelConfig, _hub?.CatalogIfBuilt);
+            panel.ViewModel.LoadWidgets(display.Widgets, _hub?.CatalogIfBuilt);
+            if (panel.ActiveTheme is not null) panel.ViewModel.ApplyTheme(panel.ActiveTheme);
+            SeedFromSnapshot(panel.ViewModel);
+            panel.ApplyLayout();
+        }
 
         panel.PushWidgetSettings(instance);
 

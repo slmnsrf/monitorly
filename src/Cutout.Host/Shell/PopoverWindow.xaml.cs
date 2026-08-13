@@ -124,7 +124,23 @@ public partial class PopoverWindow : Window
             ? _tile.SourceDescription
             : $"{_tile.SourceDescription} · {Describe(age)}";
 
-        DrawSparkline();
+        // A cell with no reading gets no reading panel.
+        //
+        // The ambient cell is the case: it plays an animation and reports no value at all,
+        // so the number, the unit, the chart and the range read "—" and "collecting…" above
+        // the list of animations that is the entire reason the menu opened. An empty chart is
+        // not information about a widget that has nothing to chart.
+        if (!_tile.HasReading)
+        {
+            ValueRow.Visibility = Visibility.Collapsed;
+            SparkFrame.Visibility = Visibility.Collapsed;
+            RangeRow.Visibility = Visibility.Collapsed;
+            SourceText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            DrawSparkline();
+        }
 
         foreach (var action in actions)
         {

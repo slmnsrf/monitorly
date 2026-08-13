@@ -7,10 +7,11 @@
   user-authored HTML and JavaScript, so it must never hold administrator rights
   Installing is privileged; running is not.
 
-  The optional sensor service is deliberately NOT registered by this package. Registering
-  it is a separate, explicit choice the user makes by running Install-SensorService.ps1,
-  because it is the one component that puts a LocalSystem process on the machine and that
-  should never happen as a silent side effect of installing a desktop panel.
+  The optional sensor service is NOT registered by default. It is the one component that
+  puts a LocalSystem process on the machine, and that must never be a silent side effect of
+  installing a desktop panel. The user is asked instead — by the app, which can explain what
+  it is next to the readings it unlocks, and which is also the only path the portable zip
+  has. A scripted install can opt in with SENSORSERVICE=1; see the custom action below.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
@@ -98,8 +99,9 @@
          below, along with the mark saying it has done so.
       2. The sensor service. A LocalSystem process outliving the application that
          installed it is the one genuinely serious leftover here, so uninstall stops and
-         deletes it. It is registered by a separate opt-in script rather than by this
-         package, but removing it is still this package's responsibility.
+         deletes it. Whoever registered it — the button in Settings, the service binary's
+         own --register, or this package with SENSORSERVICE=1 — removing it is this
+         package's responsibility.
       3. %AppData%\Cutout, which includes the WebView2 user data folder and can reach
          hundreds of MB. Deliberately NOT removed: it also holds the user's config, and
          silently deleting settings on uninstall is worse than leaving a folder behind.

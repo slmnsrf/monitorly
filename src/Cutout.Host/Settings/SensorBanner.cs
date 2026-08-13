@@ -122,14 +122,26 @@ public sealed class SensorBanner : Border
             // the fallback for a machine where UAC is blocked by policy or where someone
             // would rather read the command before running it — which is a preference worth
             // serving, not the default path.
-            if (state.Value.OffersInstall && SensorInstall.ServicePresent)
-                details.Children.Add(InstallRow());
+            var canInstall = state.Value.OffersInstall && SensorInstall.ServicePresent;
 
-            for (var i = 0; i < steps.Length; i++)
-                details.Children.Add(Step(i + 1, steps[i]));
+            if (canInstall) details.Children.Add(InstallRow());
 
-            if (state.Value.OffersInstall && SensorInstall.ServicePresent)
-                details.Children.Add(CommandRow());
+            // The steps say "press the button above", so when there is no button they would
+            // point at nothing. That is not hypothetical: a source tree run without
+            // publishing the service, or an install someone has pruned, both land here.
+            if (state.Value.OffersInstall && !SensorInstall.ServicePresent)
+            {
+                details.Children.Add(Step(1,
+                    "Cutout.SensorService.exe is not in this folder, so there is nothing to " +
+                    $"install. Expected it at {SensorInstall.ServicePath}"));
+            }
+            else
+            {
+                for (var i = 0; i < steps.Length; i++)
+                    details.Children.Add(Step(i + 1, steps[i]));
+            }
+
+            if (canInstall) details.Children.Add(CommandRow());
 
             details.Children.Add(new TextBlock
             {
@@ -146,8 +158,23 @@ public sealed class SensorBanner : Border
         Child = body;
     }
 
-    /// <summary>Raised after an install finishes, so the window can re-read the state.</summary>
+    /// <summary>
+    /// Raised once an install has finished <i>and</i> the app has had a chance to notice it,
+    /// so anything else on the page re-reads a state that has actually settled.
+    /// </summary>
     public event EventHandler? InstallCompleted;
+
+    /// <summary>
+    /// What the last install attempt did, kept on the banner rather than on a control.
+    ///
+    /// Everything below <see cref="Show"/> is rebuilt on every call, so a message written
+    /// onto a TextBlock is destroyed by the next redraw — which the install itself triggers.
+    /// Holding it here is what lets it survive.
+    /// </summary>
+    private string? _notice;
+
+    /// <summary>True while waiting for the provider to notice a service that now exists.</summary>
+    private bool _settling;
 
     /// <summary>
     /// The one-click path: a button that raises a single UAC prompt and registers the
@@ -164,7 +191,8 @@ public sealed class SensorBanner : Border
 
         var install = new Button
         {
-            Content = "Install sensor service",
+            Content = _settling ? "Installing…" : "Install sensor service",
+            IsEnabled = !_settling,
             Style = _tokens["Primary"] as Style,
             MinWidth = 168
         };
@@ -174,24 +202,24 @@ public sealed class SensorBanner : Border
             Style = _tokens["Muted"] as Style,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0),
-            Text = "Windows asks for administrator once."
+            MaxWidth = 420,
+            TextWrapping = TextWrapping.Wrap,
+            Text = _notice ?? "Windows asks for administrator once."
         };
 
         install.Click += async (_, _) =>
         {
-            // The click that starts it must not also toggle the banner shut underneath it.
+            if (_settling) return;
+
+            _settling = true;
             install.IsEnabled = false;
             install.Content = "Installing…";
 
             var outcome = await SensorInstall.RegisterAsync();
 
-            install.Content = "Install sensor service";
-            install.IsEnabled = true;
-
-            note.Text = outcome switch
+            _notice = outcome switch
             {
-                SensorInstallOutcome.Installed =>
-                    "Installed. The readings appear within a few seconds.",
+                SensorInstallOutcome.Installed => "Installed. Waiting for the first reading…",
                 SensorInstallOutcome.Declined =>
                     "Cancelled at the Windows prompt. Nothing was changed.",
                 SensorInstallOutcome.Missing =>
@@ -199,12 +227,51 @@ public sealed class SensorBanner : Border
                 _ => "That did not work. See the log — System, then Open log folder."
             };
 
-            InstallCompleted?.Invoke(this, EventArgs.Empty);
+            if (outcome != SensorInstallOutcome.Installed)
+            {
+                _settling = false;
+                Show(_service);
+                return;
+            }
+
+            await SettleAsync();
         };
 
         row.Children.Add(install);
         row.Children.Add(note);
         return row;
+    }
+
+    /// <summary>
+    /// Waits for the running app to notice the service that has just appeared, then redraws.
+    ///
+    /// Redrawing the instant the installer exits was worse than not redrawing at all. The
+    /// provider polls on its own schedule and has to get through a pipe connect before it
+    /// knows anything, so at that moment its state is still "not installed" — the banner
+    /// re-rendered the identical warning the user had just fixed, and, because nothing
+    /// redraws again on its own, kept it there. Granting administrator and being told
+    /// nothing happened is a worse outcome than the errand this button replaced.
+    /// </summary>
+    private async Task SettleAsync()
+    {
+        Show(_service);   // shows "Installing…" and the notice while this runs
+
+        // About eight seconds: the client's own retry is a second apart, and the pipe connect
+        // and demand-start behind it are each allowed longer than that. Bounded rather than
+        // open-ended, because a service that was installed and still cannot answer is a real
+        // state with its own advice, and the banner should get around to giving it.
+        for (var i = 0; i < 16 && _service is { ServiceAvailable: false }; i++)
+            await Task.Delay(500);
+
+        _settling = false;
+
+        // Cleared on success: the banner is about to either vanish or change to the PawnIO
+        // advice, and in both cases it now says something truer than the notice would.
+        if (_service is { ServiceAvailable: true }) _notice = null;
+        else _notice = "Installed, but the service is not answering yet.";
+
+        Show(_service);
+        InstallCompleted?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
