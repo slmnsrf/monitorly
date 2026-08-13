@@ -13,7 +13,8 @@
   it is next to the readings it unlocks, and which is also the only path the portable zip
   has. A scripted install can opt in with SENSORSERVICE=1; see the custom action below.
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
 
   <Package Name="Monitorly"
            Manufacturer="Monitorly"
@@ -140,14 +141,18 @@
 
       Off unless asked for: msiexec /i Monitorly.msi SENSORSERVICE=1
 
-      No checkbox, and that is a decision rather than an omission. A checkbox needs
-      WixToolset.UI.wixext, which means a `wix extension add` step in the build script and a
-      wizard where the package currently has none — and the natural place to put one, the
-      exit dialog, runs its action impersonated as the unelevated user, so it would raise a
-      second UAC prompt and buy nothing. The ask belongs in the app instead: Settings has an
-      "Install sensor service" button that explains what it is next to the readings it
-      unlocks, and that path is also the only one that serves the portable zip. This is here
-      for scripted and managed installs, where a property is the right interface anyway.
+      No checkbox in the wizard, and not for want of trying. WiX will not add a control to a
+      stock dialog — authoring WelcomeEulaDlg to append one fails with "Duplicate Dialog with
+      identifier", and its layout has no free space anyway: the text pane ends at y=198, the
+      licence checkbox occupies 207-225, and the divider is at 234. Offering it would mean
+      hand-authoring a replacement dialog set, and the exit dialog is not an alternative —
+      its actions run impersonated as the unelevated user, so a checkbox there would raise a
+      second UAC prompt to do what this action does with none.
+
+      The ask lives in the app instead, which is the better place regardless: Settings has an
+      "Install sensor service" button with room to explain what it is next to the readings it
+      unlocks, and that is also the only path the portable zip has. This property remains for
+      scripted and managed installs, where a property is the right interface anyway.
 
       Deferred and not impersonated, so it runs as SYSTEM inside the elevated install and
       costs no prompt at all. NOT UPGRADINGPRODUCTCODE and NOT Installed keep it to a real
@@ -193,6 +198,67 @@
       <ComponentGroupRef Id="ApplicationFiles" />
       <ComponentGroupRef Id="Shortcuts" />
     </Feature>
+
+    <!--
+      ================================================================= the wizard
+
+      Before this the package declared no UI at all, which does not mean "a simple
+      installer" — it means *none*. Double-clicking it showed a progress bar and ended,
+      with no statement of what Monitorly is, no mention that it is about to reserve part
+      of your screen, no completion screen, and no launch. The honest description of that
+      experience is "I ran the installer and nothing happened", and the user then had to go
+      and find a Start menu entry to discover it had worked.
+
+      Two screens, because two is what there is to say. There is no install-location page:
+      a self-contained desktop utility goes in Program Files and asking is a click that
+      changes nothing for almost everybody.
+
+      Needs WixToolset.UI.wixext, which is why the publish script passes -ext. That
+      dependency was refused once, when all it would have bought was a checkbox for the
+      sensor service; it buys the whole first-run experience here, which is a different
+      trade.
+    -->
+    <ui:WixUI Id="WixUI_Minimal" />
+
+    <!--
+      The welcome page's body. WixUI_Minimal renders this where a EULA normally goes, and
+      it carries the licence at the end — but it leads with what the product is and what
+      installing it will do to the screen, because that is what somebody standing in front
+      of this dialog actually needs to know. A licence nobody reads at the top of the one
+      page they do read is a wasted page.
+    -->
+    <WixVariable Id="WixUILicenseRtf" Value="Intro.rtf" />
+
+    <!--
+      Launch on finish, ticked. Installing a thing you cannot see until you hunt for a
+      shortcut is the failure this whole section exists to fix.
+
+      Impersonated, which is the point: WixShellExecTarget runs as the invoking user, so the
+      app starts unelevated even though the install around it was not. Monitorly renders
+      user-authored HTML and JavaScript and must never inherit the installer's rights.
+    -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Monitorly" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+    <!--
+      Started directly rather than through the Util extension's WixShellExec, which would
+      mean a second extension on the build for one call.
+
+      asyncNoWait, and it is load-bearing: Monitorly runs until the user quits it, so any
+      other return value leaves msiexec waiting on a process that will still be alive
+      tomorrow, with the finish dialog stuck on screen.
+    -->
+    <CustomAction Id="LaunchApplication"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="[INSTALLFOLDER]Cutout.exe"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="asyncNoWait" />
+
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
 
   </Package>
 </Wix>

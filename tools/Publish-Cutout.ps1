@@ -208,7 +208,10 @@ if ($Msi) {
     try {
         # -d Version=... feeds the wxs's $(var.Version), so the package version and the
         # assemblies inside it come from the same number.
-        & wix build $wxs -arch x64 -d "Version=$version.0" -o $msiPath
+        # -ext for the wizard. Install it once with:
+        #   wix extension add -g WixToolset.UI.wixext/5.0.2
+        & wix build $wxs -arch x64 -ext WixToolset.UI.wixext `
+                    -d "Version=$version.0" -o $msiPath
         if ($LASTEXITCODE -ne 0) { throw "wix build failed." }
     }
     finally { Pop-Location }

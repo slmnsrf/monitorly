@@ -2499,6 +2499,105 @@ public partial class SettingsWindow : Window
         row.Children.Add(NewButton("Refresh", (_, _) => BuildSystemTab()));
         diagnosticsStack.Children.Add(row);
         SystemHost.Children.Add(diagnostics);
+
+        SystemHost.Children.Add(BuildRemoveCard());
+    }
+
+    /// <summary>
+    /// Getting rid of Monitorly, from inside Monitorly.
+    ///
+    /// Last on the page, because it is the thing you want to be able to find and not the
+    /// thing you want to meet first.
+    ///
+    /// It is here at all because this app is harder to remove than most: it reserves part of
+    /// the screen, it adds itself to the per-user Run key on first launch, and it may have
+    /// registered a LocalSystem service. The last two outlive a deleted folder, and nothing
+    /// on the machine would ever tell you they were still there.
+    /// </summary>
+    private Border BuildRemoveCard()
+    {
+        var card = NewCard();
+        var stack = (StackPanel)card.Child;
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = "Remove Monitorly",
+            Style = (Style)FindResource("Section")
+        });
+
+        var installed = Uninstall.IsInstalled;
+
+        stack.Children.Add(new TextBlock
+        {
+            Style = (Style)FindResource("Muted"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 620,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Text = installed
+                ? "Removes the app, its shortcuts, the startup entry and the sensor service. " +
+                  "Your settings are kept — the uninstaller does not touch them, because " +
+                  "deleting somebody's configuration on the way out is not a tidy-up."
+                : "This copy runs from a folder, so there is no uninstaller: quit Monitorly " +
+                  $"and delete {Uninstall.Folder}. Two things live outside that folder and " +
+                  "would be left behind, so remove them here first."
+        });
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 14, 0, 0)
+        };
+
+        if (installed)
+        {
+            buttons.Children.Add(NewButton("Uninstall Monitorly…", (_, _) =>
+            {
+                // Left running on purpose. Windows Installer sees its own files in use and
+                // offers to close it, which is the normal experience — quitting first would
+                // strand anyone who then cancels with no band and no obvious way back.
+                Status(Uninstall.Start()
+                    ? "Handed over to the Windows uninstaller."
+                    : "Could not start the uninstaller. See the log.");
+            }));
+        }
+        else
+        {
+            var startup = NewButton("Remove from startup", (_, _) =>
+            {
+                StartupRegistration.SetEnabled(false);
+                Status("Monitorly will not start when you sign in.");
+                BuildSystemTab();
+            });
+            startup.IsEnabled = StartupRegistration.IsEnabled;
+            buttons.Children.Add(startup);
+
+            var service = NewButton("Remove sensor service", async (_, _) =>
+            {
+                Status("Removing the sensor service…");
+                var outcome = await SensorInstall.UnregisterAsync();
+
+                Status(outcome switch
+                {
+                    SensorInstallOutcome.Installed => "The sensor service has been removed.",
+                    SensorInstallOutcome.Declined => "Cancelled at the Windows prompt.",
+                    SensorInstallOutcome.Missing => "Cutout.SensorService.exe is not in this folder.",
+                    _ => "That did not work. See the log."
+                });
+
+                RefreshSensorBanner();
+            });
+
+            // Only offered when there is one to remove: a button that reports success for
+            // having done nothing teaches people to distrust the rest of the page.
+            service.IsEnabled = _host.Hub?.Providers.OfType<SensorServiceProvider>()
+                                     .FirstOrDefault()?.State != SensorServiceState.NotInstalled;
+            buttons.Children.Add(service);
+        }
+
+        buttons.Children.Add(NewButton("Open settings folder", (_, _) => _host.OpenAppDataFolder()));
+
+        stack.Children.Add(buttons);
+        return card;
     }
 
     // ================================================================ helpers

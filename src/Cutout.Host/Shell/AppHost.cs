@@ -1519,6 +1519,28 @@ public sealed class AppHost : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// The folder holding config, logs, widgets and the browser's user data — everything an
+    /// uninstall deliberately leaves behind, so the user needs to be able to find it.
+    /// </summary>
+    public string AppDataDir => _appDataDir;
+
+    public void OpenAppDataFolder()
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = _appDataDir,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Could not open {_appDataDir}", ex);
+        }
+    }
+
     public void OpenLogFolder()
     {
         try
