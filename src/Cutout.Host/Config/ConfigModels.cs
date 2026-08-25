@@ -216,14 +216,21 @@ public sealed class ProvidersConfig
 /// one walk of the HID interface list per minute, which finds nothing and stops. No driver,
 /// no elevation, no network.
 ///
-/// A minute is deliberate. A battery moves by about a percent an hour, every read is real
-/// I/O to a device over a radio link, and polling it faster would produce identical numbers
-/// at a cost.
+/// Twenty seconds, which is not about how fast a battery moves.
+///
+/// A charge changes by about a percent an hour, so on that reasoning alone a minute would
+/// be generous — and a minute is what this was, until switching a headset on took that long
+/// to show up on the band. Turning a device on is not a level change. It is instant, it is
+/// the moment someone is actually looking at the cell, and the interval has to be chosen
+/// for the fastest thing being watched rather than the slowest.
+///
+/// A poll is a few hundred milliseconds, nearly all of it blocked on device I/O rather than
+/// spending CPU, so the cost of the shorter interval is close to nothing.
 /// </summary>
 public sealed class DeviceProviderConfig
 {
     public bool Enabled { get; set; } = true;
-    public int IntervalMs { get; set; } = 60000;
+    public int IntervalMs { get; set; } = 20000;
 }
 
 /// <summary>
