@@ -64,13 +64,20 @@ cutout.onStale(stale => {
 cutout.onThemeChange(CutoutKit.applyTheme);
 
 function render() {
-  // A second device is optional, and one device gets the room two would have shared.
-  const hasSecond = num(state[rows.b.keys.level]) !== null;
+  // The second device earns its row only while it has something to report. Switched off,
+  // out of range, or never seen all read the same from across a room -- there is no charge
+  // to show -- and the mouse takes the space instead, at the larger size.
+  const hasSecond = speaks(rows.b);
   rows.b.el.hidden = !hasSecond;
   rowsHost.classList.toggle('solo', !hasSecond);
 
   draw(rows.a);
   if (hasSecond) draw(rows.b);
+}
+
+/* Whether a device is both present and awake. */
+function speaks(row) {
+  return num(state[row.keys.level]) !== null && num(state[row.keys.online]) !== 0;
 }
 
 function draw(row) {

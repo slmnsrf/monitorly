@@ -25,6 +25,17 @@
   min-width: 0;
 }
 
+/*
+  Explicit, because the browser's own [hidden] rule loses here.
+
+  [hidden] { display: none } lives in the user-agent stylesheet, and any author rule of
+  equal specificity beats it — `.row { display: flex }` is exactly that. Without this the
+  attribute is set, the row is still laid out, and a headset that is switched off leaves a
+  dash and a percent sign sitting under the mouse. The readout widget carries the same note
+  about its meter; the rule is easier to write down than to remember.
+*/
+.row[hidden] { display: none; }
+
 /* ------------------------------------------------------------------------- the glyph */
 
 .glyph {
@@ -119,11 +130,19 @@
 .row.charging .pct,
 .row.charging .lit { color: var(--cutout-accent); }
 
-/* Dimmed rather than removed: a row that disappears changes the cell's shape, and a cell
-   that changes shape reads as a fault rather than as a headset someone switched off. */
+/*
+  A device that is switched off is not shown at all.
+
+  The first version dimmed the row and wrote "off", on the reasoning that a cell which
+  changes shape reads as a fault. In practice the opposite is true: a headset is off far
+  more of the day than it is on, so the dimmed row became permanent furniture — a
+  second line that never says anything, taking the space that would let the one live
+  reading be read from further away. Off means gone, and the mouse gets the whole cell.
+
+  The second device only. The first is the cell's reason to exist, and hiding it too would
+  leave an empty box with no way to tell it from a broken one.
+*/
 .row.offline { opacity: .34; }
-.row.offline .pct { font-size: 19px; color: var(--cutout-ink-dim); }
-.row.offline .unit { display: none; }
 
 /* One device bound, so the cell has the room to be read from further away. */
 .rows.solo .row { gap: 16px; }
