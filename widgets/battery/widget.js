@@ -96,13 +96,13 @@ function draw(row) {
   if (offline) {
     row.el.classList.add('offline');
     row.pct.textContent = 'off';
-    row.litWrap.style.height = '0%';
+    row.litWrap.style.setProperty('--level', '0%');
     return;
   }
 
   if (level === null) {
     row.pct.textContent = '—';
-    row.litWrap.style.height = '0%';
+    row.litWrap.style.setProperty('--level', '0%');
     return;
   }
 
@@ -111,7 +111,10 @@ function draw(row) {
   // Whole percent. The mouse resolves to about 0.4% and the headset to 25%, so a decimal
   // place would be presenting the arithmetic rather than the measurement.
   row.pct.textContent = Math.round(clamped);
-  row.litWrap.style.height = clamped + '%';
+
+  // A custom property rather than height directly, so the charging keyframes can swing the
+  // fill around the real level without the two fighting over the same declaration.
+  row.litWrap.style.setProperty('--level', clamped + '%');
 
   if (charging) row.el.classList.add('charging');
   else if (clamped <= (s.criticalBelow ?? 15)) row.el.classList.add('critical');

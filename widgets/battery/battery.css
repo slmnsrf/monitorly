@@ -65,7 +65,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 0;
+  height: var(--level, 0%);
   overflow: hidden;
   transition: height .55s cubic-bezier(.4, 0, .2, 1);
 }
@@ -125,10 +125,15 @@
 .row.warn     .pct { color: var(--cutout-warn); }
 .row.critical .pct { color: var(--cutout-critical); }
 
-/* A device on the cable is going up, so the low-battery colours stand down and the bolt
-   carries the meaning instead. */
+/*
+  A device on the cable is going up, so it stops wearing the colour of one that is running
+  out — and stops wearing the accent too, because in a template whose accent is red those
+  are the same colour, and a charging mouse looked exactly like a dying one. The ok colour
+  is the only one on the palette that means "nothing to do here".
+*/
 .row.charging .pct,
-.row.charging .lit { color: var(--cutout-accent); }
+.row.charging .lit,
+.row.charging .bolt { color: var(--cutout-ok); }
 
 /*
   A device that is switched off is not shown at all.
@@ -160,23 +165,21 @@
   of "filling up" is a contradiction. Critical earns one because it is the only reading on
   the band that wants to be noticed rather than found. Everything else holds still.
 */
-@keyframes charge-rise {
-  0%   { transform: translateY(6px); opacity: 0; }
-  35%  { opacity: .55; }
-  100% { transform: translateY(-14px); opacity: 0; }
+/*
+  Charging animates the fill itself rather than a highlight inside it.
+
+  The first attempt put a rising gradient inside .lit-wrap, which is cropped to the charge
+  — so on a mouse at 9% the animation had a three-pixel box to play in and was invisible,
+  which is exactly the charge level at which someone is looking for it. Moving the level
+  instead means the thing that grows is the thing you were already reading.
+*/
+@keyframes charge-fill {
+  0%, 100% { height: var(--level, 0%); }
+  50%      { height: calc(var(--level, 0%) + 16%); }
 }
 
-.row.charging .lit-wrap::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 14px;
-  background: linear-gradient(to top, transparent, currentColor);
-  color: var(--cutout-accent);
-  opacity: .5;
-  animation: charge-rise 2.1s ease-in-out infinite;
+.row.charging .lit-wrap {
+  animation: charge-fill 2.2s ease-in-out infinite;
 }
 
 /* A breath, not a blink. Fast enough to catch peripheral vision, slow enough that it never
@@ -193,7 +196,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .lit-wrap { transition: none; }
-  .row.charging .lit-wrap::after,
+  .row.charging .lit-wrap,
   .row.critical .pct,
   .row.critical .glyph { animation: none; }
 }
