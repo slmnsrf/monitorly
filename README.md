@@ -9,7 +9,7 @@
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](#build-from-source)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-264%20passing-22C55E)](#build-from-source)
+[![Tests](https://img.shields.io/badge/tests-278%20passing-22C55E)](#build-from-source)
 
 <br/>
 
@@ -46,6 +46,7 @@ glance at.
 | **Grid layouts** | 1–8 cells, per-cell width, alignment, optional frames |
 | **Pictures and video** | A cell can hold your own images, a GIF or a looping video |
 | **HTML widgets** | Every cell is plain HTML, CSS and JS in its own sandbox. [Write one](docs/widgets.md) in a text editor |
+| **Peripheral battery** | Charge left in a wireless mouse or headset, read from the device itself |
 | **Any JSON API** | Point it at a URL and put the result on the band |
 
 ---
@@ -76,7 +77,7 @@ Everything here works with no driver and no elevation:
 
 `GPU temperature` · `GPU load` · `VRAM` · `GPU fan` · `GPU power` · `GPU clock` ·
 `CPU load` · `CPU clock` · `memory` · `disk` · `network` · `uptime` · `weather` ·
-`any JSON API`
+`peripheral battery` · `any JSON API`
 
 A few readings need kernel-level access — **CPU package temperature, motherboard fan RPM
 and duty, voltages**. A small service reads those and hands them back over a pipe.
@@ -132,6 +133,10 @@ Switches: `--settings` opens settings on launch, `--sensors` lists every readabl
   packed C struct with no reachable official SDK, and a struct read at the wrong offsets
   does not fail loudly — it reports plausible temperatures. AIDA64 is supported instead,
   because FinalWire publish their format.
+- Peripheral battery covers the devices whose HID protocol is known — currently the Razer
+  Basilisk V3 Pro and the SteelSeries Arctis Pro Wireless. There is no common standard to
+  fall back on: each vendor speaks its own language, and guessing at one risks writing to
+  the same channel that carries the device's own settings.
 - Binaries ship unsigned unless you sign them yourself.
 
 ---

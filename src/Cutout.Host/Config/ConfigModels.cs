@@ -206,6 +206,24 @@ public sealed class ProvidersConfig
     public SensorProviderConfig Sensor { get; set; } = new();
     public HttpProviderConfig Http { get; set; } = new();
     public Aida64ProviderConfig Aida64 { get; set; } = new();
+    public DeviceProviderConfig Device { get; set; } = new();
+}
+
+/// <summary>
+/// Battery for wireless peripherals, read over their own HID protocols.
+///
+/// On by default because it costs nothing when none of the supported devices is present:
+/// one walk of the HID interface list per minute, which finds nothing and stops. No driver,
+/// no elevation, no network.
+///
+/// A minute is deliberate. A battery moves by about a percent an hour, every read is real
+/// I/O to a device over a radio link, and polling it faster would produce identical numbers
+/// at a cost.
+/// </summary>
+public sealed class DeviceProviderConfig
+{
+    public bool Enabled { get; set; } = true;
+    public int IntervalMs { get; set; } = 60000;
 }
 
 /// <summary>

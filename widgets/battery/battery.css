@@ -1,0 +1,56 @@
+/*
+  Two devices in the space one reading usually gets.
+
+  The pair is laid out as equal rows rather than a primary and a secondary: neither a mouse
+  nor a headset is the more important thing to know about, and sizing one larger would be a
+  claim the data does not support. What earns the emphasis instead is *running out* — a bar
+  changes colour, and the colour is the only thing on this cell that ever moves.
+*/
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.name {
+  font-size: 10px;
+  letter-spacing: .4px;
+  color: var(--cutout-ink-dim);
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Tabular figures so a bar's label does not shift sideways as the number changes width,
+   on a panel where the same two rows sit in the same place all day. */
+.pct {
+  font-family: var(--cutout-font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 300;
+  color: var(--cutout-ink);
+  white-space: nowrap;
+}
+
+.pct.warn     { color: var(--cutout-warn); }
+.pct.critical { color: var(--cutout-critical); }
+
+/* A charging device is not low, whatever its number says, so the colour stands down and
+   the bolt carries the meaning instead. */
+.pct.charging { color: var(--cutout-accent); }
+
+/* Dimmed rather than blanked: a headset that is switched off still has a row, because a
+   row that vanishes changes the cell's layout and reads as a fault. */
+.row.offline { opacity: .38; }
+.row.offline .pct { color: var(--cutout-ink-dim); }

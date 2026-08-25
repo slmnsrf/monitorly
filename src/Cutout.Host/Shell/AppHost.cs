@@ -184,6 +184,9 @@ public sealed class AppHost : IAsyncDisposable
         if (config.Providers.Http.Enabled && config.Providers.Http.Sources.Count > 0)
             _hub.Register(new HttpProvider(config.Providers.Http, _appDataDir));
 
+        if (config.Providers.Device.Enabled)
+            _hub.Register(new DeviceProvider(config.Providers.Device.IntervalMs));
+
         if (config.Providers.Sensor.Enabled)
         {
             // Constructing this opens hardware, which can take a second, so it is

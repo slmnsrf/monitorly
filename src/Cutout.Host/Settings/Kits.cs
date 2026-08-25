@@ -126,6 +126,28 @@ public static class Kits
         // The clock widget takes the time on one input and the date on another, so a cell
         // built by binding "Time" to a readout gets the time and loses the date. Nothing
         // about that is discoverable from a list of addresses, which is what a kit is for.
+        // The only cell on the band that reports on something other than the PC. Both
+        // devices are bound at once because "how much charge is left" is one question
+        // asked of everything on the desk, not one per device.
+        new("battery", "Peripheral battery",
+            "Charge left in your wireless mouse and headset. Each bar turns amber and then " +
+            "red as it runs down.",
+            "battery",
+            new()
+            {
+                ["value"] = "device:mouse.battery",
+                ["charging"] = "device:mouse.charging",
+                ["online"] = "device:mouse.online",
+                ["second"] = "device:headset.battery",
+                ["secondCharging"] = "device:headset.charging",
+                ["secondOnline"] = "device:headset.online"
+            },
+            new()
+            {
+                ["label"] = "Mouse", ["secondLabel"] = "Headset",
+                ["warnBelow"] = 30, ["criticalBelow"] = 15
+            }),
+
         new("clock", "Clock",
             "The time, with today's date under it.",
             "clock",
