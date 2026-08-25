@@ -20,7 +20,7 @@
     said 1.0.0 for the rest of the product's life.
   -->
   <PropertyGroup>
-    <MonitorlyVersion>1.1.0</MonitorlyVersion>
+    <MonitorlyVersion>1.2.0</MonitorlyVersion>
 
     <Version>$(MonitorlyVersion)</Version>
     <FileVersion>$(MonitorlyVersion).0</FileVersion>
