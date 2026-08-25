@@ -1,56 +1,180 @@
 /*
-  Two devices in the space one reading usually gets.
+  The device is the gauge.
 
-  The pair is laid out as equal rows rather than a primary and a secondary: neither a mouse
-  nor a headset is the more important thing to know about, and sizing one larger would be a
-  claim the data does not support. What earns the emphasis instead is *running out* — a bar
-  changes colour, and the colour is the only thing on this cell that ever moves.
+  A label, a number and a bar is three ways of saying one thing, in a cell 170px wide. The
+  label costs the width that would make the number readable from across a room, and the bar
+  is a general-purpose progress meter that happens to be sitting next to a battery.
+
+  So the glyph carries the level — drawn twice, dim and lit, with the lit copy cropped from
+  the bottom — and the number carries the precision. Two channels instead of three, and the
+  one that reads at a glance is now the larger of them.
 */
 
 .rows {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 10px;
+  gap: 14px;
   height: 100%;
 }
 
-.head {
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------------- the glyph */
+
+.glyph {
+  position: relative;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+}
+
+.glyph svg { display: block; width: 34px; height: 34px; }
+
+/* The empty device: present, but clearly not the reading. */
+.vessel {
+  color: var(--cutout-ink-dim);
+  opacity: .38;
+}
+
+/*
+  The charge, cropped from the bottom.
+
+  Height on an overflow-hidden wrapper rather than clip-path on the SVG: the crop has to
+  animate every time the level moves, and a wrapper's height is the one of the two that
+  every engine transitions smoothly.
+*/
+.lit-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0;
+  overflow: hidden;
+  transition: height .55s cubic-bezier(.4, 0, .2, 1);
+}
+
+/* Anchored to the wrapper's bottom so the artwork stays registered with the dim copy
+   underneath while the wrapper crops it. */
+.lit {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  color: var(--cutout-accent);
+  transition: color .3s ease;
+}
+
+.row.warn     .lit { color: var(--cutout-warn); }
+.row.critical .lit { color: var(--cutout-critical); }
+
+.bolt {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  color: var(--cutout-accent);
+  transform: scale(.62) translate(9px, -9px);
+  transition: opacity .25s ease;
+}
+
+.row.charging .bolt { opacity: 1; }
+
+/* ------------------------------------------------------------------------ the reading */
+
+.read {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 4px;
+  min-width: 0;
 }
 
-.name {
-  font-size: 10px;
-  letter-spacing: .4px;
-  color: var(--cutout-ink-dim);
-  text-transform: uppercase;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Tabular figures so a bar's label does not shift sideways as the number changes width,
-   on a panel where the same two rows sit in the same place all day. */
+/* Tabular figures, because these two numbers sit in the same place all day and a
+   proportional 1 would shift the pair sideways every time a level crossed 10 or 100. */
 .pct {
   font-family: var(--cutout-font-num);
   font-variant-numeric: tabular-nums;
-  font-size: 15px;
+  font-size: 27px;
   font-weight: 300;
+  line-height: 1;
   color: var(--cutout-ink);
-  white-space: nowrap;
+  transition: color .3s ease;
 }
 
-.pct.warn     { color: var(--cutout-warn); }
-.pct.critical { color: var(--cutout-critical); }
+.unit {
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--cutout-ink-dim);
+  margin-left: 3px;
+}
 
-/* A charging device is not low, whatever its number says, so the colour stands down and
-   the bolt carries the meaning instead. */
-.pct.charging { color: var(--cutout-accent); }
+.row.warn     .pct { color: var(--cutout-warn); }
+.row.critical .pct { color: var(--cutout-critical); }
 
-/* Dimmed rather than blanked: a headset that is switched off still has a row, because a
-   row that vanishes changes the cell's layout and reads as a fault. */
-.row.offline { opacity: .38; }
-.row.offline .pct { color: var(--cutout-ink-dim); }
+/* A device on the cable is going up, so the low-battery colours stand down and the bolt
+   carries the meaning instead. */
+.row.charging .pct,
+.row.charging .lit { color: var(--cutout-accent); }
+
+/* Dimmed rather than removed: a row that disappears changes the cell's shape, and a cell
+   that changes shape reads as a fault rather than as a headset someone switched off. */
+.row.offline { opacity: .34; }
+.row.offline .pct { font-size: 19px; color: var(--cutout-ink-dim); }
+.row.offline .unit { display: none; }
+
+/* One device bound, so the cell has the room to be read from further away. */
+.rows.solo .row { gap: 16px; }
+.rows.solo .glyph, .rows.solo .glyph svg { width: 44px; height: 44px; }
+.rows.solo .pct { font-size: 36px; }
+.rows.solo .unit { font-size: 15px; }
+
+/* ---------------------------------------------------------------------------- motion */
+
+/*
+  Two animations, and only two, on a panel whose whole discipline is that nothing moves
+  except the cell that exists to move.
+
+  Charging earns one because it is the state that is actively changing — a still picture
+  of "filling up" is a contradiction. Critical earns one because it is the only reading on
+  the band that wants to be noticed rather than found. Everything else holds still.
+*/
+@keyframes charge-rise {
+  0%   { transform: translateY(6px); opacity: 0; }
+  35%  { opacity: .55; }
+  100% { transform: translateY(-14px); opacity: 0; }
+}
+
+.row.charging .lit-wrap::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 14px;
+  background: linear-gradient(to top, transparent, currentColor);
+  color: var(--cutout-accent);
+  opacity: .5;
+  animation: charge-rise 2.1s ease-in-out infinite;
+}
+
+/* A breath, not a blink. Fast enough to catch peripheral vision, slow enough that it never
+   becomes the thing you are looking at. */
+@keyframes low-breath {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: .5; }
+}
+
+.row.critical:not(.charging) .pct,
+.row.critical:not(.charging) .glyph {
+  animation: low-breath 2.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lit-wrap { transition: none; }
+  .row.charging .lit-wrap::after,
+  .row.critical .pct,
+  .row.critical .glyph { animation: none; }
+}

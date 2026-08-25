@@ -5,22 +5,25 @@
 <script src="kit.js"></script>
 </head><body>
 <div class="card" id="card">
-  <div class="rows">
+  <div class="rows" id="rows">
     <div class="row" id="row-a">
-      <div class="head">
-        <span class="name" id="name-a"></span>
-        <span class="pct" id="pct-a">—</span>
+      <div class="glyph">
+        <svg class="vessel" viewBox="0 0 32 32" aria-hidden="true"></svg>
+        <div class="lit-wrap"><svg class="lit" viewBox="0 0 32 32" aria-hidden="true"></svg></div>
+        <svg class="bolt" viewBox="0 0 32 32" aria-hidden="true"></svg>
       </div>
-      <div class="meter"><i id="fill-a"></i></div>
+      <div class="read"><span class="pct">—</span><span class="unit">%</span></div>
     </div>
     <div class="row" id="row-b" hidden>
-      <div class="head">
-        <span class="name" id="name-b"></span>
-        <span class="pct" id="pct-b">—</span>
+      <div class="glyph">
+        <svg class="vessel" viewBox="0 0 32 32" aria-hidden="true"></svg>
+        <div class="lit-wrap"><svg class="lit" viewBox="0 0 32 32" aria-hidden="true"></svg></div>
+        <svg class="bolt" viewBox="0 0 32 32" aria-hidden="true"></svg>
       </div>
-      <div class="meter"><i id="fill-b"></i></div>
+      <div class="read"><span class="pct">—</span><span class="unit">%</span></div>
     </div>
   </div>
 </div>
+<script src="icons.js"></script>
 <script src="widget.js"></script>
 </body></html>

@@ -3,31 +3,34 @@
 
   Every value is remembered between pushes rather than read off the current one. The host
   only sends inputs whose values *changed*, and a battery is the slowest-moving reading on
-  the band — a charge that holds at 75% for an hour is sent once, so a row that rendered
-  from the latest push alone would show its number briefly and then blank for the rest of
-  the session.
+  the band — a charge that holds at 75% for an hour is sent once, so a row rendered from the
+  latest push alone would show its number briefly and blank for the rest of the session.
 */
 
 const card = document.getElementById('card');
+const rowsHost = document.getElementById('rows');
 
 const rows = {
-  a: {
-    row: document.getElementById('row-a'),
-    name: document.getElementById('name-a'),
-    pct: document.getElementById('pct-a'),
-    fill: document.getElementById('fill-a'),
-    keys: { level: 'value', charging: 'charging', online: 'online' },
-    label: () => s.label ?? 'Mouse'
-  },
-  b: {
-    row: document.getElementById('row-b'),
-    name: document.getElementById('name-b'),
-    pct: document.getElementById('pct-b'),
-    fill: document.getElementById('fill-b'),
-    keys: { level: 'second', charging: 'secondCharging', online: 'secondOnline' },
-    label: () => s.secondLabel ?? 'Headset'
-  }
+  a: build('row-a', { level: 'value', charging: 'charging', online: 'online' },
+           () => s.icon ?? 'mouse', () => s.label ?? 'Mouse'),
+  b: build('row-b', { level: 'second', charging: 'secondCharging', online: 'secondOnline' },
+           () => s.secondIcon ?? 'headset', () => s.secondLabel ?? 'Headset')
 };
+
+function build(id, keys, icon, label) {
+  const el = document.getElementById(id);
+  return {
+    el,
+    keys, icon, label,
+    vessel: el.querySelector('.vessel'),
+    lit: el.querySelector('.lit'),
+    litWrap: el.querySelector('.lit-wrap'),
+    bolt: el.querySelector('.bolt'),
+    pct: el.querySelector('.pct'),
+    unit: el.querySelector('.unit'),
+    drawn: null
+  };
+}
 
 const state = {};
 
@@ -37,8 +40,7 @@ const state = {};
   CutoutKit.bindSettings applies the settings immediately, so the callback runs during this
   very statement — and a `const s = CutoutKit.bindSettings(...)` would still be in its
   temporal dead zone when render() reached for it. The throw is swallowed by the frame's
-  error handler, so the only symptom is a cell that draws nothing at all. The animation
-  widget documents the same trap; this is the same shape of mistake.
+  error handler, so the only symptom is a cell that draws nothing at all.
 */
 let s = {};
 s = CutoutKit.bindSettings(next => { s = next; render(); });
@@ -62,41 +64,38 @@ cutout.onStale(stale => {
 cutout.onThemeChange(CutoutKit.applyTheme);
 
 function render() {
-  for (const key of Object.keys(rows)) draw(rows[key]);
+  // A second device is optional, and one device gets the room two would have shared.
+  const hasSecond = num(state[rows.b.keys.level]) !== null;
+  rows.b.el.hidden = !hasSecond;
+  rowsHost.classList.toggle('solo', !hasSecond);
+
+  draw(rows.a);
+  if (hasSecond) draw(rows.b);
 }
 
 function draw(row) {
+  paintGlyph(row);
+
   const level = num(state[row.keys.level]);
 
-  // A second device is optional. With nothing bound to it the row is not drawn at all,
-  // so the same widget serves one peripheral without leaving a permanent empty half.
-  if (level === null && row === rows.b) {
-    row.row.hidden = true;
-    return;
-  }
-  row.row.hidden = false;
-  row.name.textContent = row.label();
-
-  // Explicitly 0, not merely absent. A device that has never reported is unknown; one
-  // that reported 0 is switched off, and those are different things to say.
+  // Explicitly 0, not merely absent. A device that has never reported is unknown; one that
+  // reported 0 is switched off, and those are different things to say.
   const offline = num(state[row.keys.online]) === 0;
   const charging = num(state[row.keys.charging]) === 1;
 
-  row.row.classList.toggle('offline', offline);
+  row.el.className = 'row';
+  row.el.setAttribute('aria-label', row.label());
 
   if (offline) {
+    row.el.classList.add('offline');
     row.pct.textContent = 'off';
-    row.pct.className = 'pct';
-    row.fill.style.width = '0%';
-    row.fill.className = '';
+    row.litWrap.style.height = '0%';
     return;
   }
 
   if (level === null) {
     row.pct.textContent = '—';
-    row.pct.className = 'pct';
-    row.fill.style.width = '0%';
-    row.fill.className = '';
+    row.litWrap.style.height = '0%';
     return;
   }
 
@@ -104,22 +103,25 @@ function draw(row) {
 
   // Whole percent. The mouse resolves to about 0.4% and the headset to 25%, so a decimal
   // place would be presenting the arithmetic rather than the measurement.
-  row.pct.textContent = (charging ? '⚡ ' : '') + Math.round(clamped) + '%';
-  row.fill.style.width = clamped + '%';
+  row.pct.textContent = Math.round(clamped);
+  row.litWrap.style.height = clamped + '%';
 
-  const level_ = severity(clamped, charging);
-  row.pct.className = 'pct' + (level_ ? ' ' + level_ : '') + (charging ? ' charging' : '');
-  row.fill.className = level_;
+  if (charging) row.el.classList.add('charging');
+  else if (clamped <= (s.criticalBelow ?? 15)) row.el.classList.add('critical');
+  else if (clamped <= (s.warnBelow ?? 30)) row.el.classList.add('warn');
 }
 
-/* Thresholds are read live from settings so changing one in Settings recolours the bar
-   without the panel being rebuilt. Charging suppresses them: a device on the cable is
-   going up, and warning about where it currently sits would be noise. */
-function severity(percent, charging) {
-  if (charging) return '';
-  if (percent <= (s.criticalBelow ?? 15)) return 'critical';
-  if (percent <= (s.warnBelow ?? 30)) return 'warn';
-  return '';
+/* Re-drawn only when the chosen device changes, so a settings push does not rebuild two
+   SVGs a second for the life of the session. */
+function paintGlyph(row) {
+  const name = row.icon();
+  if (row.drawn === name) return;
+  row.drawn = name;
+
+  const art = glyph(name);
+  row.vessel.innerHTML = art;
+  row.lit.innerHTML = art;
+  row.bolt.innerHTML = BOLT;
 }
 
 function num(v) {

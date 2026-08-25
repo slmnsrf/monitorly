@@ -1,38 +1,87 @@
 {
   "id": "battery",
   "name": "Battery",
-  "version": "1.0.0",
-  "description": "Charge left in your wireless peripherals. Two devices in one cell, each with a bar that turns amber and then red as it runs down.",
+  "version": "1.1.0",
+  "description": "Charge left in your wireless peripherals. Each device's own outline lights up from the bottom as far as its charge reaches.",
   "author": "Monitorly",
   "entry": "index.html",
-
   "inputs": {
-    "value":          { "type": "number", "required": true, "description": "First device's charge, percent" },
-    "charging":       { "type": "number", "description": "1 while the first device is charging" },
-    "online":         { "type": "number", "description": "0 when the first device is switched off or out of range" },
-
-    "second":         { "type": "number", "description": "Second device's charge, percent" },
-    "secondCharging": { "type": "number", "description": "1 while the second device is charging" },
-    "secondOnline":   { "type": "number", "description": "0 when the second device is switched off or out of range" }
+    "value": {
+      "type": "number",
+      "required": true,
+      "description": "First device's charge, percent"
+    },
+    "charging": {
+      "type": "number",
+      "description": "1 while the first device is charging"
+    },
+    "online": {
+      "type": "number",
+      "description": "0 when the first device is switched off or out of range"
+    },
+    "second": {
+      "type": "number",
+      "description": "Second device's charge, percent"
+    },
+    "secondCharging": {
+      "type": "number",
+      "description": "1 while the second device is charging"
+    },
+    "secondOnline": {
+      "type": "number",
+      "description": "0 when the second device is switched off or out of range"
+    }
   },
-
   "settings": {
-    "label":       { "type": "string", "default": "Mouse", "description": "Name for the first device" },
-    "secondLabel": { "type": "string", "default": "Headset", "description": "Name for the second device" },
-
+    "label": {
+      "type": "string",
+      "default": "Mouse",
+      "description": "Name for the first device. Not drawn on the band — the icon is the label — but read out to a screen reader."
+    },
+    "icon": {
+      "type": "string",
+      "default": "mouse",
+      "enum": [
+        "mouse",
+        "headset",
+        "keyboard",
+        "controller",
+        "battery"
+      ],
+      "description": "Which device the first row draws."
+    },
+    "secondLabel": {
+      "type": "string",
+      "default": "Headset",
+      "description": "Name for the second device."
+    },
+    "secondIcon": {
+      "type": "string",
+      "default": "headset",
+      "enum": [
+        "mouse",
+        "headset",
+        "keyboard",
+        "controller",
+        "battery"
+      ],
+      "description": "Which device the second row draws."
+    },
     "warnBelow": {
       "type": "number",
       "default": 30,
-      "description": "Percent at which a bar turns amber."
+      "description": "Percent at which the device turns amber."
     },
     "criticalBelow": {
       "type": "number",
       "default": 15,
-      "description": "Percent at which a bar turns red."
+      "description": "Percent at which the device turns red and breathes."
     }
   },
-
   "permissions": [],
-  "variants": ["full", "compact"],
+  "variants": [
+    "full",
+    "compact"
+  ],
   "presentation": false
 }

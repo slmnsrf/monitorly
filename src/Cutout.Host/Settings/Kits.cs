@@ -144,7 +144,8 @@ public static class Kits
             },
             new()
             {
-                ["label"] = "Mouse", ["secondLabel"] = "Headset",
+                ["label"] = "Mouse", ["icon"] = "mouse",
+                ["secondLabel"] = "Headset", ["secondIcon"] = "headset",
                 ["warnBelow"] = 30, ["criticalBelow"] = 15
             }),
 
