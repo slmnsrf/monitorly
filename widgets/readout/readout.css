@@ -1,21 +1,10 @@
 /*
   "16.1 / 32 GB".
 
-  The capacity is set at the size and weight of the unit rather than the value, because it
-  is the same kind of information: context for the number, not a second number competing
-  with it. Sizing them alike is what stops the tile reading as two unrelated readings
-  jammed together.
+  The capacity's own styling — .of — lives in the kit rather than here, because the usage
+  tile draws a card's VRAM against its capacity in exactly the same shape, and two
+  stylesheets describing one picture is how the two drift apart.
 */
-.of {
-  font-family: var(--cutout-font-num);
-  font-size: 15px;
-  font-weight: 200;
-  color: var(--cutout-ink-dim);
-  font-variant-numeric: tabular-nums;
-  margin-left: 3px;
-}
-
-.of > span { margin-left: 3px; }
 
 /*
   The capacity bar, which most readouts do not have.

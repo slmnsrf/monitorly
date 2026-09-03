@@ -314,4 +314,162 @@ public class ConfigMigrationTests
 
         Assert.DoesNotContain("sunrise", cfg.Panels[0].Widgets[1].Inputs.Keys);
     }
+
+    // ------------------------------------------------------------------ the GPU's VRAM
+
+    /// <summary>A GPU cell exactly as 1.2.0 seeded it: core load, temperature and clock.</summary>
+    private static CutoutConfig ConfigWithGpuCell(string prefix = "gpu")
+    {
+        var cfg = new CutoutConfig();
+
+        cfg.Panels.Add(new PanelConfig
+        {
+            Id = "band",
+            Widgets =
+            {
+                new WidgetInstance
+                {
+                    WidgetId = "usage",
+                    InstanceId = "gpu",
+                    Inputs =
+                    {
+                        ["value"] = $"sensor:{prefix}.gpu-core.load",
+                        ["temp"] = $"sensor:{prefix}.gpu-core.temperature",
+                        ["clock"] = $"sensor:{prefix}.gpu-core.clock",
+                        ["detail1"] = $"sensor:{prefix}.gpu-fan-1.fan",
+                        ["detail2"] = $"sensor:{prefix}.gpu-package.power"
+                    }
+                }
+            }
+        });
+
+        return cfg;
+    }
+
+    [Fact]
+    public void A_gpu_cell_written_before_vram_existed_gains_both_bindings()
+    {
+        var cfg = ConfigWithGpuCell();
+
+        Assert.True(ConfigMigrations.Apply(cfg));
+
+        Assert.Equal("sensor:gpu.gpu-memory-used.smalldata", Cell(cfg).Inputs["vram"]);
+        Assert.Equal("sensor:gpu.gpu-memory-total.smalldata", Cell(cfg).Inputs["vramTotal"]);
+
+        // What was already there is untouched.
+        Assert.Equal("sensor:gpu.gpu-core.load", Cell(cfg).Inputs["value"]);
+        Assert.Equal("sensor:gpu.gpu-core.clock", Cell(cfg).Inputs["clock"]);
+    }
+
+    /// <summary>
+    /// The used figure alone is a number with no scale, and the widget draws "2.3 GB"
+    /// rather than "2.3 / 16 GB" without it. Binding one and not the other is the one
+    /// outcome worse than binding neither.
+    /// </summary>
+    [Fact]
+    public void The_capacity_is_never_bound_without_the_figure_it_scales()
+    {
+        var cfg = ConfigWithGpuCell();
+        Cell(cfg).Inputs["vram"] = "sensor:gpu.gpu-memory-used.smalldata";
+
+        ConfigMigrations.Apply(cfg);
+
+        Assert.Equal("sensor:gpu.gpu-memory-total.smalldata", Cell(cfg).Inputs["vramTotal"]);
+    }
+
+    /// <summary>
+    /// Same save-loop rule as the weather migration: the file is watched, so a step that
+    /// reports a change unconditionally is an infinite write on the user's config.
+    /// </summary>
+    [Fact]
+    public void A_second_pass_over_a_migrated_gpu_cell_changes_nothing()
+    {
+        var cfg = ConfigWithGpuCell();
+
+        Assert.True(ConfigMigrations.Apply(cfg));
+
+        var inputs = Cell(cfg).Inputs.ToDictionary(x => x.Key, x => x.Value);
+
+        Assert.False(ConfigMigrations.Apply(cfg));
+        Assert.False(ConfigMigrations.Apply(cfg));
+
+        Assert.Equal(inputs, Cell(cfg).Inputs);
+    }
+
+    /// <summary>
+    /// Two cards means two cells, and the second one's VRAM is not the first one's. The
+    /// prefix comes from the address the cell already reads rather than being assumed to be
+    /// the unindexed alias.
+    /// </summary>
+    [Fact]
+    public void A_cell_watching_the_second_card_gets_that_cards_vram()
+    {
+        var cfg = ConfigWithGpuCell("gpu1");
+
+        ConfigMigrations.Apply(cfg);
+
+        Assert.Equal("sensor:gpu1.gpu-memory-used.smalldata", Cell(cfg).Inputs["vram"]);
+        Assert.Equal("sensor:gpu1.gpu-memory-total.smalldata", Cell(cfg).Inputs["vramTotal"]);
+    }
+
+    /// <summary>
+    /// The CPU cell is the same widget, and it has no VRAM. Binding it two addresses this
+    /// machine will never carry is how a tile ends up with a permanently blank column.
+    /// </summary>
+    [Fact]
+    public void A_cpu_cell_on_the_same_widget_is_left_alone()
+    {
+        var cfg = new CutoutConfig();
+        cfg.Panels.Add(new PanelConfig
+        {
+            Id = "band",
+            Widgets =
+            {
+                new WidgetInstance
+                {
+                    WidgetId = "usage",
+                    InstanceId = "cpu",
+                    Inputs =
+                    {
+                        ["value"] = "system:cpu.load",
+                        ["clock"] = "system:cpu.clockMhz"
+                    }
+                }
+            }
+        });
+
+        Assert.False(ConfigMigrations.Apply(cfg));
+        Assert.DoesNotContain("vram", Cell(cfg).Inputs.Keys);
+    }
+
+    /// <summary>
+    /// An input the user chose is theirs, whatever it points at — the same rule the weather
+    /// migration follows for a key already in the extract map. Someone watching shared
+    /// memory rather than dedicated has not made a mistake to be corrected.
+    /// </summary>
+    [Fact]
+    public void A_vram_binding_the_user_already_made_is_theirs()
+    {
+        var cfg = ConfigWithGpuCell();
+        Cell(cfg).Inputs["vram"] = "sensor:gpu.d3d-shared-memory-used.smalldata";
+        Cell(cfg).Inputs["vramTotal"] = "sensor:gpu.d3d-shared-memory-total.smalldata";
+
+        Assert.False(ConfigMigrations.Apply(cfg));
+
+        Assert.Equal("sensor:gpu.d3d-shared-memory-used.smalldata", Cell(cfg).Inputs["vram"]);
+    }
+
+    /// <summary>
+    /// A meter bound to GPU load is a perfectly good cell, and it has nowhere to put a
+    /// second reading. Only the widget that draws VRAM gets bound to it.
+    /// </summary>
+    [Fact]
+    public void A_meter_bound_to_gpu_load_is_left_alone()
+    {
+        var cfg = ConfigWithGpuCell();
+        Cell(cfg).WidgetId = "meter";
+
+        Assert.False(ConfigMigrations.Apply(cfg));
+        Assert.DoesNotContain("vram", Cell(cfg).Inputs.Keys);
+    }
 }

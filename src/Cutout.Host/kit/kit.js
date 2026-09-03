@@ -110,6 +110,11 @@
    * the panel entirely — a part with no readable fan should show no fan row on hover, not
    * an empty labelled space.
    *
+   * A row may also carry `text`, already formatted, for a reading the widget spells its own
+   * way — a clock the cell wants in GHz, which this would otherwise render as "1.9". The
+   * value still decides whether the row appears at all, so a reading that has not arrived
+   * is dropped whether or not the caller could have formatted it.
+   *
    * Built as elements rather than assigned through innerHTML: the labels come from the
    * user's own config, and config is not markup.
    */
@@ -138,7 +143,9 @@
         label.textContent = String(row.label || '').toUpperCase();
 
         const value = document.createElement('span');
-        value.textContent = Cutout.format(row.value) + (row.unit ? ' ' + row.unit : '');
+        value.textContent = (row.text !== null && row.text !== undefined)
+          ? String(row.text)
+          : Cutout.format(row.value) + (row.unit ? ' ' + row.unit : '');
 
         line.append(label, value);
         panel.appendChild(line);

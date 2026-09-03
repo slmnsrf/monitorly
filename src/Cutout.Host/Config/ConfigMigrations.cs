@@ -53,6 +53,13 @@ public static partial class ConfigMigrations
                      "and sunset values above.");
         }
 
+        if (BindGpuVramInputs(cfg))
+        {
+            changed = true;
+            Log.Info("Config migration: existing GPU cells now also read VRAM in use against " +
+                     "the card's capacity.");
+        }
+
         return changed;
     }
 
@@ -276,5 +283,79 @@ public static partial class ConfigMigrations
                 return source;
 
         return null;
+    }
+
+    // ------------------------------------------------------------- the GPU cell's VRAM
+
+    /// <summary>
+    /// What the usage widget needs to draw memory alongside load, as input key to sensor
+    /// name. Both or neither: the used figure on its own is a number with no scale, and the
+    /// widget draws "2.3 GB" rather than "2.3 / 16 GB" without the capacity beside it.
+    /// </summary>
+    private static readonly (string Key, string Sensor)[] VramValues =
+    [
+        ("vram", "gpu-memory-used"),
+        ("vramTotal", "gpu-memory-total")
+    ];
+
+    /// <summary>
+    /// A GPU cell seeded before the tile could draw VRAM, matched on the address it already
+    /// reads. <c>gpu</c> is the primary card's alias and <c>gpu1</c> the second, so the
+    /// prefix is captured rather than assumed — a machine with an APU and a discrete card
+    /// has both, and the second cell's memory is not the first cell's.
+    /// </summary>
+    [GeneratedRegex(@"^sensor:(gpu\d*)\.gpu-core\.load$", RegexOptions.IgnoreCase)]
+    private static partial Regex GpuCoreLoad();
+
+    /// <summary>
+    /// Points existing GPU cells at the card's memory.
+    ///
+    /// <para>
+    /// The kit binds these for any cell built from this build onwards, which does nothing
+    /// for the one already on the user's band: a cell is a set of bindings written to config
+    /// at the moment it was created, and re-picking the kit to acquire two of them would
+    /// also discard every setting they had changed since.
+    /// </para>
+    /// <para>
+    /// Deliberately narrow. Only the <c>usage</c> widget, because it is the only one with
+    /// somewhere to draw a second reading — a meter bound to GPU load is a perfectly good
+    /// cell and has nowhere to put this. And only a cell whose value is the card's core
+    /// load, which is what every seeded or kit-picked GPU cell reads; a usage cell wired by
+    /// hand to some other GPU sensor is not obviously about the card as a whole, and
+    /// guessing wrong here writes two bindings into a file the user did not ask to have
+    /// edited.
+    /// </para>
+    /// </summary>
+    private static bool BindGpuVramInputs(CutoutConfig cfg)
+    {
+        var changed = false;
+
+        foreach (var panel in cfg.Panels)
+        {
+            foreach (var cell in panel.Widgets)
+            {
+                if (!string.Equals(cell.WidgetId, "usage", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!cell.Inputs.TryGetValue("value", out var bound)) continue;
+
+                var match = GpuCoreLoad().Match(bound);
+                if (!match.Success) continue;
+
+                var prefix = match.Groups[1].Value;
+
+                foreach (var (key, sensor) in VramValues)
+                {
+                    // An input the user chose is theirs, whatever it points at. Someone
+                    // watching shared memory rather than dedicated has not made a mistake.
+                    if (cell.Inputs.ContainsKey(key)) continue;
+
+                    cell.Inputs[key] = $"sensor:{prefix}.{sensor}.smalldata";
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
     }
 }

@@ -20,11 +20,26 @@
 
   <div class="fill"></div>
 
-  <!-- Clock rides on the utilization's baseline, pinned to the right edge. It qualifies
-       that number specifically — a high load at a low clock is throttling — so it belongs
-       beside it rather than on a line of its own under the meter. -->
+  <!--
+    The reading row: utilization on the left, and on the right whichever of the two
+    qualifiers the cell has to offer.
+
+    Memory wins the slot when it is bound, because it is a second answer to "how much of
+    this part is being used" rather than a footnote on the first — a card at 4% load holding
+    15 of 16 GB is about to stutter, and the load figure alone says it is idle. The clock
+    then moves to the hover panel.
+
+    Without memory the clock keeps the slot, as it always had. It qualifies the utilization
+    specifically — a high load at a low clock is throttling — so it belongs on that number's
+    baseline rather than on a line of its own under the meter.
+  -->
   <div class="read">
     <div class="main"><span class="value" id="value">—</span><span class="unit" id="unit">%</span></div>
+    <div class="vram" id="vramRead" hidden>
+      <span class="value" id="vramValue">—</span
+      ><span class="of" id="vramOf" hidden>/<span id="vramTotal"></span></span
+      ><span class="unit" id="vramUnit">GB</span>
+    </div>
     <div class="clock" id="clock" hidden></div>
   </div>
 

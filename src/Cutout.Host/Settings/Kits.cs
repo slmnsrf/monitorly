@@ -89,14 +89,21 @@ public static class Kits
                 ["detail2Label"] = "CPU Pump", ["detail2Unit"] = "%"
             }),
 
+        // "How much of the card is being used" is two questions, not one: the cores and the
+        // memory. Neither answers the other — a card at 4% load holding 15 of 16 GB is
+        // about to stutter, and a load figure alone says it is idle — so both are bound
+        // here, and the capacity with them, because a used figure with nothing to be a
+        // fraction of is a number with no scale.
         new("gpu", "GPU",
-            "Load and temperature, with the core clock beside it. Fan and power draw on hover.",
+            "Load and VRAM, with temperature top right. Core clock, fan and power draw on hover.",
             "usage",
             new()
             {
                 ["value"] = "sensor:gpu.gpu-core.load",
                 ["temp"] = "sensor:gpu.gpu-core.temperature",
                 ["clock"] = "sensor:gpu.gpu-core.clock",
+                ["vram"] = "sensor:gpu.gpu-memory-used.smalldata",
+                ["vramTotal"] = "sensor:gpu.gpu-memory-total.smalldata",
                 ["detail1"] = "sensor:gpu.gpu-fan-1.fan",
                 ["detail2"] = "sensor:gpu.gpu-package.power"
             },
@@ -104,6 +111,10 @@ public static class Kits
             {
                 ["label"] = "GPU", ["unit"] = "%", ["min"] = 0, ["max"] = 100,
                 ["tempWarn"] = 70, ["tempCritical"] = 80,
+                // LibreHardwareMonitor reports VRAM in megabytes, so the two addresses above
+                // arrive as 2,388 and 16,303 for a card holding 2.3 of 16 GB. Without this
+                // the tile reads "2,388 / 16,303 GB".
+                ["vramUnit"] = "gb",
                 ["detail1Label"] = "GPU Fan", ["detail1Unit"] = "RPM",
                 ["detail2Label"] = "Power", ["detail2Unit"] = "W"
             }),

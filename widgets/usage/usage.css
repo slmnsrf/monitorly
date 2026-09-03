@@ -41,7 +41,48 @@
 }
 
 .main { display: flex; align-items: baseline; min-width: 0; }
-.main > .value { line-height: 1; margin-top: 0; }
+
+/* Both headline numbers, so utilization and memory sit on one line rather than the second
+   floating a couple of pixels above the first. */
+.read .value { line-height: 1; margin-top: 0; }
+
+/*
+  Memory in use, on the utilization's baseline.
+
+  A second reading rather than a footnote, because the cores and the memory are used
+  independently and a card can be idle on one while it is out of the other — a card at 4%
+  holding fifteen of sixteen gigabytes is about to stutter, and the load figure alone says
+  it is asleep. So it is set at the temperature's size rather than the clock's: the tile's
+  two supporting readings are the same weight as each other, and both are plainly smaller
+  than the number the cell is named for.
+
+  Full size was tried first and does not survive the band. Two 28px numbers need about 150px
+  of a cell that has 144 to give at six cells across a 1080 rail, and "87.0" ran into "13.9"
+  — a collision that only appears under load, which is exactly when the tile is being read.
+
+  Deliberately no meter and no colour. The utilization's ladder is the tile's one instrument,
+  and a card sitting at fifteen of sixteen gigabytes mid-game is doing its job — colouring
+  that red would be crying wolf at the ordinary case, which is how a band stops being looked
+  at. The capacity beside it is the scale, and it is enough.
+*/
+.vram {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.vram[hidden] { display: none; }
+
+.vram > .value {
+  font-size: 19px;
+  font-weight: 300;
+}
+
+/* A step down from the kit's 15px, which is sized for the readout's 28px value. Held in
+   proportion to the number it qualifies rather than to the one in the memory cell. */
+.vram > .of { font-size: 13px; }
+.vram > .unit { font-size: 10px; }
 
 /*
   Two thirds of the utilization number's size. Large enough to read at a glance from

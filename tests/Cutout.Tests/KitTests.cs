@@ -98,4 +98,33 @@ public class KitTests
         foreach (var kit in Kits.All)
             Assert.StartsWith(kit.ShortSummary(), kit.Summary, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// The reason the GPU kit exists, same as the clock's. "How much of the card is being
+    /// used" is two questions — the cores and the memory — and a list of addresses does not
+    /// say that <c>gpu-core.load</c> and <c>gpu-memory-used</c> are two halves of one
+    /// answer, or that the second is meaningless without the capacity beside it.
+    /// </summary>
+    [Fact]
+    public void TheGpuKitBindsVramAsWellAsCoreLoad()
+    {
+        var gpu = Kits.All.First(k => k.Id == "gpu");
+
+        Assert.Equal("sensor:gpu.gpu-core.load", gpu.Inputs["value"]);
+        Assert.Equal("sensor:gpu.gpu-memory-used.smalldata", gpu.Inputs["vram"]);
+        Assert.Equal("sensor:gpu.gpu-memory-total.smalldata", gpu.Inputs["vramTotal"]);
+    }
+
+    /// <summary>
+    /// LibreHardwareMonitor reports VRAM in megabytes — 2,388 for a card holding 2.3 GB in
+    /// use — so a kit that binds those two addresses and says nothing about the unit gets a
+    /// tile reading "2,388 / 16,303 GB".
+    /// </summary>
+    [Fact]
+    public void TheGpuKitSaysVramArrivesInMegabytes()
+    {
+        var gpu = Kits.All.First(k => k.Id == "gpu");
+
+        Assert.Equal("gb", gpu.Settings["vramUnit"]);
+    }
 }

@@ -1,8 +1,8 @@
 {
   "id": "usage",
   "name": "Usage",
-  "version": "1.3.0",
-  "description": "Utilization with the part’s temperature top right, coloured by how hot it is.",
+  "version": "1.4.0",
+  "description": "Utilization and memory in use, with the part’s temperature top right, coloured by how hot it is.",
   "author": "Monitorly",
   "entry": "index.html",
   "permissions": [
@@ -26,6 +26,14 @@
     "clock": {
       "type": "number",
       "description": "Current core clock in MHz, shown as a footnote."
+    },
+    "vram": {
+      "type": "number",
+      "description": "Memory in use. Takes the clock’s place beside the utilization, and moves the clock to the hover panel. Without it the tile is unchanged."
+    },
+    "vramTotal": {
+      "type": "number",
+      "description": "Memory capacity. Renders the reading as \"2.3 / 16 GB\". Without it there is no denominator, because there is nothing for the figure to be a fraction of."
     },
     "detail1": {
       "type": "number",
@@ -64,6 +72,15 @@
         "ghz"
       ],
       "description": "MHz reads the way GPU clocks are quoted; GHz the way CPU clocks are."
+    },
+    "vramUnit": {
+      "type": "string",
+      "default": "gb",
+      "enum": [
+        "gb",
+        "mb"
+      ],
+      "description": "The unit the reading is shown in. Both inputs arrive in megabytes, which is how LibreHardwareMonitor reports VRAM, so GB divides them by 1024."
     },
     "tempUnit": {
       "type": "string",

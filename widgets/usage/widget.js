@@ -5,16 +5,40 @@ const tempRead = document.getElementById('tempRead');
 const tempValue = document.getElementById('tempValue');
 const tempUnit = document.getElementById('tempUnit');
 const clockEl = document.getElementById('clock');
+const vramRead = document.getElementById('vramRead');
+const vramValue = document.getElementById('vramValue');
+const vramOf = document.getElementById('vramOf');
+const vramTotalEl = document.getElementById('vramTotal');
+const vramUnitEl = document.getElementById('vramUnit');
 
 // Secondary readings, revealed only on hover. Fan duty, pump duty, whatever the panel's
 // author bound — the tile stays uncluttered at a glance and answers in full up close.
 const showDetails = CutoutKit.details(card);
 const detail = {};
 
+/*
+  The three readings that outlive the push they arrived on.
+
+  Widgets are only sent inputs whose values *changed*, so none of these can be read off the
+  current push. A capacity is a constant that arrives once in a session and never again, and
+  the other two are redrawn on every push — the clock because it may be sitting in the hover
+  panel, which is rebuilt whole each time, and memory because which of it and the clock holds
+  the reading row depends on both.
+*/
+let clockMhz = null;
+let vramMb = null;
+let vramCapacityMb = null;
+
 const s = CutoutKit.bindSettings(cfg => {
   document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
   document.getElementById('unit').textContent = cfg.unit ?? '%';
   tempUnit.textContent = cfg.tempUnit ?? '°';
+  vramUnitEl.textContent = cfg.vramUnit === 'mb' ? 'MB' : 'GB';
+
+  // Settings are not final at load — a cell bound to a sensor the catalog has not
+  // enumerated yet is told its unit a moment later — so a change restates the readings
+  // already on screen rather than waiting for the next one to arrive.
+  render(cfg);
 });
 
 cutout.onData(d => {
@@ -23,11 +47,9 @@ cutout.onData(d => {
     detail[n] = d['detail' + n];
   }
 
-  showDetails([1, 2, 3].map(n => ({
-    label: s['detail' + n + 'Label'] || '',
-    value: detail[n],
-    unit: s['detail' + n + 'Unit'] || ''
-  })));
+  if (d.clock !== undefined) clockMhz = d.clock;
+  if (d.vram !== undefined) vramMb = d.vram;
+  if (d.vramTotal !== undefined) vramCapacityMb = d.vramTotal;
 
   if (d.value !== undefined) {
     value.textContent = CutoutKit.format(d.value);
@@ -42,20 +64,7 @@ cutout.onData(d => {
     lit.style.width = Math.max(3, fraction * 100).toFixed(1) + '%';
   }
 
-  if (d.clock !== undefined) {
-    const mhz = Number(d.clock);
-
-    // Same rule as temperature: a part that cannot report a clock says nothing rather
-    // than zero, and "0 MHz" beside a running load would be a lie.
-    if (d.clock === null || isNaN(mhz) || mhz <= 0) {
-      clockEl.hidden = true;
-    } else {
-      clockEl.hidden = false;
-      clockEl.textContent = (s.clockUnit === 'ghz')
-        ? (mhz / 1000).toFixed(2) + ' GHz'
-        : Math.round(mhz).toLocaleString() + ' MHz';
-    }
-  }
+  render(s);
 
   if (d.temp === undefined) return;
 
@@ -79,6 +88,96 @@ cutout.onData(d => {
   // hover state off the tile a second after the pointer arrived.
   card.classList.toggle('temp-critical', n >= critical);
 });
+
+/**
+ * Draws memory and the clock, and decides which of the two the reading row's right slot
+ * holds and which drops to the hover panel.
+ *
+ * Driven by whether memory can actually be *read*, not by whether it is bound. A card that
+ * answers nothing for VRAM should leave the tile exactly as it was rather than empty the
+ * slot and take the clock away with it — which is the failure a CPU cell would otherwise
+ * see on every machine, since a CPU has no VRAM to bind.
+ *
+ * Takes the settings rather than closing over them, because the first call comes from
+ * bindSettings' own apply, before `s` has been assigned.
+ */
+function render(cfg) {
+  const inGb = cfg.vramUnit !== 'mb';
+  const used = readable(vramMb) ? scale(Number(vramMb), inGb) : null;
+
+  const capacityMb = readable(vramCapacityMb) && Number(vramCapacityMb) > 0
+    ? Number(vramCapacityMb)
+    : null;
+
+  vramRead.hidden = used === null;
+
+  if (used !== null) {
+    vramValue.textContent = CutoutKit.format(used);
+
+    // Capacity is optional and only appears once it has actually arrived. "2.3 / —" for the
+    // first second of a session is worse than "2.3" that grows a denominator.
+    vramOf.hidden = capacityMb === null;
+    if (capacityMb !== null) vramTotalEl.textContent = capacityText(capacityMb, inGb);
+  }
+
+  const clock = clockText(cfg);
+
+  // The clock is in the row or in the hover panel, never in both and never in neither.
+  clockEl.hidden = clock === null || used !== null;
+  if (clock !== null) clockEl.textContent = clock;
+
+  showDetails([
+    used !== null && clock !== null
+      ? { label: 'Clock', value: clockMhz, text: clock }
+      : null,
+    ...[1, 2, 3].map(n => ({
+      label: cfg['detail' + n + 'Label'] || '',
+      value: detail[n],
+      unit: cfg['detail' + n + 'Unit'] || ''
+    }))
+  ]);
+}
+
+/**
+ * The rule the temperature and the clock already follow, applied to memory: a part that
+ * cannot report a reading says nothing rather than zero. A null is not a zero, and
+ * Number(null) is — which is why the null is checked before the conversion.
+ */
+function readable(reading) {
+  return reading !== null && reading !== undefined && !isNaN(Number(reading));
+}
+
+/** Both inputs arrive in megabytes, which is how LibreHardwareMonitor reports VRAM. */
+function scale(mb, inGb) {
+  return inGb ? mb / 1024 : mb;
+}
+
+/**
+ * The number on the box, so "2.3 / 16 GB" reads the way the card was sold rather than
+ * "2.3 / 15.9" — the same rule the memory cell follows for installed RAM. Whole only from a
+ * gigabyte up, because an integrated GPU with half a gigabyte of dedicated memory would
+ * otherwise be quoted a capacity of zero.
+ */
+function capacityText(mb, inGb) {
+  const n = scale(mb, inGb);
+  return n >= 1 ? n.toFixed(0) : String(Math.round(n * 10) / 10);
+}
+
+/**
+ * The clock as this cell spells it, or null when there is nothing to say. A part that
+ * cannot report one says nothing rather than zero, and "0 MHz" beside a running load would
+ * be a lie.
+ */
+function clockText(cfg) {
+  if (!readable(clockMhz)) return null;
+
+  const mhz = Number(clockMhz);
+  if (mhz <= 0) return null;
+
+  return cfg.clockUnit === 'ghz'
+    ? (mhz / 1000).toFixed(2) + ' GHz'
+    : Math.round(mhz).toLocaleString() + ' MHz';
+}
 
 /**
  * The colour is the gauge: quiet below the warn threshold, yellow at it, red at critical,
