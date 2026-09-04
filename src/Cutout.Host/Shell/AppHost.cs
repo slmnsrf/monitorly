@@ -106,6 +106,12 @@ public sealed class AppHost : IAsyncDisposable
 
         Log.Info($"Started with {_panels.Count} panel(s).");
 
+        // One read, so a display-mode cell opens showing the monitor's real state instead
+        // of a guess. Off the UI thread and fire-and-forget: a display that is asleep or
+        // has DDC/CI switched off takes its time refusing, and nothing here is worth
+        // delaying the band's first paint for.
+        if (_configStore.Current.DisplayModes.Count > 0) _ = Task.Run(PublishActiveDisplayMode);
+
         if (OpenSettingsOnStart) _dispatcher.BeginInvoke(OpenSettings);
 
         // Start with Windows, once, on the first run only — the same condition as the window
@@ -321,6 +327,11 @@ public sealed class AppHost : IAsyncDisposable
         var panel = new PanelWindow(display, monitor, vm);
         panel.CellContextRequested += (_, id) => OnCellContextRequested(panel, panelConfig.Id, id);
         panel.WidgetActionRequested += (_, request) => OnWidgetActionRequested(panelConfig, request);
+
+        // Replays the display mode to a renderer that has just come up. The startup read
+        // finishes seconds before the first frame exists, and a push made in between is
+        // dropped — which left a display-mode cell showing "unknown" for the session.
+        panel.WidgetRendererReady += (_, _) => PushDisplayMode();
 
         // Shown first, then hidden if it should be. Show is what creates the window handle
         // and registers the AppBar, so a panel that skipped it would reserve nothing.
@@ -804,6 +815,10 @@ public sealed class AppHost : IAsyncDisposable
             case Widgets.ActionBindingKind.Shell:
                 RunShellBinding(panelConfig, request, binding.Target);
                 break;
+
+            case Widgets.ActionBindingKind.Display:
+                ApplyDisplayMode(binding.Target);
+                break;
         }
     }
 
@@ -832,6 +847,100 @@ public sealed class AppHost : IAsyncDisposable
         _tray?.ShowMessage("Command needs approval",
             $"'{request.ActionId}' is bound to a command Monitorly has not been allowed to " +
             "run. Open Settings > Commands to review it.");
+    }
+
+    /// <summary>
+    /// Applies a named display mode and tells the band which one is now active.
+    ///
+    /// <para>The read-back is not decoration. A toggle that assumes its own write worked
+    /// lies whenever the monitor was asleep, the cable was pulled, or DDC/CI is switched
+    /// off in the panel's menu — all of which fail silently by design. Reading the value
+    /// back means the cell shows the display's answer rather than our intention.</para>
+    ///
+    /// <para>Nothing polls. This runs on the click that caused the change and at startup,
+    /// which covers every moment the user did something, and leaves the display cable quiet
+    /// the rest of the time.</para>
+    /// </summary>
+    private void ApplyDisplayMode(string name)
+    {
+        var modes = _configStore.Current.DisplayModes;
+
+        if (!modes.TryGetValue(name, out var mode))
+        {
+            // Loud, because a click that does nothing is indistinguishable from a broken
+            // widget. The binding parser passes any well-formed name so that a mode can be
+            // renamed without invalidating bindings; this is where that is paid for.
+            Log.Warn($"No display mode named '{name}' is configured.");
+            _tray?.ShowMessage("Display mode missing",
+                $"This cell is bound to a display mode called '{name}', which is not in your " +
+                "configuration. Add it under displayModes, or rebind the cell.");
+            return;
+        }
+
+        // Off the UI thread: a DDC/CI exchange is tens of milliseconds per code and an HDR
+        // switch renegotiates the display link, which is far too long to block the band's
+        // rendering for.
+        _ = Task.Run(() =>
+        {
+            var outcome = Display.MonitorControl.Apply(name, mode);
+
+            if (!outcome.Applied)
+            {
+                _dispatcher.BeginInvoke(() => _tray?.ShowMessage(
+                    "Display mode not applied", $"'{name}': {outcome.Reason}"));
+            }
+
+            PublishActiveDisplayMode();
+        });
+    }
+
+    /// <summary>
+    /// Reads which display mode is actually in force and pushes it to the band as
+    /// <c>display:mode</c>, for any cell bound to it.
+    ///
+    /// Sent as an ordinary provider value because that is all a widget understands, and
+    /// because a cell showing the display's state should not need a private channel to do
+    /// it. No provider is registered for the address: values are matched to bindings by
+    /// name, so publishing one directly is enough.
+    /// </summary>
+    private void PublishActiveDisplayMode()
+    {
+        var modes = _configStore.Current.DisplayModes;
+        if (modes.Count == 0) return;
+
+        _activeDisplayMode = Display.MonitorControl.Active(modes);
+        PushDisplayMode();
+    }
+
+    /// <summary>
+    /// The display mode last read, remembered so a renderer that starts later can be told
+    /// what it missed without going back to the monitor.
+    ///
+    /// Reading is the expensive half — tens of milliseconds of I2C on a cable that may be
+    /// feeding a game — so it happens when something changed, and this is what gets replayed
+    /// to anything that was not listening at the time.
+    /// </summary>
+    private string? _activeDisplayMode;
+
+    private void PushDisplayMode()
+    {
+        if (_configStore.Current.DisplayModes.Count == 0) return;
+
+        var active = _activeDisplayMode;
+
+        var value = new ProviderValue(
+            "display:mode", active, Stale: active is null, DateTimeOffset.Now);
+
+        _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_disposed) return;
+
+            foreach (var panel in _panels.Values)
+            {
+                panel.ViewModel.ApplyValues([value]);
+                _ = panel.PushToWidgetsAsync([value]);
+            }
+        });
     }
 
     /// <summary>Every shell binding in config, whether approved or not, for the review UI.</summary>

@@ -1,0 +1,56 @@
+{
+  "id": "toggle",
+  "name": "Display Toggle",
+  "version": "1.0.0",
+  "description": "A two-position switch between named display modes. Each side applies whatever the user bound its action to.",
+  "author": "Monitorly",
+  "entry": "index.html",
+  "permissions": [
+    "interactive"
+  ],
+  "variants": [
+    "full",
+    "compact"
+  ],
+  "presentation": false,
+  "inputs": {
+    "active": {
+      "type": "string",
+      "description": "Name of the mode currently in force, as the host read it back from the display. Matched against leftMode and rightMode to decide which side is lit. Absent means neither."
+    }
+  },
+  "settings": {
+    "label": {
+      "type": "string",
+      "description": "Caption above the switch. Omit it entirely for a cell that is only the switch."
+    },
+    "leftLabel": {
+      "type": "string",
+      "default": "DAILY"
+    },
+    "rightLabel": {
+      "type": "string",
+      "default": "TARKOV"
+    },
+    "leftMode": {
+      "type": "string",
+      "default": "daily",
+      "description": "Mode name this side represents. Only used to decide which side is lit; what the side actually does is the action binding in your config."
+    },
+    "rightMode": {
+      "type": "string",
+      "default": "tarkov",
+      "description": "Mode name the right side represents."
+    }
+  },
+  "actions": [
+    {
+      "id": "left",
+      "label": "Select the left mode"
+    },
+    {
+      "id": "right",
+      "label": "Select the right mode"
+    }
+  ]
+}

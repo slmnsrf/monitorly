@@ -1,0 +1,98 @@
+/*
+  Sized for the real thing: a cell on a six-up 1080px band is about 170x134 device
+  pixels, leaving ~144px of usable width inside the card's 12px padding. Two labels side
+  by side therefore get about 68px each, which is why the type is 10px and tracked rather
+  than the 12-13px that would look right in a mockup at desktop width.
+*/
+
+.toggle {
+  gap: 8px;
+}
+
+/* Collapses to nothing when the label is empty, so a cell with no caption centres the
+   switch instead of hanging it below a blank row. */
+.toggle .label:empty {
+  display: none;
+}
+
+.switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  height: 34px;
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--cutout-ink) 8%, transparent);
+  border: 1px solid var(--cutout-edge);
+}
+
+/* The lit half. Positioned rather than a class on the side itself, so the movement
+   between the two is the thing the eye follows. */
+.thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  height: calc(100% - 6px);
+  border-radius: 999px;
+  background: var(--cutout-accent);
+  transition: transform .18s cubic-bezier(.3, .8, .4, 1), opacity .18s ease;
+  will-change: transform;
+}
+
+.switch.right .thumb {
+  transform: translateX(100%);
+}
+
+/*
+  Neither side lit: the host could not read the display back, so the switch says it does
+  not know rather than claiming a side. A toggle that guesses is worse than one that
+  admits the monitor did not answer -- the whole reason the host re-reads after every
+  write is so this state can exist.
+*/
+.switch.unknown .thumb {
+  opacity: 0;
+}
+
+.side {
+  position: relative;
+  z-index: 1;
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  font-family: var(--cutout-font);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .6px;
+  color: var(--cutout-ink-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color .18s ease;
+}
+
+.side.on {
+  /* Against the accent fill, not the card. */
+  color: #fff;
+}
+
+/*
+  Wait for the display to answer before moving the thumb.
+
+  A click used to move it immediately and let the read-back correct it, which looks
+  responsive and lies: when the monitor is asleep or DDC/CI is switched off in its menu
+  the write is silently ignored, and the switch sat there showing a mode the display was
+  never in. So a click dims the switch until the host reports what actually happened.
+*/
+.switch.pending {
+  opacity: .55;
+}
+
+.switch.pending .side {
+  cursor: default;
+}

@@ -243,6 +243,17 @@ public partial class PanelWindow : Window
     public event EventHandler<Widgets.WidgetActionRequest>? WidgetActionRequested;
 
     /// <summary>
+    /// Raised once the HTML renderer is genuinely up and will accept pushes.
+    ///
+    /// The renderer takes seconds to start — a WebView2 environment, a composition
+    /// controller and a frame per cell — and drops anything pushed before it is ready. That
+    /// silently loses one-shot state which is read once and never repeats: a value that
+    /// arrives on a timer merely looks late, but a display mode read once at startup would
+    /// be gone for the session.
+    /// </summary>
+    public event EventHandler? WidgetRendererReady;
+
+    /// <summary>
     /// Hover and press tracking.
     ///
     /// The panel is WS_EX_NOACTIVATE, so Windows gives the user no focus feedback
@@ -519,6 +530,7 @@ public partial class PanelWindow : Window
         if (started)
         {
             _overlay = overlay;
+            _ = Dispatcher.BeginInvoke(() => WidgetRendererReady?.Invoke(this, EventArgs.Empty));
             // Hide the native tiles only once the widget renderer is genuinely up, so
             // there is never a frame where the panel shows nothing.
             NativeHost.Visibility = Visibility.Collapsed;

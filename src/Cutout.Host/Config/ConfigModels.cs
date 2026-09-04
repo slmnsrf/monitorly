@@ -9,6 +9,15 @@ public sealed class CutoutConfig
     public List<PanelConfig> Panels { get; set; } = [];
     public ProvidersConfig Providers { get; set; } = new();
 
+    /// <summary>
+    /// Named sets of monitor settings a cell can switch between, by name.
+    ///
+    /// Empty by default and on every fresh install. A display mode is the only thing in
+    /// Monitorly that changes the machine rather than reporting on it, so it exists only
+    /// where somebody wrote one down.
+    /// </summary>
+    public Dictionary<string, DisplayMode> DisplayModes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     public static JsonSerializerOptions JsonOptions { get; } = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -109,6 +118,66 @@ public sealed class PanelConfig
         Align = Align,
         Widgets = widgets
     };
+}
+
+/// <summary>
+/// One named set of VCP writes — "what my monitor looks like when I am playing" as against
+/// "the rest of the time".
+///
+/// <para><b>Why the codes are config and not code.</b> Brightness (<c>0x10</c>) and contrast
+/// (<c>0x12</c>) are standardised; almost nothing else is. Everything that makes a monitor
+/// worth switching — picture presets, response time, vendor features like shadow boost —
+/// lives in the vendor range above <c>0xE0</c>, where the same code means different things
+/// on different panels and the manufacturer publishes nothing. Any code this file named
+/// would be a guess about somebody else's hardware. So the user discovers what their own
+/// monitor answers to and writes it down, and Monitorly ships no opinion about it.</para>
+///
+/// <para><b>Prefer one write over many.</b> Monitors that group settings behind a preset
+/// selector store brightness, contrast and the rest <i>per preset</i>, so selecting the
+/// preset restores all of them at once and leaves the other preset untouched. Where that
+/// works it is strictly better than writing each value: fewer writes, and the settings the
+/// mode is not responsible for are never overwritten.</para>
+/// </summary>
+public sealed class DisplayMode
+{
+    /// <summary>
+    /// Substring of the monitor's description, e.g. "XG27". Null means every monitor that
+    /// answers, which is rarely what anyone wants with more than one display attached.
+    /// </summary>
+    public string? Monitor { get; set; }
+
+    /// <summary>
+    /// VCP code to value, e.g. <c>"0xDC": 7</c>. Keys are parsed as hex with or without the
+    /// <c>0x</c>, because that is how monitor documentation and every capabilities string
+    /// writes them.
+    ///
+    /// Order is not guaranteed and must not matter: a mode whose result depends on which
+    /// write lands first is a mode that will eventually apply differently.
+    /// </summary>
+    public Dictionary<string, int> Writes { get; set; } = [];
+
+    /// <summary>
+    /// Turn Windows HDR on (true) or off (false) as part of this mode. Null leaves it alone.
+    ///
+    /// <para>Not a VCP write, because HDR is not a monitor setting: the panel switches to
+    /// its HDR picture mode because Windows started sending it HDR, and no code written
+    /// over the display cable will do that. It belongs here anyway — "how my screen is set
+    /// up for playing" is one idea to the person using it, however many APIs it takes.</para>
+    ///
+    /// <para>A display receiving HDR locks the settings its HDR mode owns, so this is
+    /// applied <i>before</i> the writes when switching off and <i>after</i> them when
+    /// switching on. Otherwise the writes are silently ignored.</para>
+    /// </summary>
+    public bool? Hdr { get; set; }
+
+    /// <summary>
+    /// Substring matching the display's <i>Windows</i> name, when that differs from the
+    /// name DDC/CI reports. Falls back to <see cref="Monitor"/>.
+    ///
+    /// The two really do differ: a display can answer DDC/CI as "Generic PnP Monitor" while
+    /// Windows knows it as "PHL24E1N5300". One field could not name both.
+    /// </summary>
+    public string? HdrMonitor { get; set; }
 }
 
 public sealed class MonitorRef

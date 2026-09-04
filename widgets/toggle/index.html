@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="kit.css">
+<link rel="stylesheet" href="toggle.css">
+<script src="kit.js"></script>
+</head><body>
+<div class="card toggle" id="card">
+  <div class="label" id="label"></div>
+
+  <!--
+    Two halves and a thumb that slides between them, rather than two buttons.
+
+    The thumb is what makes the resting state readable at a glance from across a room,
+    which is the only way this cell is ever looked at: one lit side, one dim, and the
+    travel between them says the two are exclusive. Two separately-lit buttons would say
+    the same thing far more quietly.
+  -->
+  <div class="switch" id="switch" role="group">
+    <div class="thumb" id="thumb"></div>
+    <button class="side" id="left" type="button"></button>
+    <button class="side" id="right" type="button"></button>
+  </div>
+</div>
+<script src="widget.js"></script>
+</body></html>

@@ -16,6 +16,17 @@ public enum ActionBindingKind
     /// <see cref="ApprovalStore"/>; parsing one is not permission to execute it.
     /// </summary>
     Shell,
+
+    /// <summary>
+    /// Apply one of the user's named display modes, by name.
+    ///
+    /// A separate kind rather than a <see cref="Shell"/> binding to a helper, because the
+    /// blast radius is the point. A <c>display:</c> binding can do exactly one thing —
+    /// look up a name in the user's own <c>displayModes</c> and write the monitor settings
+    /// found there — so it needs no approval ceremony, and reading this enum still tells
+    /// you everything a widget can cause.
+    /// </summary>
+    Display,
 }
 
 /// <summary>
@@ -82,6 +93,34 @@ public sealed record ActionBinding(ActionBindingKind Kind, string Target)
             }
 
             binding = new ActionBinding(ActionBindingKind.Shell, command);
+            return true;
+        }
+
+        if (trimmed.StartsWith("display:", StringComparison.OrdinalIgnoreCase))
+        {
+            var name = trimmed[8..].Trim();
+
+            if (name.Length == 0)
+            {
+                error = "the display binding names no mode";
+                return false;
+            }
+
+            // Shape only. Whether a mode by this name exists is deliberately NOT checked
+            // here: this parser is shared by the config validator and the dispatcher, and
+            // the contract that a binding accepted by one is never refused by the other is
+            // what keeps a bound action from failing at click time for reasons the settings
+            // UI never showed. Mode definitions can be edited and deleted independently of
+            // the bindings that name them, so validating against them here would break that
+            // symmetry the moment somebody renamed a mode. A name with no mode is reported
+            // loudly at dispatch instead, where it can say so to the user.
+            if (!name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            {
+                error = $"'{name}' is not a display mode name; use letters, digits, - and _";
+                return false;
+            }
+
+            binding = new ActionBinding(ActionBindingKind.Display, name);
             return true;
         }
 
