@@ -147,6 +147,14 @@ public partial class PanelWindow : Window
     /// </summary>
     private string BuildThemeJson() => System.Text.Json.JsonSerializer.Serialize(new
     {
+        // The band's own backdrop, and the only opaque colour a widget is given.
+        //
+        // `surface` is translucent in most templates -- the fluent one is white at 8% --
+        // because a tile is meant to sit *in* the band and take its colour from it. That
+        // works until a widget needs something genuinely opaque to put over its own
+        // content: a control laid on an animation cannot be 92% transparent, and without a
+        // base colour there is nothing to composite it against.
+        background = Css(_activeTheme?.Background),
         ink = Css(_activeTheme?.Ink),
         inkDim = Css(_activeTheme?.InkDim),
         surface = Css(_activeTheme?.Surface),

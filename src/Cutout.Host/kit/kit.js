@@ -158,6 +158,7 @@
     if (!theme) return;
     const root = document.documentElement.style;
     const map = {
+      background: '--cutout-bg',
       ink: '--cutout-ink', inkDim: '--cutout-ink-dim', surface: '--cutout-surface',
       edge: '--cutout-edge', accent: '--cutout-accent', ok: '--cutout-ok',
       warn: '--cutout-warn', critical: '--cutout-critical'

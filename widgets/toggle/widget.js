@@ -114,6 +114,7 @@ function arm(side) {
 leftButton.addEventListener('mousedown', () => arm('left'));
 rightButton.addEventListener('mousedown', () => arm('right'));
 
+
 cutout.onGesture(() => {
   if (!armed || pending) return;
 

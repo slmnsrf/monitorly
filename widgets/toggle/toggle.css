@@ -9,6 +9,37 @@
   position: relative;
   overflow: hidden;
   justify-content: center;
+
+  /*
+    No card of its own: this cell is a piece of the band that happens to be moving, like
+    the ambient one it replaced, and a rounded rectangle around it put a box back where the
+    animation used to bleed.
+
+    Done here rather than by turning the frame off in config, deliberately. A frameless
+    cell is given a frame 8px larger than itself on every side (the `bare` rule in
+    WidgetShell) so an animation can bleed into the gutter -- which is right for a cell
+    nobody clicks, and wrong for this one, whose control would then extend past the region
+    the host will accept clicks in.
+  */
+  background: transparent;
+  border-color: transparent;
+}
+
+/*
+  Hover lights the control, not the cell.
+
+  kit.css accents the card's border on hover, which every other widget wants because the
+  card is what it is pointing at. Here the card is invisible on purpose, so that rule drew
+  a bright rectangle around a cell that is meant to have no edges -- putting back the exact
+  box the rest of this file removes. The cue moves to the switch, which is the thing the
+  pointer is actually over.
+*/
+.card.toggle.hot {
+  border-color: transparent;
+}
+
+.toggle.hot .switch {
+  border-color: color-mix(in oklab, var(--cutout-accent) 60%, var(--cutout-edge));
 }
 
 /*
@@ -19,6 +50,38 @@
   theme's own ink, so it stays the same drifting field the ambient cell shows and
   re-colours with the template like everything else on the band.
 */
+/*
+  A frameless cell lets the field dissolve at its edges.
+
+  The same treatment the ambient cell uses, and for the same reason: without a card around
+  it a squared-off animation reads as a rectangle of light with a hard border of nothing,
+  and the eye goes to the border rather than the motion. Two intersected linear gradients
+  rather than one radial, because cells are wildly different shapes and an ellipse fitted
+  to either is a lens, not a fade.
+*/
+.toggle > canvas {
+  --fade-x: min(14%, 110px);
+  --fade-y: min(14%, 44px);
+
+  -webkit-mask-image:
+    linear-gradient(to right,
+      transparent 0, #000 var(--fade-x),
+      #000 calc(100% - var(--fade-x)), transparent 100%),
+    linear-gradient(to bottom,
+      transparent 0, #000 var(--fade-y),
+      #000 calc(100% - var(--fade-y)), transparent 100%);
+  -webkit-mask-composite: source-in;
+
+  mask-image:
+    linear-gradient(to right,
+      transparent 0, #000 var(--fade-x),
+      #000 calc(100% - var(--fade-x)), transparent 100%),
+    linear-gradient(to bottom,
+      transparent 0, #000 var(--fade-y),
+      #000 calc(100% - var(--fade-y)), transparent 100%);
+  mask-composite: intersect;
+}
+
 .toggle > canvas {
   position: absolute;
   inset: 0;
@@ -47,10 +110,17 @@
   /* Near-solid. Over the animation a translucent track let stars drift through the
      labels, which reads as a rendering fault rather than as depth — the control should sit
      on the field, not be cut out of it. */
-  /* Solid, and a shade lighter than the card so it reads as a control resting on the
-     field rather than a hole cut through it. Any transparency at all let stars drift
-     across the labels. */
-  background: color-mix(in oklab, var(--cutout-ink) 9%, var(--cutout-surface));
+  /*
+    Opaque, which `--cutout-surface` alone is not.
+
+    Most templates make the surface translucent so a tile takes its colour from the band --
+    fluent's is white at 8% -- and a control laid over an animation cannot be 92%
+    transparent: the stars drift straight through the labels. So the surface tint is
+    composited over the band's own opaque backdrop rather than used on its own.
+  */
+  background:
+    linear-gradient(var(--cutout-surface), var(--cutout-surface)),
+    var(--cutout-bg);
   border: 1px solid var(--cutout-edge);
 }
 
@@ -99,6 +169,30 @@
   pinned itself to the top of the cell — a bug that only appeared in the one state that
   sets the class, which is why the control looked correct everywhere else.
 */
+/*
+  In the third mode the whole track takes the accent.
+
+  The name used to be accent-coloured text on the plain grey track, which is the one
+  combination in this widget with no contrast to speak of -- a mid-red on a mid-grey, at
+  10px. Filling the track instead says the same thing in the language the switch already
+  uses: the active mode is the one wearing the accent, whether that is half the track or
+  all of it.
+*/
+.switch.other {
+  background:
+    linear-gradient(var(--cutout-accent), var(--cutout-accent)),
+    var(--cutout-bg);
+  border-color: transparent;
+}
+
+/* Back to the plain track under the pointer, so the two halves are legible to click. */
+.switch.other:hover {
+  background:
+    linear-gradient(var(--cutout-surface), var(--cutout-surface)),
+    var(--cutout-bg);
+  border-color: color-mix(in oklab, var(--cutout-accent) 60%, var(--cutout-edge));
+}
+
 .mode-name {
   position: absolute;
   inset: 0;
@@ -106,9 +200,11 @@
   align-items: center;
   justify-content: center;
   font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .6px;
-  color: var(--cutout-accent);
+  font-weight: 700;
+  letter-spacing: .8px;
+
+  /* On the accent fill, exactly as the active side's label is. */
+  color: #fff;
   white-space: nowrap;
   overflow: hidden;
 

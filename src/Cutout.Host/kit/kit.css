@@ -11,6 +11,9 @@
 :root {
   --cutout-ink:        #E8EDF5;
   --cutout-ink-dim:    #7C8698;
+  /* The band's opaque backdrop. `--cutout-surface` is translucent in most templates, so
+     this is what a widget composites against when it needs a solid fill of its own. */
+  --cutout-bg:         #10131A;
   --cutout-surface:    #141924;
   --cutout-edge:       #2A3242;
   --cutout-accent:     #4C9AFF;
