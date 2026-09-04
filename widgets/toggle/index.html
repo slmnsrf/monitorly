@@ -4,8 +4,10 @@
 <link rel="stylesheet" href="toggle.css">
 <script src="kit.js"></script>
 </head><body>
+<!-- No caption. The two labels on the switch already say what it is, and a word above
+     them would be the third piece of text in a cell 144 pixels wide. -->
 <div class="card toggle" id="card">
-  <div class="label" id="label"></div>
+  <canvas id="sky"></canvas>
 
   <!--
     Two halves and a thumb that slides between them, rather than two buttons.
@@ -19,6 +21,10 @@
     <div class="thumb" id="thumb"></div>
     <button class="side" id="left" type="button"></button>
     <button class="side" id="right" type="button"></button>
+
+    <!-- Shown only when the display is in a mode neither side names, which is how the
+         right-click mode reports itself without needing a permanent caption. -->
+    <div class="mode-name" id="modeName" hidden></div>
   </div>
 </div>
 <script src="widget.js"></script>

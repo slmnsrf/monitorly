@@ -18,7 +18,7 @@ const track = document.getElementById('switch');
 const thumb = document.getElementById('thumb');
 const leftButton = document.getElementById('left');
 const rightButton = document.getElementById('right');
-const labelEl = document.getElementById('label');
+const modeNameEl = document.getElementById('modeName');
 
 // The mode the host last reported, which is the display's answer and not our intention.
 // Null means it could not be read; the switch shows no side lit rather than guessing.
@@ -30,7 +30,6 @@ let active = null;
 let pending = false;
 
 const settings = CutoutKit.bindSettings(cfg => {
-  labelEl.textContent = (cfg.label || '').toUpperCase();
   leftButton.textContent = (cfg.leftLabel ?? 'DAILY').toUpperCase();
   rightButton.textContent = (cfg.rightLabel ?? 'TARKOV').toUpperCase();
   render();
@@ -55,9 +54,17 @@ function sideOf(mode) {
 function render() {
   const side = sideOf(active);
 
+  // A mode neither side names -- the right-click one, typically -- says its own name in
+  // place of the two labels. Nothing is invented: it is the name the host read back.
+  const named = side === null && active !== null && active !== undefined;
+
   track.classList.toggle('right', side === 'right');
-  track.classList.toggle('unknown', side === null);
+  track.classList.toggle('other', named);
+  track.classList.toggle('unknown', side === null && !named);
   track.classList.toggle('pending', pending);
+
+  modeNameEl.hidden = !named;
+  if (named) modeNameEl.textContent = String(active).toUpperCase();
 
   leftButton.classList.toggle('on', side === 'left');
   rightButton.classList.toggle('on', side === 'right');
@@ -127,6 +134,98 @@ cutout.onGesture(() => {
     render();
   }, 4000);
 });
+
+/*
+  The ambient starfield behind the control.
+
+  Points drifting left, the near ones faster and brighter -- the same field the animation
+  widget's `starfield` preset draws, reimplemented here because a cell is a single
+  sandboxed frame and a widget cannot host another one. Drawn in the theme's ink so it
+  re-colours with the template rather than being the colour it was born.
+
+  Canvas rather than animated elements: this cell is on screen permanently, and one canvas
+  repainting forty dots is far cheaper than the compositor tracking forty moving layers.
+*/
+const sky = document.getElementById('sky');
+const ctx = sky.getContext('2d');
+
+let ink = [232, 237, 245];
+let w = 0, h = 0;
+let stars = [];
+
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+cutout.onThemeChange(theme => {
+  CutoutKit.applyTheme(theme);
+  const parsed = parseColour(theme && theme.ink);
+  if (parsed) ink = parsed;
+});
+
+/** '#E8EDF5' or 'rgba(...)' to [r,g,b]. Null for anything unparseable. */
+function parseColour(value) {
+  if (!value) return null;
+
+  const hex = /^#([0-9a-f]{6})$/i.exec(String(value).trim());
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  const parts = /rgba?\(([^)]+)\)/i.exec(String(value));
+  if (!parts) return null;
+
+  const nums = parts[1].split(',').map(Number);
+  return nums.length >= 3 && nums.every(n => !isNaN(n)) ? nums.slice(0, 3) : null;
+}
+
+function resize() {
+  // Backing store in device pixels so the dots are not soft on a scaled display, with the
+  // context scaled so the drawing below can keep thinking in CSS pixels.
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  w = card.clientWidth;
+  h = card.clientHeight;
+  sky.width = Math.max(1, Math.round(w * dpr));
+  sky.height = Math.max(1, Math.round(h * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Density by area, so the field looks the same on a narrow cell as on a wide one, and
+  // floored at a handful: rounding to zero on a small cell would draw nothing at all.
+  const count = Math.max(8, Math.round((w * h) / 620));
+  stars = Array.from({ length: count }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    z: 0.25 + Math.random() * 0.75
+  }));
+}
+
+let last = 0;
+
+function frame(now) {
+  const seconds = now / 1000;
+  const dt = Math.min(0.05, last ? seconds - last : 0);
+  last = seconds;
+
+  ctx.clearRect(0, 0, w, h);
+
+  for (const s of stars) {
+    s.x -= dt * 0.06 * s.z;
+    if (s.x < -0.02) { s.x = 1.02; s.y = Math.random(); }
+
+    ctx.fillStyle = `rgba(${ink[0]}, ${ink[1]}, ${ink[2]}, ${0.14 + s.z * 0.5})`;
+    ctx.beginPath();
+    ctx.arc(s.x * w, s.y * h, s.z * 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (!still) requestAnimationFrame(frame);
+}
+
+new ResizeObserver(resize).observe(card);
+resize();
+
+// Reduced motion still gets the field, just not the drift. A blank background would be a
+// worse answer than a still one.
+if (still) frame(0); else requestAnimationFrame(frame);
 
 // Reports the card's rect so the host makes the band hit-testable here. Without it the
 // clicks above never happen: the overlay is click-through everywhere it has not been told

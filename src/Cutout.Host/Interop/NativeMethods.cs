@@ -118,6 +118,19 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool ScreenToClient(nint hWnd, ref POINT lpPoint);
 
+    /// <summary>Virtual key code for either Shift.</summary>
+    internal const int VkShift = 0x10;
+
+    /// <summary>
+    /// The state of a key as of the message being handled, rather than right now.
+    ///
+    /// That is the correct question for a modifier read while dispatching a click:
+    /// <c>GetAsyncKeyState</c> answers about the present, so a Shift released in the moment
+    /// between the click and the handler would change the answer.
+    /// </summary>
+    [LibraryImport("user32.dll", EntryPoint = "GetKeyState")]
+    internal static partial short GetKeyState(int virtualKey);
+
     [LibraryImport("user32.dll", EntryPoint = "GetCursorPos")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetCursorPos(out POINT lpPoint);

@@ -1,8 +1,8 @@
 {
   "id": "toggle",
   "name": "Display Toggle",
-  "version": "1.0.0",
-  "description": "A two-position switch between named display modes. Each side applies whatever the user bound its action to.",
+  "version": "1.1.0",
+  "description": "A two-position switch between named display modes, over an ambient starfield. Each side applies whatever the user bound its action to.",
   "author": "Monitorly",
   "entry": "index.html",
   "permissions": [
@@ -17,14 +17,10 @@
   "inputs": {
     "active": {
       "type": "string",
-      "description": "Name of the mode currently in force, as the host read it back from the display. Matched against leftMode and rightMode to decide which side is lit. Absent means neither."
+      "description": "Name of the mode currently in force, as the host read it back from the display. Matched against leftMode and rightMode to decide which side is lit; a mode matching neither is shown by name in place of the labels."
     }
   },
   "settings": {
-    "label": {
-      "type": "string",
-      "description": "Caption above the switch. Omit it entirely for a cell that is only the switch."
-    },
     "leftLabel": {
       "type": "string",
       "default": "DAILY"

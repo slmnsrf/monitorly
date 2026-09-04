@@ -640,6 +640,26 @@ public sealed class AppHost : IAsyncDisposable
     /// string — so that a widget can neither invent an action nor fire one without a
     /// real click. See PLAN section 4.
     /// </summary>
+    /// <summary>
+    /// The action id a cell binds to give right-click a meaning of its own.
+    ///
+    /// Reserved rather than declared by a widget, because right-click never reaches a
+    /// widget: the host keeps it for the cell menu, so a widget cannot ask for it and no
+    /// manifest can name it. A binding under this id in the user's own config is therefore
+    /// the only way it can be spoken for — and the widget is not involved in the dispatch
+    /// at all, which makes this path strictly safer than a left-click. There is no gesture
+    /// token because no widget code runs: the host received the click and resolved the cell
+    /// itself.
+    /// </summary>
+    private const string ContextActionId = "context";
+
+    /// <summary>
+    /// True while Shift is held, which is how the cell menu is reached on a cell whose
+    /// right-click is bound to something else.
+    /// </summary>
+    private static bool IsShiftDown() =>
+        (Interop.NativeMethods.GetKeyState(Interop.NativeMethods.VkShift) & 0x8000) != 0;
+
     private void OnCellContextRequested(PanelWindow panel, string panelId, string instanceId)
     {
         // Resolved from the live graph on every open, never from the PanelConfig this
@@ -658,6 +678,19 @@ public sealed class AppHost : IAsyncDisposable
             string.Equals(w.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
 
         if (panelConfig is null || instance is null) return;
+
+        // A cell that bound right-click to an action gets the action instead of the menu,
+        // unless Shift is held. Losing the only way to reach a cell's own menu would be too
+        // high a price for a shortcut, so the menu keeps a way in rather than moving out to
+        // the settings window.
+        if (!IsShiftDown() &&
+            instance.Actions.TryGetValue(ContextActionId, out var contextBinding) &&
+            Widgets.ActionBinding.Parse(contextBinding) is { } parsed)
+        {
+            Log.Info($"[{panelId}] cell '{instanceId}' right-click -> {parsed.Kind} {parsed.Target}");
+            DispatchBinding(panelConfig, new Widgets.WidgetActionRequest(instanceId, ContextActionId), parsed);
+            return;
+        }
 
         var actions = MenuFor(panelConfig, instance);
 
@@ -794,6 +827,20 @@ public sealed class AppHost : IAsyncDisposable
         Log.Info($"[{panelConfig.Id}] widget '{request.InstanceId}' action " +
                  $"'{request.ActionId}' -> {binding.Kind} {binding.Target}");
 
+        DispatchBinding(panelConfig, request, binding);
+    }
+
+    /// <summary>
+    /// Carries out an already-parsed, already-authorised binding.
+    ///
+    /// Split from the checks above so the two ways a binding can be reached — a widget's
+    /// gesture-bound action, and a right-click the host resolved itself — run exactly the
+    /// same code. What differs between them is who is allowed to ask, which is settled
+    /// before either gets here.
+    /// </summary>
+    private void DispatchBinding(
+        PanelConfig panelConfig, Widgets.WidgetActionRequest request, Widgets.ActionBinding binding)
+    {
         switch (binding.Kind)
         {
             case Widgets.ActionBindingKind.OpenUrl:

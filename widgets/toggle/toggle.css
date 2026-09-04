@@ -6,17 +6,36 @@
 */
 
 .toggle {
-  gap: 8px;
+  position: relative;
+  overflow: hidden;
+  justify-content: center;
 }
 
-/* Collapses to nothing when the label is empty, so a cell with no caption centres the
-   switch instead of hanging it below a blank row. */
-.toggle .label:empty {
-  display: none;
+/*
+  The ambient animation, behind the control rather than beside it.
+
+  A cell is one sandboxed frame, so this cannot be the animation widget sitting underneath
+  — a widget cannot host another. The canvas is drawn by this widget instead, in the
+  theme's own ink, so it stays the same drifting field the ambient cell shows and
+  re-colours with the template like everything else on the band.
+*/
+.toggle > canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+
+  /* Dimmed well under the control. This is a background for something being read and
+     clicked, not the subject -- at the ambient cell's own weight the stars competed with
+     the labels sitting on top of them. */
+  opacity: .5;
 }
 
 .switch {
   position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: 1fr 1fr;
   align-items: stretch;
@@ -24,7 +43,14 @@
   padding: 3px;
   box-sizing: border-box;
   border-radius: 999px;
-  background: color-mix(in oklab, var(--cutout-ink) 8%, transparent);
+
+  /* Near-solid. Over the animation a translucent track let stars drift through the
+     labels, which reads as a rendering fault rather than as depth — the control should sit
+     on the field, not be cut out of it. */
+  /* Solid, and a shade lighter than the card so it reads as a control resting on the
+     field rather than a hole cut through it. Any transparency at all let stars drift
+     across the labels. */
+  background: color-mix(in oklab, var(--cutout-ink) 9%, var(--cutout-surface));
   border: 1px solid var(--cutout-edge);
 }
 
@@ -47,12 +73,76 @@
 }
 
 /*
-  Neither side lit: the host could not read the display back, so the switch says it does
-  not know rather than claiming a side. A toggle that guesses is worse than one that
-  admits the monitor did not answer -- the whole reason the host re-reads after every
-  write is so this state can exist.
+  Neither side lit: the display is in a mode this switch does not name — the right-click
+  one, or something set from the monitor's own menu. The thumb goes and the mode says its
+  own name, rather than the switch claiming a side it is not on. A toggle that guesses is
+  worse than one that admits what it found, which is the whole reason the host re-reads the
+  display after every write.
 */
+.switch.other .thumb,
 .switch.unknown .thumb {
+  opacity: 0;
+}
+
+/* Only the named third mode takes the labels' place. When the display could not be read
+   at all there is nothing to say instead, so the two halves stay where they are. */
+.switch.other .side {
+  opacity: 0;
+}
+
+/*
+  The name of a mode the switch does not have a side for.
+
+  Named `mode-name`, not `other`, and the distinction is load-bearing: `other` is also the
+  state class this widget puts on the track, and while the two shared a name the rule below
+  matched `.switch.other` as well. The track inherited `position:absolute; inset:0` and
+  pinned itself to the top of the cell — a bug that only appeared in the one state that
+  sets the class, which is why the control looked correct everywhere else.
+*/
+.mode-name {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .6px;
+  color: var(--cutout-accent);
+  white-space: nowrap;
+  overflow: hidden;
+
+  /* Never a click target. It covers the whole track, so without this it swallows every
+     press aimed at the two halves underneath and the switch goes dead in exactly the
+     state you most need it -- the one you have to click your way out of. */
+  pointer-events: none;
+
+  transition: opacity .18s ease;
+}
+
+/*
+  An author `display` beats the browser's own `[hidden]` rule, so hiding this element in
+  script does nothing without this line — the previous mode's name stayed on screen,
+  overlapping the labels that had just come back. Same reason kit.css spells out
+  `.cutout-details[hidden]`.
+*/
+.mode-name[hidden] {
+  display: none;
+}
+
+/*
+  Under the pointer, the halves come back.
+
+  At rest the cell answers "what is the display doing" — the mode's name, and no clutter.
+  Reaching for it changes the question to "what can I do", so the name gives way to the two
+  things that can be clicked. Without this the halves are invisible targets: still there,
+  still working, but asking the user to remember where they were.
+*/
+.switch.other:hover .side {
+  opacity: 1;
+}
+
+.switch.other:hover .mode-name {
   opacity: 0;
 }
 
@@ -73,7 +163,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color .18s ease;
+  transition: color .18s ease, opacity .18s ease;
 }
 
 .side.on {
