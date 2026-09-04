@@ -6,7 +6,8 @@
   "author": "Monitorly",
   "entry": "index.html",
   "permissions": [
-    "interactive"
+    "interactive",
+    "actions"
   ],
   "variants": [
     "full",

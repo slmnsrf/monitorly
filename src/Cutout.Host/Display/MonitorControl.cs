@@ -138,6 +138,32 @@ public static class MonitorControl
         return changed;
     }
 
+    /// <summary>
+    /// Waits for a display to come back after an HDR change, if one actually happened.
+    ///
+    /// Switching HDR renegotiates the display link: the panel drops out and returns a
+    /// second or two later, and until it does it answers DDC/CI with whatever its old mode
+    /// said — which for a panel leaving HDR means still reporting its settings as locked
+    /// and quietly discarding the writes aimed at them. The delay is what makes "HDR off,
+    /// then set the preset" a sequence rather than two things racing.
+    ///
+    /// Blocking is fine and deliberate: this runs on a task, never the UI thread, and the
+    /// whole point is not to proceed until the display is listening.
+    /// </summary>
+    private static void SettleAfterHdr(int changed)
+    {
+        if (changed > 0) Thread.Sleep(HdrSettle);
+    }
+
+    /// <summary>
+    /// How long a display takes to come back after an HDR switch.
+    ///
+    /// Measured rather than guessed: 2.5 seconds is comfortably past what the panel this
+    /// was built against needed, and it is only paid on a mode change that actually moves
+    /// HDR — never on a preset-only switch, and never at startup.
+    /// </summary>
+    private static readonly TimeSpan HdrSettle = TimeSpan.FromMilliseconds(2500);
+
     private static Interop.DisplayConfig.DeviceInfoHeader HeaderFor(
         Interop.DisplayConfig.PathInfo path, int type, int size) => new()
         {
@@ -226,7 +252,7 @@ public static class MonitorControl
         // against reports 254, "not applicable", for shadow boost and refuses a preset
         // change outright. So leaving HDR first opens the lock and the writes land; turning
         // it on last lets the writes land before the lock closes.
-        if (mode.Hdr is false) SetHdr(mode.HdrMonitor ?? mode.Monitor, on: false);
+        if (mode.Hdr is false) SettleAfterHdr(SetHdr(mode.HdrMonitor ?? mode.Monitor, on: false));
 
         var refused = new List<string>();
 

@@ -78,14 +78,45 @@ cutout.onData(d => {
   in — including the third states this widget cannot name, where "flip to the other one"
   has no defined answer. It also means a click on the side already active is harmless
   rather than a way to accidentally leave it.
+
+  The firing is split across two events, and it has to be.
+
+  An action needs the gesture token the host mints from a click it received itself, and
+  that token arrives as a message — sent on mouse-up, delivered asynchronously. The DOM
+  click event comes from the same input, forwarded into the frame, and the two race. Doing
+  the obvious thing and calling invokeAction from a click handler therefore works or fails
+  depending on which arrives first: the first click of a session tends to win, because the
+  frame is still warming up, and every quick one after it loses and is refused for using
+  a token that has already been spent.
+
+  So the side is armed on mousedown, which always precedes both, and the action is sent
+  from the gesture handler, which by definition runs after the token has landed.
 */
-function choose(actionId) {
+let armed = null;
+
+function arm(side) {
   if (pending) return;
+  armed = side;
+
+  // A press that never becomes a click on this widget — dragged off, or released over
+  // another cell — would otherwise leave the side armed, and the next gesture anywhere on
+  // this tile would fire an action the user did not ask for.
+  setTimeout(() => { if (armed === side) armed = null; }, 3000);
+}
+
+leftButton.addEventListener('mousedown', () => arm('left'));
+rightButton.addEventListener('mousedown', () => arm('right'));
+
+cutout.onGesture(() => {
+  if (!armed || pending) return;
+
+  const side = armed;
+  armed = null;
 
   pending = true;
   render();
 
-  cutout.invokeAction(actionId);
+  cutout.invokeAction(side);
 
   // Nothing arrives if the mode is unbound, missing from config, or the display never
   // answers. Releasing the pending state after a moment lets the user try again instead
@@ -95,10 +126,7 @@ function choose(actionId) {
     pending = false;
     render();
   }, 4000);
-}
-
-leftButton.addEventListener('click', () => choose('left'));
-rightButton.addEventListener('click', () => choose('right'));
+});
 
 // Reports the card's rect so the host makes the band hit-testable here. Without it the
 // clicks above never happen: the overlay is click-through everywhere it has not been told
