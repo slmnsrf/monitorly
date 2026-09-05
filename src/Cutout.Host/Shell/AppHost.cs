@@ -110,7 +110,7 @@ public sealed class AppHost : IAsyncDisposable
         // of a guess. Off the UI thread and fire-and-forget: a display that is asleep or
         // has DDC/CI switched off takes its time refusing, and nothing here is worth
         // delaying the band's first paint for.
-        if (_configStore.Current.DisplayModes.Count > 0) _ = Task.Run(PublishActiveDisplayMode);
+        _ = ResolveDisplayModeAsync("startup");
 
         if (OpenSettingsOnStart) _dispatcher.BeginInvoke(OpenSettings);
 
@@ -955,8 +955,98 @@ public sealed class AppHost : IAsyncDisposable
         var modes = _configStore.Current.DisplayModes;
         if (modes.Count == 0) return;
 
-        _activeDisplayMode = Display.MonitorControl.Active(modes);
+        _activeDisplayMode = Display.MonitorControl.ActiveWithin(modes, DisplayReadTimeout);
         PushDisplayMode();
+    }
+
+    /// <summary>How long anything waits on a single display read before giving up on it.</summary>
+    private static readonly TimeSpan DisplayReadTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// When to try again after a display that would not say what mode it is in.
+    ///
+    /// A monitor is routinely unable to answer DDC/CI for several seconds after the desktop
+    /// appears: the link is still negotiating, the driver is still starting, a KVM has not
+    /// finished switching. The first attempt at sign-in therefore fails on a cold boot far
+    /// more often than it does when the app is restarted by hand — which is exactly the
+    /// difference between "works when I try it" and "broken every morning".
+    ///
+    /// Spread out rather than tight, because each attempt is traffic on a cable that may be
+    /// feeding a game, and stopping the moment one succeeds.
+    /// </summary>
+    private static readonly TimeSpan[] DisplayReadRetries =
+    [
+        TimeSpan.Zero,
+        TimeSpan.FromSeconds(3),
+        TimeSpan.FromSeconds(8),
+        TimeSpan.FromSeconds(20),
+        TimeSpan.FromSeconds(45),
+    ];
+
+    /// <summary>Guards against two resolves overlapping, which would double the traffic.</summary>
+    private int _resolvingDisplayMode;
+
+    /// <summary>
+    /// Establishes which display mode is in force, retrying while the display has nothing
+    /// to say.
+    ///
+    /// <para>This is the whole fallback. The read is deliberately not on a timer — a
+    /// recurring DDC/CI exchange against the monitor someone is gaming on is not worth the
+    /// certainty — so without this a single failed read at sign-in left the cell blank for
+    /// the rest of the session, with no way back short of restarting the app.</para>
+    ///
+    /// <para>Every attempt publishes what it found, so a late success corrects the cell
+    /// rather than waiting for a click, and a genuine "cannot tell" still reaches the widget
+    /// as an honest unknown.</para>
+    /// </summary>
+    private async Task ResolveDisplayModeAsync(string reason)
+    {
+        if (_configStore.Current.DisplayModes.Count == 0) return;
+
+        // One at a time. Several of these events arrive together — a resume raises a power
+        // change and a display-settings change within a second of each other — and running
+        // the reads concurrently would just make the display answer more slowly.
+        if (Interlocked.Exchange(ref _resolvingDisplayMode, 1) == 1) return;
+
+        try
+        {
+            for (var attempt = 0; attempt < DisplayReadRetries.Length; attempt++)
+            {
+                if (_disposed) return;
+
+                if (DisplayReadRetries[attempt] > TimeSpan.Zero)
+                    await Task.Delay(DisplayReadRetries[attempt]);
+
+                if (_disposed) return;
+
+                var modes = _configStore.Current.DisplayModes;
+                if (modes.Count == 0) return;
+
+                _activeDisplayMode = Display.MonitorControl.ActiveWithin(modes, DisplayReadTimeout);
+                PushDisplayMode();
+
+                if (_activeDisplayMode is not null)
+                {
+                    // Said out loud every time, including the ordinary first-try case. The
+                    // failure this retry exists for is invisible from the outside -- a cell
+                    // showing no side looks the same as one nobody has clicked yet -- so the
+                    // log is the only place the difference is recorded.
+                    Log.Info($"Display mode is '{_activeDisplayMode}' " +
+                             $"({reason}, attempt {attempt + 1} of {DisplayReadRetries.Length}).");
+                    return;
+                }
+
+                Log.Debug($"The display did not say which mode it is in " +
+                          $"({reason}, attempt {attempt + 1} of {DisplayReadRetries.Length}).");
+            }
+
+            Log.Warn($"The display never said which mode it is in ({reason}). The cell will " +
+                     "show no side until it does, and a click still works.");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _resolvingDisplayMode, 0);
+        }
     }
 
     /// <summary>
@@ -1428,6 +1518,11 @@ public sealed class AppHost : IAsyncDisposable
             _displayOff = off;
             Log.Info($"Display {(off ? "off" : "on")}; idle={ShouldIdle}.");
             _dispatcher.BeginInvoke(ApplyIdleState);
+
+            // A panel that has just woken can say what mode it is in, and may have been
+            // changed from its own menu while the screen was off. This is an event, not a
+            // poll: it costs one read at the moment the answer can have changed.
+            if (!off) _ = ResolveDisplayModeAsync("display-on");
         };
     }
 
@@ -1452,6 +1547,12 @@ public sealed class AppHost : IAsyncDisposable
 
         var monitors = MonitorResolver.Enumerate();
         Log.Info($"Topology refresh ({reason}): {monitors.Count} display(s).");
+
+        // A display that has just appeared, come back from sleep or finished switching
+        // behind a KVM is a display that can now be asked what mode it is in — and one
+        // whose answer may have changed while it was away. Covers the resume path too,
+        // which arrives here as "power-resume".
+        _ = ResolveDisplayModeAsync(reason);
 
         // Hardware may have changed underneath the sensor provider.
         _hub?.InvalidateCatalog();

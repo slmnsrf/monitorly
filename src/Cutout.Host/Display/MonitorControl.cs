@@ -292,6 +292,33 @@ public static class MonitorControl
     }
 
     /// <summary>
+    /// <see cref="Active"/>, but nothing waits on it for longer than <paramref name="limit"/>.
+    ///
+    /// <para>A DDC/CI exchange is a synchronous call into the display driver, and there are
+    /// states in which it does not come back quickly: a monitor still negotiating its link
+    /// after a cold boot, one asleep behind a KVM, one whose driver is mid-reset. The call
+    /// cannot be cancelled — this abandons the <i>wait</i>, not the work, so a thread may
+    /// still be parked in the driver until it returns — but the caller is freed, which is
+    /// the part that decides whether the rest of the application keeps running.</para>
+    /// </summary>
+    public static string? ActiveWithin(IReadOnlyDictionary<string, DisplayMode> modes, TimeSpan limit)
+    {
+        string? answer = null;
+
+        var work = Task.Run(() =>
+        {
+            try { answer = Active(modes); }
+            catch (Exception ex) { Log.Debug($"Reading the active display mode failed: {ex.Message}"); }
+        });
+
+        if (work.Wait(limit)) return answer;
+
+        Log.Warn($"The display did not answer within {limit.TotalSeconds:N0}s; " +
+                 "leaving the active mode unknown for now.");
+        return null;
+    }
+
+    /// <summary>
     /// Which of <paramref name="modes"/> the monitor is currently in, or null if none of
     /// them match and the display cannot say.
     ///
