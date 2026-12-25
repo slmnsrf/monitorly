@@ -1,8 +1,6 @@
 const card = document.getElementById('card');
 const value = document.getElementById('value');
 const lit = document.getElementById('lit');
-const tempRead = document.getElementById('tempRead');
-const tempValue = document.getElementById('tempValue');
 const tempUnit = document.getElementById('tempUnit');
 const clockEl = document.getElementById('clock');
 const vramRead = document.getElementById('vramRead');
@@ -15,6 +13,8 @@ const vramUnitEl = document.getElementById('vramUnit');
 // author bound — the tile stays uncluttered at a glance and answers in full up close.
 const showDetails = CutoutKit.details(card);
 const detail = {};
+
+const showTemperature = CutoutKit.temperature(card);
 
 /*
   The three readings that outlive the push they arrived on.
@@ -66,27 +66,7 @@ cutout.onData(d => {
 
   render(s);
 
-  if (d.temp === undefined) return;
-
-  // A part whose temperature cannot be read — an AMD package temperature with no ring0
-  // driver, say — reports nothing rather than zero, and a tile reading "0°" would be a
-  // lie. No reading, no number.
-  if (d.temp === null || isNaN(Number(d.temp))) { tempRead.hidden = true; return; }
-
-  const n = Number(d.temp);
-  tempRead.hidden = false;
-  tempValue.textContent = n.toFixed(0);
-
-  const warn = s.tempWarn ?? 70;
-  const critical = s.tempCritical ?? 80;
-
-  const colour = gradeColour(n, warn, critical);
-  tempValue.style.color = colour;
-  tempUnit.style.color = colour;
-  // Never 'hot': the kit owns that class for "the pointer is over this card", and
-  // reusing it here meant every temperature push below the threshold stripped the
-  // hover state off the tile a second after the pointer arrived.
-  card.classList.toggle('temp-critical', n >= critical);
+  if (d.temp !== undefined) showTemperature(d.temp, s);
 });
 
 /**
@@ -177,24 +157,6 @@ function clockText(cfg) {
   return cfg.clockUnit === 'ghz'
     ? (mhz / 1000).toFixed(2) + ' GHz'
     : Math.round(mhz).toLocaleString() + ' MHz';
-}
-
-/**
- * The colour is the gauge: quiet below the warn threshold, yellow at it, red at critical,
- * and mixed across the ten degrees between.
- *
- * Graded rather than stepped because the interesting part is the approach. A tile that
- * flips from grey to red at eighty tells you only that you are already there, while one
- * that warms through the seventies shows the climb — which is the difference between
- * noticing a cooling problem and being told about it. Mixed through the theme's own warn
- * and critical tokens, so switching template carries it.
- */
-function gradeColour(n, warn, critical) {
-  if (n < warn) return 'var(--cutout-ink-dim)';
-  if (n >= critical) return 'var(--cutout-critical)';
-
-  const t = (n - warn) / Math.max(1e-6, critical - warn);
-  return `color-mix(in oklab, var(--cutout-critical) ${Math.round(t * 100)}%, var(--cutout-warn))`;
 }
 
 cutout.onStale(x => card.classList.toggle('stale', !!x.value));

@@ -7,6 +7,19 @@
 */
 
 /*
+  The temperature, which only a readout about a part has.
+
+  Pinned to the corner rather than laid out beside the label, so the tile's own content
+  stays centred exactly as it is without one, and the number still lines up with the
+  temperatures on the usage tiles next to it.
+*/
+.card > .temp-read {
+  position: absolute;
+  top: var(--cutout-pad);
+  right: var(--cutout-pad);
+}
+
+/*
   The capacity bar, which most readouts do not have.
 
   Explicit rather than relying on the browser's own [hidden] rule: this widget is styled by

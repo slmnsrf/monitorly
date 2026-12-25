@@ -153,6 +153,58 @@
     };
   };
 
+  /**
+   * Draws a part's temperature into the card's `.temp-read`, coloured by how hot it is.
+   *
+   * Returns a function taking the reading and the widget's settings, whose `tempWarn` and
+   * `tempCritical` say where the colour starts and where it is fully red.
+   */
+  Cutout.temperature = function (card) {
+    const read = card.querySelector('.temp-read');
+    const value = read.querySelector('.temp');
+    const unit = read.querySelector('.deg');
+
+    return function (reading, settings) {
+      // A part whose temperature cannot be read — an AMD package temperature with no ring0
+      // driver, say — reports nothing rather than zero, and a tile reading "0°" would be a
+      // lie. No reading, no number.
+      if (reading === null || isNaN(Number(reading))) { read.hidden = true; return; }
+
+      const n = Number(reading);
+      read.hidden = false;
+      value.textContent = n.toFixed(0);
+
+      const warn = settings.tempWarn ?? 70;
+      const critical = settings.tempCritical ?? 80;
+
+      const colour = gradeColour(n, warn, critical);
+      value.style.color = colour;
+      unit.style.color = colour;
+      // Never 'hot': the kit owns that class for "the pointer is over this card", and
+      // reusing it here meant every temperature push below the threshold stripped the
+      // hover state off the tile a second after the pointer arrived.
+      card.classList.toggle('temp-critical', n >= critical);
+    };
+  };
+
+  /**
+   * The colour is the gauge: quiet below the warn threshold, yellow at it, red at critical,
+   * and mixed across the degrees between.
+   *
+   * Graded rather than stepped because the interesting part is the approach. A tile that
+   * flips from grey to red at eighty tells you only that you are already there, while one
+   * that warms through the seventies shows the climb — which is the difference between
+   * noticing a cooling problem and being told about it. Mixed through the theme's own warn
+   * and critical tokens, so switching template carries it.
+   */
+  function gradeColour(n, warn, critical) {
+    if (n < warn) return 'var(--cutout-ink-dim)';
+    if (n >= critical) return 'var(--cutout-critical)';
+
+    const t = (n - warn) / Math.max(1e-6, critical - warn);
+    return `color-mix(in oklab, var(--cutout-critical) ${Math.round(t * 100)}%, var(--cutout-warn))`;
+  }
+
   /** Applies the host's theme tokens as CSS custom properties. */
   Cutout.applyTheme = function (theme) {
     if (!theme) return;

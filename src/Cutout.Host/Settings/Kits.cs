@@ -120,17 +120,21 @@ public static class Kits
             }),
 
         new("memory", "Memory",
-            "How much is in use against how much is installed. Speed on hover.",
+            "How much is in use against how much is installed, with the hottest module's " +
+            "temperature top right. Speed on hover.",
             "readout",
             new()
             {
                 ["value"] = "system:memory.usedGb",
                 ["total"] = "system:memory.installedGb",
+                ["temp"] = "sensor:memory.dimms-max.temperature",
                 ["detail1"] = "system:memory.speedMts"
             },
             new()
             {
                 ["label"] = "Memory", ["unit"] = "GB",
+                // The high and critical limits DDR5 modules report about themselves.
+                ["tempWarn"] = 55, ["tempCritical"] = 85,
                 ["detail1Label"] = "Speed", ["detail1Unit"] = "MT/s"
             }),
 

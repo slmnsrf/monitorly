@@ -101,6 +101,42 @@ html, body {
 
 .of > span { margin-left: 3px; }
 
+/*
+  A part's temperature, in the corner of its tile. Drawn by CutoutKit.temperature.
+
+  Two thirds of the main number's size. Large enough to read at a glance from across a desk,
+  small enough that the eye still lands on the main reading first. Shared, like .of, because
+  a processor's temperature and a memory module's are one picture.
+*/
+.temp-read { flex: none; display: flex; align-items: flex-start; }
+.temp-read[hidden] { display: none; }
+
+.temp {
+  font-family: var(--cutout-font-num);
+  font-size: 19px;
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--cutout-ink-dim);
+  transition: color .45s linear;
+}
+
+/* A degree sign belongs at cap height, not on the baseline — sitting it on the baseline
+   with the digits reads as a stray dot rather than as a unit. */
+.deg {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--cutout-ink-dim);
+  /* Negative, not zero. The glyph carries its own left side bearing, so at a nominal
+     zero it still sits a visible space away and reads as "51 °" rather than "51°". */
+  margin-left: -1px;
+  transition: color .45s linear;
+}
+
+/* Past critical the temperature stops being secondary. Still the smaller of the two
+   numbers, but no longer quiet. */
+.card.temp-critical .temp { font-weight: 500; }
+
 .value.warn     { color: var(--cutout-warn); }
 .value.critical { color: var(--cutout-critical); }
 

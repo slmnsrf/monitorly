@@ -16,8 +16,9 @@ namespace Cutout.Providers;
 /// resolves or is reported unavailable with a reason.
 ///
 /// Only CPU and motherboard categories are taken from the service. GPU, storage and
-/// memory already work unelevated in-process, and round-tripping them through a pipe
-/// would add latency and a failure mode for no benefit.
+/// memory usage already work unelevated in-process, and round-tripping them through a pipe
+/// would add latency and a failure mode for no benefit. The memory modules' own
+/// temperatures are the exception: those sit behind the SMBus, which needs the driver.
 /// </summary>
 public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
 {
@@ -27,7 +28,21 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
     public event EventHandler<ProviderFault>? Faulted;
 
     private readonly SensorServiceClient _client = new();
+
+    /// <summary>
+    /// The hottest memory module, derived from however many answered.
+    ///
+    /// A module's own address carries the slot it sits in, so nothing that has to work on
+    /// every machine can bind one. This is also the question a single number on a band is
+    /// being asked: whether any of them is running hot, not how the second one is doing.
+    /// </summary>
+    internal const string HottestModule = "memory.dimms-max.temperature";
+
     private readonly Dictionary<string, string> _addressById = new(StringComparer.Ordinal);
+
+    /// <summary>Service ids of the module temperatures <see cref="HottestModule"/> is drawn from.</summary>
+    private readonly List<string> _moduleIds = [];
+
     private List<AddressInfo> _catalog = [];
     private bool _enumerated;
     private bool _disposed;
@@ -68,10 +83,18 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
     /// the last poll's results, because a poll that failed has no results to build it from —
     /// which is exactly the case this exists for.
     /// </summary>
-    private void SetStale(bool stale) =>
-        _stale = stale && _addressById.Count > 0
-            ? new HashSet<string>(_addressById.Values, StringComparer.OrdinalIgnoreCase)
-            : ProviderDefaults.NoStalePaths;
+    private void SetStale(bool stale)
+    {
+        if (!stale || _addressById.Count == 0)
+        {
+            _stale = ProviderDefaults.NoStalePaths;
+            return;
+        }
+
+        var paths = new HashSet<string>(_addressById.Values, StringComparer.OrdinalIgnoreCase);
+        if (_moduleIds.Count > 0) paths.Add(HottestModule);
+        _stale = paths;
+    }
 
     public SensorServiceProvider(int intervalMs) => IntervalMs = Math.Max(1000, intervalMs);
 
@@ -118,12 +141,24 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
             return empty;
         }
 
-        var values = new Dictionary<string, object?>(_addressById.Count);
-        foreach (var (id, value) in response.Values)
+        SetStale(false);
+        return Resolve(response.Values);
+    }
+
+    /// <summary>The service's readings, by id, as the addresses the rest of the app knows.</summary>
+    internal Dictionary<string, object?> Resolve(IReadOnlyDictionary<string, double> readings)
+    {
+        var values = new Dictionary<string, object?>(_addressById.Count + 1);
+        foreach (var (id, value) in readings)
             if (_addressById.TryGetValue(id, out var address))
                 values[address] = value;
 
-        SetStale(false);
+        double? hottest = null;
+        foreach (var id in _moduleIds)
+            if (readings.TryGetValue(id, out var t) && !(t <= hottest))
+                hottest = t;
+
+        if (hottest is { } max) values[HottestModule] = max;
         return values;
     }
 
@@ -134,15 +169,45 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
 
         if (response is not { Ok: true, Sensors: not null }) return false;
 
+        Adopt(response.Sensors);
+        _enumerated = true;
+
+        Log.Info($"Sensor service enumerated {_addressById.Count} ring0 address(es).");
+
+        // The catalog is built once and cached, and this provider learns its addresses
+        // several seconds after that — the service is demand-started, connects, and only
+        // then reports what it can read. Without this the ring0 sensors existed and were
+        // being polled while the catalog denied they were there, so CPU package temperature
+        // worked on a panel that was already bound to it, but could not be found in the
+        // picker or resolve its own label until the next restart.
+        CatalogChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    /// <summary>Picks out the sensors this provider supplies and gives each its address.</summary>
+    internal void Adopt(IReadOnlyList<SensorDescriptor> sensors)
+    {
         _addressById.Clear();
+        _moduleIds.Clear();
         var catalog = new List<AddressInfo>();
         var counters = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var seenHardware = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var sensor in response.Sensors)
+        foreach (var sensor in sensors)
         {
+            if (IsModuleTemperature(sensor))
+            {
+                // "DIMM #3" is already unique on the machine, so it needs no device index,
+                // and "memory" is the in-process tier's prefix for the usage beside it.
+                var module = $"memory.{Slug(sensor.Name)}.temperature";
+                _addressById[sensor.Id] = module;
+                _moduleIds.Add(sensor.Id);
+                catalog.Add(ModuleInfo(module, sensor.Name));
+                continue;
+            }
+
             var group = GroupOf(sensor.Category);
-            if (group is null) continue;   // GPU/storage/memory are handled in-process
+            if (group is null) continue;   // GPU/storage/memory usage are handled in-process
 
             // Index devices of the same kind the way the in-process provider does, so
             // addresses line up: cpu, cpu1, ...
@@ -170,20 +235,29 @@ public sealed class SensorServiceProvider : IProvider, IDynamicCatalog
                 NaturalMax: sensor.Kind is "Temperature" ? 95 : sensor.Kind is "Load" ? 100 : null));
         }
 
+        if (_moduleIds.Count > 0) catalog.Add(ModuleInfo(HottestModule, "Hottest module"));
+
         _catalog = catalog;
-        _enumerated = true;
-
-        Log.Info($"Sensor service enumerated {_addressById.Count} ring0 address(es).");
-
-        // The catalog is built once and cached, and this provider learns its addresses
-        // several seconds after that — the service is demand-started, connects, and only
-        // then reports what it can read. Without this the ring0 sensors existed and were
-        // being polled while the catalog denied they were there, so CPU package temperature
-        // worked on a panel that was already bound to it, but could not be found in the
-        // picker or resolve its own label until the next restart.
-        CatalogChanged?.Invoke(this, EventArgs.Empty);
-        return true;
     }
+
+    private static AddressInfo ModuleInfo(string address, string name) => new(
+        Address: address,
+        DisplayName: name,
+        Category: "Memory",
+        Kind: ValueKind.Temperature,
+        NaturalMin: 20,
+        NaturalMax: 95);
+
+    /// <summary>
+    /// Whether this is the temperature a memory module is at.
+    ///
+    /// By name rather than by kind alone, because a module reports its limits and its
+    /// sensor's resolution as temperatures too. Taking those would put a constant 85° on
+    /// the band as the hottest module in the machine.
+    /// </summary>
+    private static bool IsModuleTemperature(SensorDescriptor sensor) =>
+        sensor is { Category: "Memory", Kind: "Temperature" }
+        && sensor.Name.StartsWith("DIMM #", StringComparison.Ordinal);
 
     /// <summary>
     /// Raised once the service has told us what it can read. See <see cref="IDynamicCatalog"/>:

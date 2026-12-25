@@ -1,7 +1,7 @@
 {
   "id": "usage",
   "name": "Usage",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Utilization and memory in use, with the part’s temperature top right, coloured by how hot it is.",
   "author": "Monitorly",
   "entry": "index.html",

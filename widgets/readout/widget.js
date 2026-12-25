@@ -21,6 +21,8 @@ let capacity = null;
 const showDetails = CutoutKit.details(card);
 const detail = {};
 
+const showTemperature = CutoutKit.temperature(card);
+
 const s = CutoutKit.bindSettings(cfg => {
   document.getElementById('label').textContent = (cfg.label || cutout.instanceId).toUpperCase();
   document.getElementById('unit').textContent = cfg.unit || '';
@@ -58,6 +60,8 @@ cutout.onData(d => {
       capacity = n;
     }
   }
+
+  if (d.temp !== undefined) showTemperature(d.temp, s);
 
   paintBar();
 });

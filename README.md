@@ -9,7 +9,7 @@
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)](#install)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](#build-from-source)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22C55E)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-312%20passing-22C55E)](#build-from-source)
+[![Tests](https://img.shields.io/badge/tests-318%20passing-22C55E)](#build-from-source)
 
 <br/>
 
@@ -79,8 +79,8 @@ Everything here works with no driver and no elevation:
 `CPU load` · `CPU clock` · `memory` · `disk` · `network` · `uptime` · `weather` ·
 `peripheral battery` · `any JSON API`
 
-A few readings need kernel-level access — **CPU package temperature, motherboard fan RPM
-and duty, voltages**. A small service reads those and hands them back over a pipe.
+A few readings need kernel-level access — **CPU package temperature, memory module
+temperature, motherboard fan RPM and duty, voltages**. A small service reads those and hands them back over a pipe.
 
 Open **Settings** and press **Install sensor service** in the banner at the top. Windows
 asks for administrator once; the app starts the service on demand from then on and never

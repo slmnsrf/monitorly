@@ -1,8 +1,8 @@
 {
   "id": "readout",
   "name": "Readout",
-  "version": "1.2.0",
-  "description": "A plain value. Good for text and rates. Bind a capacity to total and it also draws the proportion as a bar.",
+  "version": "1.3.0",
+  "description": "A plain value. Good for text and rates. Bind a capacity to total and it also draws the proportion as a bar, and a temperature to temp for the top right corner.",
   "author": "Monitorly",
   "entry": "index.html",
   "permissions": [
@@ -21,6 +21,10 @@
     "total": {
       "type": "number",
       "description": "Capacity. Renders the value as \"16.1 / 32 GB\" and draws a bar of value/total. Without it there is no bar, because there is nothing for the value to be a fraction of."
+    },
+    "temp": {
+      "type": "number",
+      "description": "Temperature of the part, shown top right. Nothing is drawn without it."
     },
     "detail1": {
       "type": "number",
@@ -41,6 +45,16 @@
     },
     "unit": {
       "type": "string"
+    },
+    "tempWarn": {
+      "type": "number",
+      "default": 70,
+      "description": "Where the temperature starts warming in colour. Below this it stays quiet."
+    },
+    "tempCritical": {
+      "type": "number",
+      "default": 80,
+      "description": "Where the temperature is fully red."
     },
     "detail1Label": {
       "type": "string"
