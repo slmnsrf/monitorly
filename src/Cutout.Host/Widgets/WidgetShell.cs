@@ -113,7 +113,11 @@ public static class WidgetShell
 
         sb.Append("""
             <style>
-              html,body { margin:0; height:100%; background:transparent; overflow:hidden; }
+              /* Nothing here is a document. Without the last rule a drag that starts between
+                 two cells selects them like words, and the browser lays its selection grey over
+                 every one of them until something else is selected, which nothing ever is. */
+              html,body { margin:0; height:100%; background:transparent; overflow:hidden;
+                          user-select:none; }
               /* The gap is set inline from GapPx rather than here, because each cell's
                  basis has to subtract its share of it and the two must be the same number. */
               #track { display:flex; height:100%; box-sizing:border-box; padding:8px; }
@@ -478,7 +482,7 @@ public static class WidgetShell
             }
             sheet.textContent =
               'html,body{background:transparent !important;overflow:hidden !important;' +
-              'scrollbar-width:none !important;}' +
+              'scrollbar-width:none !important;user-select:none !important;}' +
               '::-webkit-scrollbar{display:none !important;}' +
               (config.border === false
                 ? '.card{border-color:transparent !important;background:transparent !important;}'

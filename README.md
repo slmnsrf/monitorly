@@ -42,7 +42,7 @@ glance at.
 | **Real sensors** | CPU and GPU temperature, load, clocks, fan RPM and duty, VRAM, power draw, disk, network |
 | **No elevation** | Almost everything works unelevated. See [sensors](#sensors-and-elevation) |
 | **Live weather** | Animated sky that follows the real sunrise and sunset. No API key, no account |
-| **Four templates** | Ambient by default. Or Fluent, which follows your Windows accent, Instrument, Terminal |
+| **Four templates** | Instrument by default, drawn to be read at a glance. Or Ambient, Terminal, and Fluent, which follows your Windows accent |
 | **Grid layouts** | 1–8 cells, per-cell width, alignment, optional frames |
 | **Pictures and video** | A cell can hold your own images, a GIF or a looping video |
 | **HTML widgets** | Every cell is plain HTML, CSS and JS in its own sandbox. [Write one](docs/widgets.md) in a text editor |

@@ -17,6 +17,10 @@
   --cutout-surface:    #141924;
   --cutout-edge:       #2A3242;
   --cutout-accent:     #4C9AFF;
+  /* What to write on a fill of the accent with: black or white, as the accent needs. */
+  --cutout-accent-ink: #000000;
+  /* The empty part of a meter. */
+  --cutout-track:      rgba(255, 255, 255, .14);
   --cutout-ok:         #6CCB5F;
   --cutout-warn:       #FFB900;
   --cutout-critical:   #E81123;
@@ -24,6 +28,7 @@
   --cutout-pad:        12px;
   --cutout-font:       "Segoe UI Variable Text", "Segoe UI", sans-serif;
   --cutout-font-num:   "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  --cutout-value-weight: 200;
 }
 
 html, body {
@@ -57,7 +62,7 @@ html, body {
 .card.press { transform: scale(.985); }
 
 .label {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--cutout-ink-dim);
   letter-spacing: .4px;
   white-space: nowrap;
@@ -68,7 +73,7 @@ html, body {
 .value {
   font-family: var(--cutout-font-num);
   font-size: 28px;
-  font-weight: 200;
+  font-weight: var(--cutout-value-weight);
   line-height: 1.1;
   margin-top: 2px;
   /* Tabular figures: without them every changing digit reflows the number and an
@@ -93,7 +98,7 @@ html, body {
 .of {
   font-family: var(--cutout-font-num);
   font-size: 15px;
-  font-weight: 200;
+  font-weight: var(--cutout-value-weight);
   color: var(--cutout-ink-dim);
   font-variant-numeric: tabular-nums;
   margin-left: 3px;
@@ -144,7 +149,7 @@ html, body {
   height: 3px;
   margin-top: 8px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, .1);
+  background: var(--cutout-track);
   overflow: hidden;
 }
 .meter > i {
@@ -187,7 +192,7 @@ html, body {
 .cutout-details {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   flex: none;
 
   /* max-height rather than height: the row count varies per widget and per binding, and a
@@ -205,7 +210,7 @@ html, body {
 
 .card.hot .cutout-details {
   max-height: 72px;
-  margin-top: 7px;
+  margin-top: 5px;
   opacity: 1;
 }
 
@@ -221,12 +226,12 @@ html, body {
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  line-height: 1.15;
+  line-height: 1.05;
 }
 
 .cutout-detail > b {
   font-weight: 400;
-  font-size: 9.5px;
+  font-size: 10.5px;
   letter-spacing: .4px;
   color: var(--cutout-ink-dim);
   white-space: nowrap;
@@ -236,7 +241,7 @@ html, body {
 
 .cutout-detail > span {
   font-family: var(--cutout-font-num);
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--cutout-ink);
   white-space: nowrap;

@@ -46,16 +46,22 @@ public static class Templates
         {
             Id = "fluent",
             Name = "Fluent",
-            Background = dark ? Rgb(0x20, 0x20, 0x20) : Rgb(0xF3, 0xF3, 0xF3),
-            Surface = dark ? Argb(0x14, 0xFF, 0xFF, 0xFF) : Argb(0xB8, 0xFF, 0xFF, 0xFF),
-            SurfaceEdge = dark ? Argb(0x18, 0xFF, 0xFF, 0xFF) : Argb(0x0F, 0x00, 0x00, 0x00),
+            Background = dark ? FluentDark : FluentLight,
+            Surface = FluentCard(dark),
+            SurfaceEdge = dark ? Argb(0x2E, 0xFF, 0xFF, 0xFF) : Argb(0x2E, 0x00, 0x00, 0x00),
             Ink = dark ? Rgb(0xFF, 0xFF, 0xFF) : Rgb(0x1A, 0x1A, 0x1A),
-            InkDim = dark ? Argb(0x9B, 0xFF, 0xFF, 0xFF) : Argb(0x9B, 0x00, 0x00, 0x00),
-            Accent = accent,
-            Ok = Rgb(0x6C, 0xCB, 0x5F),
-            Warn = Rgb(0xFF, 0xB9, 0x00),
-            Critical = Rgb(0xE8, 0x11, 0x23),
-            MeterTrack = dark ? Argb(0x18, 0xFF, 0xFF, 0xFF) : Argb(0x14, 0x00, 0x00, 0x00),
+            InkDim = dark ? Argb(0xC5, 0xFF, 0xFF, 0xFF) : Argb(0xAC, 0x00, 0x00, 0x00),
+
+            // Whatever Windows is set to, moved only as far as it takes to be read here.
+            Accent = Contrast.Readable(
+                accent, Contrast.Over(FluentCard(dark), dark ? FluentDark : FluentLight), 4.5),
+
+            // Windows keeps two sets of these for the same reason: a gold that warns on dark
+            // grey is not there at all on white.
+            Ok = dark ? Rgb(0x6C, 0xCB, 0x5F) : Rgb(0x0F, 0x7B, 0x0F),
+            Warn = dark ? Rgb(0xFF, 0xB9, 0x00) : Rgb(0x8F, 0x53, 0x00),
+            Critical = dark ? Rgb(0xFF, 0x7A, 0x80) : Rgb(0xC4, 0x2B, 0x1C),
+            MeterTrack = dark ? Argb(0x2E, 0xFF, 0xFF, 0xFF) : Argb(0x2E, 0x00, 0x00, 0x00),
             FontFamily = "Segoe UI Variable Text, Segoe UI",
             NumericFontFamily = "Segoe UI Variable Display, Segoe UI",
             LabelSize = 11,
@@ -63,6 +69,7 @@ public static class Templates
             // Segoe UI Variable's SemiLight. WPF's FontWeights has no named constant
             // for 350, but the OpenType weight resolves correctly on a variable font.
             ValueWeight = FontWeight.FromOpenTypeWeight(350),
+            WidgetValueWeight = 350,
             UppercaseLabels = false,
             CornerRadius = 8,
             CardPadding = 12,
@@ -71,6 +78,12 @@ public static class Templates
             ValueTransition = TimeSpan.FromMilliseconds(220)
         }
     };
+
+    // Windows' own window and card colours.
+    private static readonly Color FluentDark = Rgb(0x20, 0x20, 0x20);
+    private static readonly Color FluentLight = Rgb(0xF3, 0xF3, 0xF3);
+    private static Color FluentCard(bool dark) =>
+        dark ? Argb(0x0D, 0xFF, 0xFF, 0xFF) : Argb(0xB3, 0xFF, 0xFF, 0xFF);
 
     /// <summary>Dense and technical. Hairlines, tabular figures, no wasted space.</summary>
     public static Template Instrument() => new()
@@ -90,20 +103,21 @@ public static class Templates
             Name = "Instrument",
             Background = Rgb(0x0A, 0x0C, 0x10),
             Surface = Rgb(0x10, 0x13, 0x19),
-            SurfaceEdge = Rgb(0x23, 0x2A, 0x36),
+            SurfaceEdge = Rgb(0x3A, 0x45, 0x58),
             Ink = Rgb(0xDF, 0xE7, 0xF2),
-            InkDim = Rgb(0x6E, 0x7A, 0x8C),
+            InkDim = Rgb(0xA3, 0xB0, 0xC2),
             Accent = Rgb(0x54, 0xC7, 0xEC),
             Ok = Rgb(0x4C, 0xC3, 0x8A),
             Warn = Rgb(0xE0, 0xA0, 0x30),
-            Critical = Rgb(0xE2, 0x54, 0x54),
-            MeterTrack = Rgb(0x1A, 0x20, 0x2B),
+            Critical = Rgb(0xFF, 0x70, 0x70),
+            MeterTrack = Rgb(0x2F, 0x3A, 0x4A),
             FontFamily = "Consolas, Cascadia Mono, Segoe UI",
             NumericFontFamily = "Consolas, Cascadia Mono",
             LabelSize = 10,
             ValueSize = 22,
             UnitSize = 10,
             ValueWeight = FontWeights.Normal,
+            WidgetValueWeight = 350,
             UppercaseLabels = true,
             CornerRadius = 2,
             CardPadding = 9,
@@ -202,7 +216,7 @@ public static class Templates
 
     public static IReadOnlyList<Template> All() =>
     [
-        Fluent(SystemTheme.IsDark(), SystemTheme.AccentColor()),
+        Fluent(SystemTheme.IsDark(), SystemTheme.AccentShade(SystemTheme.IsDark())),
         Instrument(),
         Terminal(),
         Ambient()
@@ -210,7 +224,7 @@ public static class Templates
 
     public static Template ById(string? id) =>
         All().FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase))
-        ?? Fluent(SystemTheme.IsDark(), SystemTheme.AccentColor());
+        ?? Fluent(SystemTheme.IsDark(), SystemTheme.AccentShade(SystemTheme.IsDark()));
 
     private static Color Rgb(byte r, byte g, byte b) => Color.FromRgb(r, g, b);
     private static Color Argb(byte a, byte r, byte g, byte b) => Color.FromArgb(a, r, g, b);
@@ -239,6 +253,32 @@ public static class SystemTheme
             Log.Debug($"Could not read the system theme: {ex.Message}");
             return true;
         }
+    }
+
+    /// <summary>
+    /// The accent as Windows' own apps draw it: two steps lighter on dark, one darker on
+    /// light. The colour picked in Settings is meant for large fills and is often too deep to
+    /// be read on either.
+    /// </summary>
+    public static Color AccentShade(bool dark)
+    {
+        try
+        {
+            // Eight RGBA entries, lightest first, with the picked colour fourth.
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Accent");
+            if (key?.GetValue("AccentPalette") is byte[] { Length: >= 32 } palette)
+            {
+                var at = (dark ? 1 : 4) * 4;
+                return Color.FromRgb(palette[at], palette[at + 1], palette[at + 2]);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug($"Could not read the accent palette: {ex.Message}");
+        }
+
+        return AccentColor();
     }
 
     public static Color AccentColor()

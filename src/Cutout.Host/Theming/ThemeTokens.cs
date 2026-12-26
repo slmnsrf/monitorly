@@ -50,6 +50,13 @@ public sealed record ThemeTokens
     public FontWeight LabelWeight { get; init; } = FontWeights.SemiBold;
     public FontWeight ValueWeight { get; init; } = FontWeights.Light;
 
+    /// <summary>
+    /// Weight of the big number in an HTML widget. Apart from <see cref="ValueWeight"/>,
+    /// which is the native tiles' and is as thin as 100: thin strokes lose contrast that the
+    /// colours alone would have had.
+    /// </summary>
+    public int WidgetValueWeight { get; init; } = 200;
+
     /// <summary>Labels rendered in caps. Instrument and Terminal do; Ambient does not.</summary>
     public bool UppercaseLabels { get; init; } = true;
 

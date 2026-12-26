@@ -32,3 +32,15 @@
   both without knowing this widget exists.
 */
 .meter[hidden] { display: none; }
+
+/*
+  With a bar, a readout is the same picture as the usage tiles it stands beside: name at the
+  top, reading on the floor, bar under it. Centred, its number and its bar sat a third of the
+  way up the band while every other cell's sat at the bottom, and the eye had to go looking.
+  Without a bar there is nothing to line up with, so those stay centred.
+*/
+.card:has(> .meter:not([hidden])) { justify-content: flex-start; }
+.card:has(> .meter:not([hidden])) > .label { margin-top: 6px; line-height: 1.2; }
+.card:has(> .meter:not([hidden])) > .reading { margin-top: auto; line-height: 1; }
+.card:has(> .meter:not([hidden])) .value { line-height: 1; }
+.card > .meter { height: 5px; margin-top: 7px; flex: none; }

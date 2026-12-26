@@ -56,12 +56,12 @@ public sealed class PanelConfig
     /// <summary>
     /// fluent | instrument | terminal | ambient.
     ///
-    /// Ambient by default. This is a band that is on screen permanently and mostly not being
-    /// looked at, and Ambient is the one template designed for that — calm, spacious, slow.
-    /// Fluent follows the Windows accent and is the better answer for someone who wants the
-    /// band to match the rest of the desktop, which is a preference rather than a default.
+    /// Instrument by default. The band is there to be read at a glance, and Instrument is
+    /// the template drawn for reading. Ambient is the calmer one, and Fluent follows the
+    /// Windows accent for someone who wants the band to match the rest of the desktop; both
+    /// are preferences rather than defaults.
     /// </summary>
-    public string Template { get; set; } = "ambient";
+    public string Template { get; set; } = "instrument";
 
     /// <summary>
     /// native | widgets.

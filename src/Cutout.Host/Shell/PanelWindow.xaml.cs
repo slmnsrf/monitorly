@@ -131,7 +131,7 @@ public partial class PanelWindow : Window
         // is up — so switching template did nothing the user could see. The runtime has
         // always exposed cutout.onThemeChange and the shell has always relayed a 'theme'
         // channel; nothing ever sent one.
-        _ = _overlay?.PushThemeAsync(BuildThemeJson());
+        _ = _overlay?.PushThemeAsync(ThemeJson(_activeTheme));
 
         Log.Debug($"[{_config.Id}] template '{template.Id}' applied.");
     }
@@ -145,7 +145,7 @@ public partial class PanelWindow : Window
     /// three threshold colours — so the templates barely differed from each other in widget
     /// mode even once they were being delivered at all.
     /// </summary>
-    private string BuildThemeJson() => System.Text.Json.JsonSerializer.Serialize(new
+    internal static string ThemeJson(ThemeTokens? theme) => System.Text.Json.JsonSerializer.Serialize(new
     {
         // The band's own backdrop, and the only opaque colour a widget is given.
         //
@@ -154,17 +154,19 @@ public partial class PanelWindow : Window
         // works until a widget needs something genuinely opaque to put over its own
         // content: a control laid on an animation cannot be 92% transparent, and without a
         // base colour there is nothing to composite it against.
-        background = Css(_activeTheme?.Background),
-        ink = Css(_activeTheme?.Ink),
-        inkDim = Css(_activeTheme?.InkDim),
-        surface = Css(_activeTheme?.Surface),
-        edge = Css(_activeTheme?.SurfaceEdge),
-        accent = Css(_activeTheme?.Accent),
-        ok = Css(_activeTheme?.Ok),
-        warn = Css(_activeTheme?.Warn),
-        critical = Css(_activeTheme?.Critical),
-        meterTrack = Css(_activeTheme?.MeterTrack),
-        uppercaseLabels = _activeTheme?.UppercaseLabels ?? true,
+        background = Css(theme?.Background),
+        ink = Css(theme?.Ink),
+        inkDim = Css(theme?.InkDim),
+        surface = Css(theme?.Surface),
+        edge = Css(theme?.SurfaceEdge),
+        accent = Css(theme?.Accent),
+        accentInk = Css(theme is null ? null : Contrast.InkOn(theme.Accent)),
+        ok = Css(theme?.Ok),
+        warn = Css(theme?.Warn),
+        critical = Css(theme?.Critical),
+        meterTrack = Css(theme?.MeterTrack),
+        valueWeight = theme?.WidgetValueWeight,
+        uppercaseLabels = theme?.UppercaseLabels ?? true,
     });
 
     /// <summary>
@@ -493,7 +495,7 @@ public partial class PanelWindow : Window
         }
 
         var overlay = new WidgetOverlay(_config, registry, appDataDir, Dispatcher);
-        var themeJson = BuildThemeJson();
+        var themeJson = ThemeJson(_activeTheme);
 
         // Falling back is the whole point of keeping the native renderer: a browser or GPU
         // process crash must restore working tiles, not leave a blank band.

@@ -64,8 +64,8 @@
 
   /* Night and dark scenes: defer to the template. */
   --wx-ink: var(--cutout-ink, #eef2f8);
-  --wx-ink-dim: var(--cutout-ink-dim, #93a0b4);
-  --wx-scrim: rgba(6, 10, 18, .55);
+  --wx-ink-dim: color-mix(in oklab, var(--cutout-ink, #eef2f8) 84%, #0a0f18);
+  --wx-scrim: rgba(6, 10, 18, .64);
 }
 
 /* ------------------------------------------------------------------- cloud cover */
@@ -146,8 +146,8 @@
   --wx-cloud-hi: #7d8aa1;
   --wx-cloud-lo: #4c566d;
   --wx-ink: var(--cutout-ink, #eef2f8);
-  --wx-ink-dim: var(--cutout-ink-dim, #93a0b4);
-  --wx-scrim: rgba(10, 14, 24, .48);
+  --wx-ink-dim: color-mix(in oklab, var(--cutout-ink, #eef2f8) 84%, #0a0f18);
+  --wx-scrim: rgba(10, 14, 24, .64);
 }
 
 /* -------------------------------------------------------- daylight, on a dark band */
@@ -179,8 +179,8 @@
   --wx-fog: #8b97a8;
 
   --wx-ink: var(--cutout-ink, #eef2f8);
-  --wx-ink-dim: var(--cutout-ink-dim, #93a0b4);
-  --wx-scrim: rgba(6, 10, 18, .42);
+  --wx-ink-dim: color-mix(in oklab, var(--cutout-ink, #eef2f8) 84%, #0a0f18);
+  --wx-scrim: rgba(6, 10, 18, .64);
 }
 
 .weather[data-dark="1"][data-day="1"][data-cond="clear"]  { --wx-sky-a: #14324f; --wx-sky-b: #2f6d95; }
@@ -220,6 +220,18 @@
 .weather[data-day="0"][data-cond="rain"]   { --wx-sky-a: rgba(16, 26, 44, .62); --wx-sky-b: rgba(34, 48, 72, .44); }
 .weather[data-day="0"][data-cond="fog"]    { --wx-sky-a: rgba(38, 42, 52, .60); --wx-sky-b: rgba(60, 66, 78, .46); }
 .weather[data-day="0"][data-cond="storm"]  { --wx-sky-a: rgba(10, 14, 28, .66); --wx-sky-b: rgba(28, 36, 58, .48); }
+
+/*
+  A dark sky on a light band. The band's own ink is dark there and cannot be written on a
+  night or a storm, and a translucent night lets the light band through and is no night. So
+  the scene brings its own ink, as daylight does, and is painted solid.
+*/
+.weather[data-dark="0"][data-day="0"],
+.weather[data-dark="0"][data-day="1"][data-cond="storm"] {
+  --wx-ink: #eef2f8;
+  --wx-ink-dim: #c3cad6;
+}
+.weather[data-dark="0"][data-day="0"][data-cond] { --wx-sky-a: #0f1830; --wx-sky-b: #24304e; }
 
 /*
   The two halves of the scene: one behind the sun and the moon, one in front of them.
@@ -795,7 +807,7 @@
     them. It fades out before the right-hand side, where the weather itself is drawn.
   */
   background: linear-gradient(to right,
-              var(--wx-scrim), var(--wx-scrim) 34%, transparent 82%);
+              var(--wx-scrim), var(--wx-scrim) 46%, transparent 88%);
   transition: background .8s ease;
 }
 
@@ -846,7 +858,7 @@
   font-weight: 300;
   line-height: 1;
   color: var(--wx-ink);
-  opacity: .82;
+  opacity: 1;
   font-family: var(--cutout-font-num);
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
@@ -856,19 +868,19 @@
 }
 
 .wx-meridiem:not(:empty) {
-  font-size: 9px;
+  font-size: 10.5px;
   color: var(--wx-ink-dim);
   margin-left: 3px;
   letter-spacing: .3px;
 }
 
 .wx-cond {
-  font-size: 9px;
+  font-size: 10.5px;
   color: var(--wx-ink-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: .9;
+  opacity: 1;
 }
 
 /* The headline. Bigger than the rest of the band's readings on purpose: this cell has one
@@ -879,7 +891,7 @@
 .wx-read .unit { font-size: 12px; color: var(--wx-ink-dim); }
 
 .wx-detail {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--wx-ink-dim);
   white-space: nowrap;
   overflow: hidden;

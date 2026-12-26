@@ -213,7 +213,9 @@
       background: '--cutout-bg',
       ink: '--cutout-ink', inkDim: '--cutout-ink-dim', surface: '--cutout-surface',
       edge: '--cutout-edge', accent: '--cutout-accent', ok: '--cutout-ok',
-      warn: '--cutout-warn', critical: '--cutout-critical'
+      warn: '--cutout-warn', critical: '--cutout-critical',
+      accentInk: '--cutout-accent-ink', meterTrack: '--cutout-track',
+      valueWeight: '--cutout-value-weight'
     };
     for (const key in map) if (theme[key]) root.setProperty(map[key], theme[key]);
   };

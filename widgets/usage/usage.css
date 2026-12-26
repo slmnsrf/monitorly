@@ -89,7 +89,7 @@
   height: 5px;
   flex: none;
   border-radius: 1px;
-  background: color-mix(in oklab, var(--cutout-ink) 14%, transparent);
+  background: var(--cutout-track);
 
   /* One mask cuts both the track and the lit overlay into the same ticks, so the two
      always line up. Doing it with a row of elements meant the count changed with the
@@ -121,7 +121,6 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--cutout-ink-dim);
-  opacity: .85;
   white-space: nowrap;
 }
 
