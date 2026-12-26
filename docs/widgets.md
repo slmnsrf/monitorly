@@ -69,6 +69,10 @@ A widget can *offer* actions by id, but it can never bind one to a command — t
 lives only in the user's own config, and the user has to approve it. Otherwise installing a
 widget from the internet would be arbitrary code execution on first click.
 
+**The band draws 30 times a second, whatever the monitor does.** The host paces
+`requestAnimationFrame`, CSS animations and transitions in every widget, so there is nothing to
+throttle yourself. Move things by elapsed time, not by a fixed amount per frame.
+
 ## Start from one that works
 
 The ten in [`widgets/`](../widgets/) are the reference implementations: `readout`, `meter`,

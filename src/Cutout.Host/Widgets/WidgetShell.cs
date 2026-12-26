@@ -311,11 +311,154 @@ public static class WidgetShell
         """;
 
     /// <summary>
+    /// How often the band draws. Nothing on it moves fast enough to need more, and it is on
+    /// screen all day, so every frame past this one is paid for and not seen.
+    /// </summary>
+    public const int FramesPerSecond = 30;
+
+    /// <summary>
+    /// Holds a widget frame to <see cref="FramesPerSecond"/>.
+    ///
+    /// Composition-hosted WebView2 ticks at the primary display's refresh rate, not at the
+    /// rate of the monitor the band is on. Beside a 360 Hz main screen the band drew 360
+    /// frames a second onto a 75 Hz one and held 1.2 CPU cores doing it (measured). There is
+    /// no browser setting for this, so the frame is paced from inside.
+    ///
+    /// Two things drive frames and both have to be covered, because one animation left at
+    /// the display's rate makes the whole band composite at that rate:
+    ///
+    /// Scripted animation goes through <c>requestAnimationFrame</c>, which is replaced.
+    ///
+    /// Stylesheet animations and transitions have no such call to replace, so they are
+    /// paused and moved along by hand. A CSS <c>animation-play-state</c> stops applying to an
+    /// animation once script has paused it, which is why it is read back here: the weather
+    /// cell uses it to hold still when its data is stale.
+    ///
+    /// Host-enforced like the background and border rules below, so it holds for a
+    /// third-party widget that never loads the kit.
+    /// </summary>
+    private static readonly string FramePacerScript = $$"""
+        (() => {
+          // This script reaches a frame by two routes. A paced clock pacing a paced clock
+          // would halve the rate.
+          if (window.__cutoutPaced) return;
+          Object.defineProperty(window, '__cutoutPaced', { value: true });
+
+          const INTERVAL = 1000 / {{FramesPerSecond}};
+
+          // A timer that fires a hair after a refresh waits for the whole next one, which on
+          // a 60 Hz display turns 30 frames a second into 20. Aiming early avoids it.
+          const EARLY = 4;
+
+          // Every cell keeps the same beat, counted on the wall clock because each runs in a
+          // process of its own. Six cells drawing thirty times a second at six different
+          // moments have the band composited a hundred and eighty times.
+          const beat = (t) => {
+            const origin = performance.timeOrigin;
+            return Math.ceil((t + origin) / INTERVAL) * INTERVAL - origin;
+          };
+
+          const nativeFrame = window.requestAnimationFrame.bind(window);
+          let queued = new Map(), running = new Map();
+          let nextId = 1, last = 0, timer = null, armed = false;
+
+          window.requestAnimationFrame = (cb) => {
+            queued.set(nextId, cb);
+            arm();
+            return nextId++;
+          };
+          window.cancelAnimationFrame = (id) => { queued.delete(id); running.delete(id); };
+
+          const arm = () => {
+            if (armed) return;
+            armed = true;
+            clearTimeout(timer);
+            const now = performance.now();
+            const wait = beat(Math.max(now, last + INTERVAL / 2)) - EARLY - now;
+            if (wait > 1) timer = setTimeout(() => nativeFrame(tick), wait);
+            else nativeFrame(tick);
+          };
+
+          const tick = (now) => {
+            armed = false;
+
+            // Capped, so a band that was hidden picks up where it left off, not mid-leap.
+            const elapsed = Math.min(100, now - last);
+            last = now;
+
+            running = queued;
+            queued = new Map();
+            for (const [id, cb] of running) {
+              if (!running.has(id)) continue;
+              try { cb(now); } catch (err) { window.cutout.log('frame error: ' + err); }
+            }
+
+            const state = advance(elapsed);
+            if (state === 'moving' || queued.size) arm();
+            // Nothing announces a held animation being released, so look now and then.
+            else if (state === 'held') timer = setTimeout(arm, 500);
+          };
+
+          const taken = new WeakSet();
+
+          const heldByStylesheet = (animation) => {
+            if (!animation.animationName) return false;
+            const style = getComputedStyle(animation.effect.target, animation.effect.pseudoElement);
+            const states = style.animationPlayState.split(', ');
+            const at = style.animationName.split(', ').indexOf(animation.animationName);
+            return states[Math.max(0, at) % states.length] === 'paused';
+          };
+
+          const advance = (elapsed) => {
+            let state = 'still';
+            for (const animation of document.getAnimations()) {
+              if (!animation.effect) continue;
+
+              if (animation.playState === 'running') {
+                const from = animation.currentTime ?? 0;
+                animation.pause();
+                animation.currentTime = from;
+                taken.add(animation);
+                // Moved on from the next frame. The time since the last one is not this
+                // animation's if the frame was idle until it started.
+                state = 'moving';
+                continue;
+              }
+              if (animation.playState !== 'paused') continue;
+
+              if (heldByStylesheet(animation)) {
+                if (state === 'still') state = 'held';
+                continue;
+              }
+              // Paused by the widget itself, which is the widget's business.
+              if (!taken.has(animation)) continue;
+
+              const next = animation.currentTime + elapsed * animation.playbackRate;
+              if (next >= animation.effect.getComputedTiming().endTime) {
+                taken.delete(animation);
+                animation.finish();
+              } else {
+                animation.currentTime = next;
+              }
+              // After a finish as well: its end event is delivered with the next frame, and
+              // a frame with nothing left to draw never comes by itself.
+              state = 'moving';
+            }
+            return state;
+          };
+
+          for (const started of ['animationstart', 'transitionrun'])
+            document.addEventListener(started, arm, true);
+        })();
+        """;
+
+    /// <summary>
     /// Injected into each widget frame. Bridges the widget's <c>cutout.*</c> calls to the
     /// shell via postMessage, since a sandboxed cross-origin frame has no direct access to
     /// <c>chrome.webview</c>.
     /// </summary>
     public static string BuildWidgetFrameScript(string instanceId, string settingsJson) => $$"""
+        {{FramePacerScript}}
         (() => {
           const config = {{settingsJson}};
 
